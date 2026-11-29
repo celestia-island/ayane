@@ -60,12 +60,13 @@ def rule(title: str) -> None:
     print(f"\n== {title} " + "=" * max(0, 72 - len(title)))
 
 
-def run(cmd: list[str], *, capture: bool = False) -> subprocess.CompletedProcess:
+def run(cmd: list[str], *, capture: bool = False, env: dict | None = None) -> subprocess.CompletedProcess:
     print("$ " + " ".join(cmd), flush=True)
     return subprocess.run(
         cmd,
         check=False,
         text=True,
+        env=env,
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.STDOUT if capture else None,
     )
@@ -101,16 +102,43 @@ def main() -> int:
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         rev = "unknown"
-    rule(f"building {TARGET} from HEAD {rev}")
+    # The git identity baked into the binary (`<branch>:<hash7>`): `--version`
+    # prints it and `/api/health` reports it as `engine_version`, so the panel's
+    # engine row names the commit that is actually on the host. Stamping is
+    # mandatory for this lane — a build whose stamp is not the rev it was built
+    # from would reintroduce the 2026-11-29 audit's finding (a banner that
+    # predates the code the panel ships), so the check below pins it.
+    try:
+        branch = subprocess.run(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            check=True,
+            text=True,
+            stdout=subprocess.PIPE,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        branch = "unknown"
+    # The stamp is the lane's whole point — a build from a tree where git
+    # is broken (a container, an exported tarball) would bake
+    # "unknown:unknown" and then pass its own assertion, shipping a binary
+    # with no commit identity while reporting OK. Refuse that outright.
+    if rev == "unknown" or branch == "unknown":
+        fail(
+            "this tree does not answer `git rev-parse` (rev or branch unknown): "
+            "the deploy lane cannot stamp the binary with a commit identity, "
+            "and an unstamped binary is exactly what the 2026-11-29 audit found"
+        )
+    stamp = f"{branch}:{rev[:7]}"
+    rule(f"building {TARGET} from HEAD {rev} (stamp {stamp})")
 
     cargo = shutil.which("cargo")
     if cargo is None:
         fail("cargo is not on PATH")
 
+    env = {**os.environ, "AYANE_BUILD_STAMP": stamp}
     cmd = [cargo, "build", "--release", "--target", TARGET, "-p", "ayane"]
     if args.offline:
         cmd += ["--offline", "--locked"]
-    if run(cmd).returncode != 0:
+    if run(cmd, env=env).returncode != 0:
         fail(f"cargo build --release --target {TARGET} -p ayane")
 
     target_dir = Path(
@@ -152,6 +180,11 @@ def main() -> int:
         fail(
             f"--version does not name {TARGET}: the artifact did not come from the "
             f"build above (it said: {version.stdout.strip()!r})"
+        )
+    if stamp not in version.stdout:
+        fail(
+            f"--version does not carry this build's stamp {stamp!r}: the binary's baked "
+            f"identity would not match the tree it shipped from (it said: {version.stdout.strip()!r})"
         )
 
     digest = hashlib.sha256(payload).hexdigest()

@@ -45,6 +45,13 @@ pub struct Health {
     pub status: &'static str,
     /// Crate version, so a rollout can be verified from the outside.
     pub version: &'static str,
+    /// The engine's version line `<semver> <branch>:<hash7>` — the git
+    /// identity the build pipeline stamped in, the same line `--version`
+    /// prints. This is the fact the webmail status bar renders as its
+    /// engine row and a rollout check reads back after a cutover: a panel
+    /// whose engine row says one commit while the host runs another is
+    /// exactly the 2026-11-29 rollout audit's finding.
+    pub engine_version: String,
     /// Which daemons this instance is wired to.
     pub engine: Engine,
     /// The mail service's state, when this process was configured to run one.
@@ -54,6 +61,29 @@ pub struct Health {
     /// a reason when it is not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mail: Option<MailHealth>,
+    /// The network placement the panel's status bar shows: the transport
+    /// the webmail RPC rides and the region the deployment declares. The
+    /// region is a fact of the deployment (an ISO 3166 code from
+    /// `AYANE_NETWORK_REGION`), not something the process can invent — an
+    /// undeclared region reports `XX`, the family's unknown marker, and
+    /// the deployment checklist's job is to declare it.
+    pub network: NetworkHealth,
+}
+
+/// The network placement facts `/api/health` reports — the shape the
+/// webmail status bar consumes (`transport` is the RPC transport the
+/// panel itself rides; `region` the deployment's declared ISO 3166 code).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NetworkHealth {
+    /// The transport the webmail RPC surface rides (`ws` today).
+    pub transport: String,
+    /// The deployment's declared region code, `XX` when undeclared.
+    pub region: String,
+    /// The network's autonomous system number, when known. Nothing
+    /// populates it today; the field exists so the family's health
+    /// consumers read one shape.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asn: Option<u32>,
 }
 
 /// What `/api/health` says about the mail service.
@@ -74,10 +104,33 @@ impl Default for Health {
             service: "ayane",
             status: "ok",
             version: env!("CARGO_PKG_VERSION"),
+            engine_version: format!(
+                "{} {}",
+                env!("CARGO_PKG_VERSION"),
+                env!("AYANE_BUILD_STAMP")
+            ),
             engine: Engine::default(),
             mail: None,
+            network: NetworkHealth {
+                transport: "ws".to_owned(),
+                region: network_region(),
+                asn: None,
+            },
         }
     }
+}
+
+/// The deployment's declared region: `AYANE_NETWORK_REGION` from the
+/// instance's env, trimmed, with the family's unknown marker `XX` for an
+/// undeclared (or blank) value. Read per call — a deployment that adds
+/// the variable picks it up on the next restart, no rebuild.
+#[must_use]
+fn network_region() -> String {
+    std::env::var("AYANE_NETWORK_REGION")
+        .ok()
+        .map(|region| region.trim().to_owned())
+        .filter(|region| !region.is_empty())
+        .unwrap_or_else(|| "XX".to_owned())
 }
 
 impl Health {
@@ -111,8 +164,15 @@ pub struct Engine {
 impl Default for Engine {
     fn default() -> Self {
         Self {
-            mta: "postfix",
-            imap: "dovecot",
+            // The self-written mail plane: SMTP in and out, IMAP (UIDPLUS /
+            // CONDSTORE / QRESYNC) and the maildir read path all live in
+            // `ayane-smtpd` (the same process under `AYANE_MAIL_ENABLED=1`);
+            // content filtering is the rspamd sidecar. The retired
+            // Postfix/Dovecot rig names these fields answered with (the
+            // 2026-11-29 rollout audit caught the health payload still
+            // reporting them) name daemons this repository no longer runs.
+            mta: "ayane-smtpd",
+            imap: "ayane-smtpd",
             filter: "rspamd",
         }
     }

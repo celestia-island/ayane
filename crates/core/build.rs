@@ -26,5 +26,18 @@ fn main() {
     let _ = std::fs::create_dir_all(dist);
     let target = std::env::var("TARGET").unwrap_or_else(|_| "unknown".to_owned());
     println!("cargo:rustc-env=AYANE_BUILD_TARGET={target}");
+    // The build's git identity `<branch>:<hash7>`, passed in by the build
+    // pipeline (`deploy/build-musl.py` derives it from the checkout it is
+    // building, so a hand build inside a tree gets the right stamp without
+    // the script having to shell out to git from inside Cargo). `--version`,
+    // `/api/health.engine_version` and the rollout checks all consume it:
+    // the banner a host prints must name the commit that is actually on the
+    // host, which is exactly the fact the 2026-11-29 rollout audit found
+    // missing (the running binary predated every commit the panel shipped).
+    // An unset variable stamps `dev` — a local build that never leaves the
+    // machine, and one the deployment checks refuse to ship.
+    let stamp = std::env::var("AYANE_BUILD_STAMP").unwrap_or_else(|_| "dev".to_owned());
+    println!("cargo:rustc-env=AYANE_BUILD_STAMP={stamp}");
+    println!("cargo:rerun-if-env-changed=AYANE_BUILD_STAMP");
     println!("cargo:rerun-if-changed=build.rs");
 }

@@ -44,6 +44,7 @@ import {
   loadIdentities,
   setCurrentIdentity,
 } from "../lib/identity";
+import { useEngineHealth } from "../lib/health";
 
 /** Build identity baked by vite (package version + <branch>:<hash7>). */
 declare const __AYANE_VERSION__: string;
@@ -135,6 +136,12 @@ export default defineComponent({
       attemptNumber: 0,
       countdown: 0,
     };
+
+    /** The engine facts the status bar renders: the version line from
+     *  `/api/health` (the same line `--version` prints) and the region
+     *  the deployment declares. Until the first probe lands they are the
+     *  honest unknowns (`—`, no engine row) — never an invented value. */
+    const { engineVersion, region } = useEngineHealth();
 
     const pageTitle = computed(() => {
       if (route.path.startsWith("/compose")) return t("compose.button");
@@ -561,9 +568,11 @@ export default defineComponent({
             footer: () => (
               <HkStatusBar
                 version={__AYANE_VERSION__}
+                engineVersion={engineVersion.value}
                 connectionStatus={connState.value}
                 connectionInfo={{
                   ...info,
+                  region: region.value,
                   state:
                     connState.value === "connected"
                       ? "connected"
