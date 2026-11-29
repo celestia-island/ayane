@@ -942,8 +942,32 @@ async fn mail_read(app: AppState, session: Session, params: Value) -> Result<Val
     }))
 }
 
+/// The recipient SET a compose-surface call carries.
+///
+/// A JSON array is the current shape; a bare string is the one-recipient
+/// form older panels speak (and what a single-address caller sends). Each
+/// entry is trimmed and EMPTY entries are dropped — a chip field that grew
+/// a blank row must not turn into an empty `RCPT TO`.
+fn recipient_set(params: &Value) -> Vec<String> {
+    match params.get("to") {
+        Some(Value::Array(entries)) => entries
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        Some(Value::String(single)) => single
+            .split([',', ';'])
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 async fn mail_send(app: AppState, session: Session, params: Value) -> Result<Value, AppError> {
-    let to = required(&params, "to")?;
     let subject = params
         .get("subject")
         .and_then(Value::as_str)
@@ -954,19 +978,10 @@ async fn mail_send(app: AppState, session: Session, params: Value) -> Result<Val
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_owned();
-    // The recipient SET: a JSON array of addresses, or a bare string for
-    // the one-recipient shape older panels still speak. Each entry parses
-    // on its own, with the failing one NAMED — "which of the four was
-    // mistyped" is the difference between a fix and a guess.
-    let to_values: Vec<String> = match params.get("to") {
-        Some(Value::Array(entries)) => entries
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect(),
-        Some(Value::String(single)) => vec![single.clone()],
-        _ => vec![to.clone()],
-    };
+    // The recipient SET (see `recipient_set`). Each entry parses on its
+    // own, with the failing one NAMED — "which of the four was mistyped"
+    // is the difference between a fix and a guess.
+    let to_values: Vec<String> = recipient_set(&params);
     if to_values.is_empty() {
         return Err(AppError::new("Mail.BadRecipient", "no recipient given"));
     }
@@ -1249,11 +1264,11 @@ async fn mail_save_draft(
     session: Session,
     params: Value,
 ) -> Result<Value, AppError> {
-    let to = params
-        .get("to")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
+    // The recipient SET, exactly as `mail.send` reads it: a draft is the
+    // same field, saved instead of sent — the array shape must not be
+    // silently dropped here (it was: a JSON array read through `as_str`
+    // is `None`, so every saved draft lost its recipients).
+    let to = recipient_set(&params);
     let subject = params
         .get("subject")
         .and_then(Value::as_str)

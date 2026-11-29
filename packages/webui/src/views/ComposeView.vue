@@ -47,6 +47,24 @@ const router = useRouter();
  *  centre names the mailbox in use on every page) — the composer no
  *  longer carries a second, competing selector. */
 const from = computed(() => currentIdentity());
+/**
+ * The chip field emits one key per entry — but a PASTE of
+ * `a@x, b@y; c@z` arrives as a single key, and one chip holding three
+ * addresses cannot be parsed by the server (it refuses the whole send).
+ * Splitting here keeps the field's contract honest: one address, one chip.
+ */
+function onRecipientsChange(next: string[]): void {
+  const split = next
+    .flatMap((entry) => entry.split(/[,;]/))
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  // Only write back when the split actually changed the shape — an
+  // ordinary single-address add keeps the reference and the field's own
+  // chips.
+  const same = split.length === next.length && split.every((entry, i) => entry === next[i]);
+  if (!same) to.value = split;
+}
+
 /** The panel's rows: label = the display name (falling back to the
  *  address), meta = the address when a name exists. */
 const contactOptions = computed<HkTagOption[]>(() =>
@@ -202,10 +220,19 @@ onMounted(async () => {
   // (X-Ayane-Draft-To carries the recipient exactly as it was typed).
   try {
     const result = await rpc.call<{
-      message: { to: string[]; draft_to?: string | null; subject: string | null; text: string | null };
+      message: {
+        to: string[];
+        draft_to?: string[] | null;
+        subject: string | null;
+        text: string | null;
+      };
     }>("mail.read", { uid: draftParam, mailbox: "Drafts", markSeen: false });
-    to.value = result.message.draft_to
-      ? result.message.draft_to.split(/,\s*/).filter(Boolean)
+    // Half-typed entries ride their own `X-Ayane-Draft-To` headers (one
+    // per entry, in field order) — a joined string could not be split
+    // back without corrupting a quoted display name that contains a
+    // comma. The list IS the field's order.
+    to.value = (result.message.draft_to ?? []).length
+      ? result.message.draft_to!
       : result.message.to.filter(Boolean);
     subject.value = result.message.subject ?? "";
     body.value = result.message.text ?? "";
@@ -309,6 +336,7 @@ async function saveDraft(): Promise<void> {
           allow-custom
           :label="t('compose.to')"
           :placeholder="t('compose.toPlaceholder')"
+          @update:model-value="onRecipientsChange"
         />
         <HkInput v-model="subject" :label="t('compose.subject')" />
         <div class="compose-editor">

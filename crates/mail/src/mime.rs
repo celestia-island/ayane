@@ -44,10 +44,13 @@ pub struct ParsedMessage {
     pub date_epoch: Option<i64>,
     /// `Subject` header.
     pub subject: Option<String>,
-    /// Raw `X-Ayane-Draft-To` header — the composer's recipient input as
+    /// Raw `X-Ayane-Draft-To` headers — the composer's recipient input as
     /// the draft saved it (a half-typed address never becomes a real `To`).
-    /// Only drafts carry it; the composer reads it back on "continue".
-    pub draft_to: Option<String>,
+    /// ONE HEADER PER ENTRY, never a comma-joined field: an address may
+    /// carry a comma inside a quoted display name, and a joined string
+    /// cannot be split back without corrupting it. Empty when the draft
+    /// carries none; only drafts populate it.
+    pub draft_to: Vec<String>,
     /// Plain-text body when the message has one.
     pub text: Option<String>,
     /// Ammonia-sanitised HTML body (safe to render; remote content removed).
@@ -153,9 +156,10 @@ pub fn parse(raw: &[u8]) -> Option<ParsedMessage> {
         subject: message.subject().map(str::to_owned),
         draft_to: message
             .headers()
-            .value("X-Ayane-Draft-To")
-            .and_then(|v| v.as_text())
-            .map(str::to_owned),
+            .all("X-Ayane-Draft-To")
+            .filter_map(|header| header.value().as_text())
+            .map(str::to_owned)
+            .collect(),
         text,
         html,
         attachments,
