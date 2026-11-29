@@ -241,10 +241,12 @@ fn unfold(entry: &str) -> String {
 /// with no quotes is taken verbatim up to the next comma — the shape a
 /// hand-written header may carry.
 ///
-/// Entries are only TRIMMED, never whitespace-collapsed: a header may fold
-/// across lines (the parser hands us the unfolded text), so folding is not
-/// ours to undo, and collapsing runs inside an entry would silently rewrite
-/// what the user typed (`a  b` must stay `a  b`, not become `a b`).
+/// Entries are then UNFOLDED, never whitespace-collapsed: `mail_parser`
+/// hands us the raw CRLF of a folded header, so the break plus its
+/// continuation whitespace has to become one space — while a run of plain
+/// spaces inside an entry is content and must survive (`a  b` must stay
+/// `a  b`, not become `a b`). Deleting the unfold step would leak raw
+/// `\r\n` into a recipient.
 pub fn split_quoted_list(field: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();

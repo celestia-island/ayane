@@ -561,6 +561,50 @@ mod tests {
         );
     }
 
+    /// The writer-side invariants together, with TWO entries whose space
+    /// runs DIFFER: exactly one draft field, every entry present with its
+    /// own spacing, and a real fold undone. One-entry pins cannot see the
+    /// writer's field count or distinguish unfolding from collapsing, so
+    /// this is the test that keeps the suite from depending on lettre's
+    /// fold width for the wrong reason.
+    #[test]
+    fn the_draft_field_is_one_and_a_fold_is_undone() {
+        let entries = vec!["a  b".to_owned(), "Doe, John <john@example.com>".to_owned()];
+        let message = build_draft_message(
+            &addr("noreply@example.com"),
+            "ayane",
+            &entries,
+            "half",
+            "body",
+        )
+        .expect("draft");
+        let bytes = render(&message);
+        let text = String::from_utf8_lossy(&bytes);
+        let fields = text
+            .lines()
+            .filter(|line| line.starts_with("X-Ayane-Draft-To:"))
+            .count();
+        assert_eq!(
+            fields, 1,
+            "the draft carries exactly one list field: {text}"
+        );
+        assert_eq!(
+            crate::mime::parse(&bytes).expect("parse back").draft_to,
+            entries,
+            "every entry survives with its own spacing"
+        );
+        // A fold (break + continuation whitespace) is one space, and the
+        // tab form of the same continuation reads identically.
+        assert_eq!(
+            crate::mime::split_quoted_list("\"Doe,\r\n <john@example.com>\""),
+            vec!["Doe, <john@example.com>".to_owned()]
+        );
+        assert_eq!(
+            crate::mime::split_quoted_list("\"Doe,\r\n\t<john@example.com>\""),
+            vec!["Doe, <john@example.com>".to_owned()]
+        );
+    }
+
     /// The list reader's own edges: quoted commas survive, a bare entry is
     /// taken verbatim, and escaped quotes do not end the quoted run.
     #[test]
