@@ -117,6 +117,16 @@ def main() -> int:
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         branch = "unknown"
+    # The stamp is the lane's whole point — a build from a tree where git
+    # is broken (a container, an exported tarball) would bake
+    # "unknown:unknown" and then pass its own assertion, shipping a binary
+    # with no commit identity while reporting OK. Refuse that outright.
+    if rev == "unknown" or branch == "unknown":
+        fail(
+            "this tree does not answer `git rev-parse` (rev or branch unknown): "
+            "the deploy lane cannot stamp the binary with a commit identity, "
+            "and an unstamped binary is exactly what the 2026-11-29 audit found"
+        )
     stamp = f"{branch}:{rev[:7]}"
     rule(f"building {TARGET} from HEAD {rev} (stamp {stamp})")
 

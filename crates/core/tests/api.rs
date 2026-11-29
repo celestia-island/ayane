@@ -165,10 +165,18 @@ async fn health_is_open_and_reports_the_engine_stack() {
         engine_version.starts_with(env!("CARGO_PKG_VERSION")),
         "engine_version {engine_version:?} does not start with the crate semver"
     );
-    // The network block: the transport the panel rides and the region —
-    // `XX` when the deployment declares none.
+    // The network block: the transport the panel rides, and the region
+    // the deployment declares — derived exactly the way production
+    // derives it, so a host that exports AYANE_NETWORK_REGION (as the
+    // rollout checklist tells operators to) sees its own answer here
+    // instead of a test that only passes on region-less shells.
     assert_eq!(value["network"]["transport"], "ws");
-    assert_eq!(value["network"]["region"], "XX");
+    let declared = std::env::var("AYANE_NETWORK_REGION")
+        .ok()
+        .map(|region| region.trim().to_owned())
+        .filter(|region| !region.is_empty())
+        .unwrap_or_else(|| "XX".to_owned());
+    assert_eq!(value["network"]["region"], declared);
 }
 
 // MUT:api-fallback-never-spa

@@ -48,12 +48,20 @@ export function useEngineHealth(baseUrl?: string): {
       const resp = await fetch(`${base}/api/health`, {
         method: "GET",
         credentials: "include",
+        // A hung connection (a stalled cutover, a black-holed TCP peer)
+        // must not wedge the probe loop for the session: settle within
+        // five seconds or treat the beat as failed and try again later.
+        signal: AbortSignal.timeout(5_000),
       });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const body = (await resp.json()) as HealthResponse;
       if (body.engine_version) engineVersion.value = body.engine_version;
+      // A GOOD answer is the truth, including the truth that the
+      // deployment declares no region: the value falls back to the
+      // honest unknown rather than pinning whatever an earlier probe
+      // once said. Last-good semantics belong to the failure path only.
       const netRegion = body.network?.region?.trim();
-      if (netRegion && netRegion !== "XX") region.value = netRegion;
+      region.value = netRegion && netRegion !== "XX" ? netRegion : "—";
     } catch {
       // Keep the previous facts (or the honest unknowns) — a failed
       // probe must not blank what the last good one filled in.
