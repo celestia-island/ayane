@@ -760,12 +760,12 @@ impl ExternalIdentityStore for IdentityLinks {
         else {
             return Ok(None);
         };
-        Ok(Some(LinkedAccount {
-            identity: Self::key_of(link),
-            user_id: account.id,
-            created_at: link.created_at,
-            last_login_at: link.last_login_at,
-        }))
+        Ok(Some(LinkedAccount::restored(
+            Self::key_of(link),
+            account.id,
+            link.created_at,
+            link.last_login_at,
+        )))
     }
 
     async fn link(
@@ -848,11 +848,13 @@ impl ExternalIdentityStore for IdentityLinks {
             .clone();
         Ok(Self::rows_of(&stored, &address)
             .into_iter()
-            .map(|link| LinkedAccount {
-                identity: Self::key_of(&link),
-                user_id,
-                created_at: link.created_at,
-                last_login_at: link.last_login_at,
+            .map(|link| {
+                LinkedAccount::restored(
+                    Self::key_of(&link),
+                    user_id,
+                    link.created_at,
+                    link.last_login_at,
+                )
             })
             .collect())
     }
@@ -1464,12 +1466,12 @@ fn callback_query(query: &str) -> CallbackQuery {
             .find(|(name, _)| name == key)
             .map(|(_, value)| value.clone())
     };
-    CallbackQuery {
-        code: first("code"),
-        state: first("state"),
-        error: first("error"),
-        error_description: first("error_description"),
-    }
+    CallbackQuery::new(
+        first("code"),
+        first("state"),
+        first("error"),
+        first("error_description"),
+    )
 }
 
 /// The first cookie named `name`.
