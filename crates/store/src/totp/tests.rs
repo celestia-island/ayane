@@ -1,9 +1,7 @@
 //! The TOTP module's own tests — RFC 4226/6238 vectors plus the replay and
 //! window behaviour the login flow leans on.
 
-use super::{
-    code_at, generate_secret, otpauth_uri, step_at, verify, TotpError, STEP_SECS,
-};
+use super::{code_at, generate_secret, otpauth_uri, step_at, verify, TotpError, STEP_SECS};
 
 /// RFC 4226 §D's test secret ("12345678901234567890" ASCII) and the ten
 /// published counter→code vectors. TOTP with `STEP_SECS` steps is HOTP
@@ -83,10 +81,16 @@ fn replay_of_an_accepted_step_is_refused() {
     // First acceptance moves last_step up to the accepted step.
     assert_eq!(verify(&secret, &code, 0, now), Ok(now));
     // The same code again — even in-window — is spent.
-    assert_eq!(verify(&secret, &code, now, now + 1), Err(TotpError::Rejected));
+    assert_eq!(
+        verify(&secret, &code, now, now + 1),
+        Err(TotpError::Rejected)
+    );
     // And a code from any earlier step is refused outright.
     let stale = code_at(&secret, now - 1).expect("code");
-    assert_eq!(verify(&secret, &stale, now, now + 1), Err(TotpError::Rejected));
+    assert_eq!(
+        verify(&secret, &stale, now, now + 1),
+        Err(TotpError::Rejected)
+    );
 }
 
 #[test]
@@ -104,7 +108,10 @@ fn malformed_codes_are_refused_before_secret_work() {
 #[test]
 fn bad_secrets_reject_consistently() {
     assert_eq!(code_at("not-base32!!", 100), Err(TotpError::BadSecret));
-    assert_eq!(verify("not-base32!!", "123456", 0, 100), Err(TotpError::BadSecret));
+    assert_eq!(
+        verify("not-base32!!", "123456", 0, 100),
+        Err(TotpError::BadSecret)
+    );
 }
 
 #[test]
@@ -121,8 +128,7 @@ fn uri_carries_secret_issuer_and_account() {
 /// ASCII secret must decode back to those exact bytes.
 #[test]
 fn rfc_secret_base32_roundtrips() {
-    let decoded =
-        base32::decode(base32::Alphabet::Rfc4648 { padding: false }, RFC_SECRET_B32)
-            .expect("decode");
+    let decoded = base32::decode(base32::Alphabet::Rfc4648 { padding: false }, RFC_SECRET_B32)
+        .expect("decode");
     assert_eq!(decoded, RFC_SECRET_ASCII.to_vec());
 }

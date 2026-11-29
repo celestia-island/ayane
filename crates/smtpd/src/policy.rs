@@ -305,6 +305,7 @@ mod tests {
                 address: addr("inbox@example.com"),
                 display_name: "Inbox".to_owned(),
                 quota_bytes: 0,
+                totp: None,
                 admin: false,
             }],
             aliases: vec![Alias {

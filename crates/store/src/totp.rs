@@ -49,7 +49,10 @@ pub enum TotpError {
 pub fn generate_secret() -> Result<String, getrandom::Error> {
     let mut bytes = [0u8; SECRET_BYTES];
     getrandom::fill(&mut bytes)?;
-    Ok(base32::encode(base32::Alphabet::Rfc4648 { padding: false }, &bytes))
+    Ok(base32::encode(
+        base32::Alphabet::Rfc4648 { padding: false },
+        &bytes,
+    ))
 }
 
 /// The `otpauth://` URI an authenticator app scans: the issuer and account
@@ -119,12 +122,7 @@ pub fn code_at(secret: &str, step: u64) -> Result<String, TotpError> {
 /// [`TotpError::BadCode`] for a non-numeric or wrong-width code (a cheap
 /// refusal before any secret work), [`TotpError::BadSecret`] for an
 /// undecodable secret, [`TotpError::Rejected`] otherwise.
-pub fn verify(
-    secret: &str,
-    code: &str,
-    last_step: u64,
-    now_step: u64,
-) -> Result<u64, TotpError> {
+pub fn verify(secret: &str, code: &str, last_step: u64, now_step: u64) -> Result<u64, TotpError> {
     let trimmed = code.trim();
     if trimmed.len() != 6 || !trimmed.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(TotpError::BadCode);

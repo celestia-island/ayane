@@ -65,6 +65,7 @@ fn listener_state() -> DesiredState {
         address: addr("girl@remote.test"),
         display_name: "Girl".to_owned(),
         quota_bytes: 0,
+        totp: None,
         admin: false,
     });
     state
@@ -232,6 +233,7 @@ async fn a_message_for_a_remote_domain_lands_in_that_hosts_maildir() {
             address: addr("girl@remote.test"),
             display_name: "Girl".to_owned(),
             quota_bytes: 0,
+            totp: None,
             admin: false,
         }];
         state.aliases.clear();

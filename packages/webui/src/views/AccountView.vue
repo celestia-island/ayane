@@ -1,33 +1,50 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { Link2, Link2Off } from "lucide-vue-next";
+import { Camera, KeyRound, Link2, Link2Off, ShieldCheck, Trash2 } from "lucide-vue-next";
 
 import {
   HkAlert,
+  HkAvatar,
   HkButton,
   HkConfirmDialog,
+  HkIconChip,
+  HkInput,
+  HkModal,
+  HkPageHeader,
+  HkQrCode,
   HkSectionCard,
   HkTag,
   type HkLoginDiscovery,
 } from "@celestia-island/hikari";
 
+import { avatarUrl, compressToAvatar, removeAvatar, setAvatar } from "../lib/avatar";
 import { oauthErrorKey, t } from "../lib/i18n";
 import { rpc } from "../lib/rpc";
 import { toastError, toastSuccess, toastWarning } from "../lib/toast";
 
 /**
- * Linked sign-ins of the signed-in mailbox. A provider proves an identity;
- * linking it to THIS mailbox is the one place that happens, and only from
- * an authenticated session — an unlinked provider account can never sign
- * in, and no mailbox is ever requested here. Unlinking is always allowed:
- * an own-domain account keeps its password whatever is linked.
+ * The account page — identity, security and linked sign-ins in one
+ * non-blocking surface (the header's account row lands here). The shape
+ * is the family's account-settings page (chest's MyAccountView): one
+ * Identity card, one Security card, one Linked card. The header's
+ * avatar modal is gone; this page is the account's only surface.
  */
+
 interface LinkedIdentity {
   provider: string;
   subject: string;
   created_at: string | null;
   last_login_at: string | null;
+}
+
+/** The whoami facts the page renders (the server's live answers). */
+interface Whoami {
+  address: string;
+  display_name: string;
+  admin: boolean;
+  needs_mailbox_password: boolean;
+  totp_enabled: boolean;
 }
 
 const route = useRoute();
@@ -42,18 +59,155 @@ const busy = ref<string | null>(null);
 /** The row the unlink confirm is armed on (the dialog owns the rest). */
 const unlinkTarget = ref<LinkedIdentity | null>(null);
 /**
- * Whether the mailbox is still locked, as this page last PROVED it with
+ * Whether the mailbox is still locked, as this load PROVED with
  * `session.whoami`: `null` until then. The mailbox password is the
  * account's second factor for changing its ways in — the server refuses
- * both actions on a locked session — so they stay disabled while the lock
- * is unknown or set, and are enabled by an answer alone, never by default.
+ * every action below on a locked session — so they stay disabled while
+ * the lock is unknown or set.
  */
 const locked = ref<boolean | null>(null);
+const who = ref<Whoami | null>(null);
 /** A closed-vocabulary reason of a link attempt that landed back here. */
 const linkFailure = ref("");
 
 /** Link and unlink are offered only to a session proven unlocked and idle. */
 const canChange = computed(() => locked.value === false && busy.value === null);
+
+/* ── the avatar (browser-local; the note says so) ─────────────────── */
+
+const avatarBusy = ref(false);
+const avatarInput = ref<HTMLInputElement>();
+
+async function onAvatarFile(e: Event): Promise<void> {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return;
+  avatarBusy.value = true;
+  try {
+    setAvatar(await compressToAvatar(file));
+    toastSuccess(t("account.avatarSaved"));
+  } catch (err) {
+    toastError(err);
+  } finally {
+    avatarBusy.value = false;
+  }
+}
+
+/* ── the password ─────────────────────────────────────────────────── */
+
+const passwordOpen = ref(false);
+const currentPassword = ref("");
+const newPassword = ref("");
+const confirmPassword = ref("");
+const passwordBusy = ref(false);
+/** The field-level message the modal shows; cleared on each open. */
+const passwordError = ref("");
+
+function openPasswordModal(): void {
+  currentPassword.value = "";
+  newPassword.value = "";
+  confirmPassword.value = "";
+  passwordError.value = "";
+  passwordOpen.value = true;
+}
+
+async function changePassword(): Promise<void> {
+  passwordError.value = "";
+  if (newPassword.value !== confirmPassword.value) {
+    passwordError.value = t("account.passwordMismatch");
+    return;
+  }
+  if (newPassword.value.length < 8) {
+    passwordError.value = t("account.passwordShort");
+    return;
+  }
+  passwordBusy.value = true;
+  try {
+    await rpc.call("account.password.change", {
+      current: currentPassword.value,
+      next: newPassword.value,
+    });
+    passwordOpen.value = false;
+    toastSuccess(t("account.passwordSaved"));
+  } catch (err) {
+    toastError(err);
+  } finally {
+    passwordBusy.value = false;
+  }
+}
+
+/* ── the TOTP factor ──────────────────────────────────────────────── */
+
+const totpOpen = ref(false);
+const totpSecret = ref("");
+const totpUri = ref("");
+const totpCode = ref("");
+const totpBusy = ref(false);
+const totpError = ref("");
+/** The armed disable flow: the dialog asks for the password again. */
+const totpDisableOpen = ref(false);
+const totpDisablePassword = ref("");
+
+function openTotpSetup(): void {
+  totpSecret.value = "";
+  totpUri.value = "";
+  totpCode.value = "";
+  totpError.value = "";
+  totpOpen.value = true;
+  void startTotpSetup();
+}
+
+async function startTotpSetup(): Promise<void> {
+  totpError.value = "";
+  totpBusy.value = true;
+  try {
+    const result = await rpc.call<{ secret: string; otpauth: string }>("account.totp.setup", {});
+    totpSecret.value = result.secret;
+    totpUri.value = result.otpauth;
+  } catch (err) {
+    totpError.value = String(err instanceof Error ? err.message : err);
+  } finally {
+    totpBusy.value = false;
+  }
+}
+
+async function enableTotp(): Promise<void> {
+  totpError.value = "";
+  totpBusy.value = true;
+  try {
+    await rpc.call("account.totp.enable", { code: totpCode.value.trim() });
+    totpOpen.value = false;
+    toastSuccess(t("account.totpSaved"));
+    await load();
+  } catch (err) {
+    toastError(err);
+  } finally {
+    totpBusy.value = false;
+  }
+}
+
+function openTotpDisable(): void {
+  totpDisablePassword.value = "";
+  totpDisableOpen.value = true;
+}
+
+async function disableTotp(): Promise<void> {
+  if (!totpDisablePassword.value) return;
+  totpBusy.value = true;
+  try {
+    await rpc.call("account.totp.disable", { password: totpDisablePassword.value });
+    totpDisableOpen.value = false;
+    toastSuccess(t("account.totpRemoved"));
+    await load();
+  } catch (err) {
+    toastError(err);
+  } finally {
+    totpBusy.value = false;
+  }
+}
+
+/* ── linked sign-ins (unchanged semantics) ────────────────────────── */
 
 /** The server localises nothing: a provider is named by its id, here. */
 function providerLabel(id: string): string {
@@ -80,16 +234,17 @@ async function load(): Promise<void> {
   // "unlocked" on file.
   locked.value = null;
   try {
-    const [linked, policy, who] = await Promise.all([
+    const [linked, policy, whoami] = await Promise.all([
       rpc.call<{ identities: LinkedIdentity[] }>("session.identities"),
       rpc.call<HkLoginDiscovery>("session.loginPolicy"),
-      rpc.call<{ needs_mailbox_password: boolean }>("session.whoami"),
+      rpc.call<Whoami>("session.whoami"),
     ]);
     identities.value = linked.identities;
     providers.value = (policy.methods ?? [])
       .filter((method) => method.kind === "oauth")
       .map((method) => method.id);
-    locked.value = who.needs_mailbox_password;
+    who.value = whoami;
+    locked.value = whoami.needs_mailbox_password;
   } catch (e) {
     toastError(e);
   } finally {
@@ -154,6 +309,10 @@ onMounted(async () => {
 
 <template>
   <div class="ay-account-page">
+    <HkPageHeader
+      :title="t('account.pageTitle')"
+      :subtitle="t('account.subtitle')"
+    />
     <HkAlert
       v-if="linkFailure"
       variant="warning"
@@ -170,6 +329,89 @@ onMounted(async () => {
         {{ t("login.unlock.title") }}
       </HkButton>
     </div>
+
+    <!-- ── Identity ──────────────────────────────────────────────────── -->
+    <HkSectionCard :title="t('account.identity')" :icon="Camera" :loading="loading" padded>
+      <div class="ay-identity">
+        <div class="ay-identity-avatar">
+          <HkAvatar :src="avatarUrl || undefined" :name="who?.display_name || '?'" size="lg" />
+          <button
+            type="button"
+            class="ay-identity-camera"
+            :aria-label="t('account.uploadAvatar')"
+            :disabled="avatarBusy"
+            @click="avatarInput?.click()"
+          >
+            <Camera :size="13" />
+          </button>
+          <input
+            ref="avatarInput"
+            type="file"
+            accept="image/*"
+            style="display: none"
+            @change="onAvatarFile"
+          />
+        </div>
+        <div class="ay-identity-meta">
+          <div class="ay-identity-name">
+            <span class="ay-identity-display">{{ who?.display_name || "—" }}</span>
+            <HkTag v-if="who?.admin" variant="primary">{{ t("account.admin") }}</HkTag>
+          </div>
+          <div class="ay-identity-address">{{ who?.address || "—" }}</div>
+        </div>
+        <div class="ay-identity-actions">
+          <HkButton variant="ghost" size="sm" :disabled="avatarBusy" @click="avatarInput?.click()">
+            {{ t("account.uploadAvatar") }}
+          </HkButton>
+          <HkButton v-if="avatarUrl" variant="ghost" size="sm" @click="removeAvatar()">
+            {{ t("account.removeAvatar") }}
+          </HkButton>
+        </div>
+      </div>
+      <p class="muted ay-avatar-note">{{ t("account.avatarNote") }}</p>
+    </HkSectionCard>
+
+    <!-- ── Security ──────────────────────────────────────────────────── -->
+    <HkSectionCard :title="t('account.security')" :icon="ShieldCheck" :loading="loading" padded>
+      <div class="ay-security-rows">
+        <div class="ay-security-row">
+          <HkIconChip :icon="KeyRound" tone="primary" />
+          <div class="ay-security-text">
+            <div class="ay-security-title">{{ t("account.password") }}</div>
+            <div class="ay-security-hint">{{ t("account.passwordHint") }}</div>
+          </div>
+          <HkButton
+            variant="ghost"
+            size="sm"
+            :disabled="!canChange"
+            @click="openPasswordModal"
+          >
+            {{ t("account.change") }}
+          </HkButton>
+        </div>
+        <div class="ay-security-row">
+          <HkIconChip :icon="ShieldCheck" tone="primary" />
+          <div class="ay-security-text">
+            <div class="ay-security-title">{{ t("account.totp") }}</div>
+            <div class="ay-security-hint">
+              {{
+                who?.totp_enabled ? t("account.totpEnabledHint") : t("account.totpHint")
+              }}
+            </div>
+          </div>
+          <HkButton
+            variant="ghost"
+            size="sm"
+            :disabled="!canChange"
+            @click="who?.totp_enabled ? openTotpDisable() : openTotpSetup()"
+          >
+            {{ who?.totp_enabled ? t("account.totpDisable") : t("account.totpSetup") }}
+          </HkButton>
+        </div>
+      </div>
+    </HkSectionCard>
+
+    <!-- ── Linked sign-ins ───────────────────────────────────────────── -->
     <HkSectionCard :title="t('account.linked.title')" :icon="Link2" :loading="loading" padded>
       <p class="muted ay-linked-hint">{{ t("account.linked.hint") }}</p>
       <ul v-if="identities.length || unlinkedProviders.length" class="ay-linked-list">
@@ -200,6 +442,95 @@ onMounted(async () => {
       </ul>
       <p v-else-if="!loading" class="muted">{{ t("account.linked.none") }}</p>
     </HkSectionCard>
+
+    <!-- ── password modal ────────────────────────────────────────────── -->
+    <HkModal
+      :model-value="passwordOpen"
+      :title="t('account.changePassword')"
+      width="24rem"
+      @update:model-value="(v: boolean) => (passwordOpen = v)"
+    >
+      <div class="ay-form">
+        <HkInput
+          v-model="currentPassword"
+          type="password"
+          :label="t('account.currentPassword')"
+          autocomplete="current-password"
+        />
+        <HkInput
+          v-model="newPassword"
+          type="password"
+          :label="t('account.newPassword')"
+          :hint="t('account.passwordShort')"
+          autocomplete="new-password"
+        />
+        <HkInput
+          v-model="confirmPassword"
+          type="password"
+          :label="t('account.confirmPassword')"
+          :error="passwordError || undefined"
+          autocomplete="new-password"
+        />
+        <HkButton variant="primary" :loading="passwordBusy" @click="changePassword">
+          {{ t("account.change") }}
+        </HkButton>
+      </div>
+    </HkModal>
+
+    <!-- ── TOTP setup modal ──────────────────────────────────────────── -->
+    <HkModal
+      :model-value="totpOpen"
+      :title="t('account.totpSetup')"
+      width="26rem"
+      @update:model-value="(v: boolean) => (totpOpen = v)"
+    >
+      <div class="ay-form">
+        <p class="muted ay-totp-scan">{{ t("account.totpScanHint") }}</p>
+        <div v-if="totpUri" class="ay-totp-qr">
+          <HkQrCode :value="totpUri" :size="168" />
+        </div>
+        <div v-if="totpSecret" class="ay-totp-secret">
+          <span class="ay-security-hint">{{ t("account.totpSecretLabel") }}</span>
+          <code class="ay-totp-secret-code">{{ totpSecret }}</code>
+        </div>
+        <HkInput
+          v-model="totpCode"
+          inputmode="numeric"
+          :label="t('account.totpCodeLabel')"
+          placeholder="123456"
+        />
+        <HkButton
+          variant="primary"
+          :loading="totpBusy"
+          :disabled="!totpSecret || totpCode.trim().length !== 6"
+          @click="enableTotp"
+        >
+          {{ t("account.totpEnable") }}
+        </HkButton>
+      </div>
+    </HkModal>
+
+    <!-- ── TOTP disable: the password re-proof ───────────────────────── -->
+    <HkModal
+      :model-value="totpDisableOpen"
+      :title="t('account.totpDisable')"
+      width="24rem"
+      @update:model-value="(v: boolean) => (totpDisableOpen = v)"
+    >
+      <div class="ay-form">
+        <p class="muted">{{ t("account.totpDisableHint") }}</p>
+        <HkInput
+          v-model="totpDisablePassword"
+          type="password"
+          :label="t('account.currentPassword')"
+          autocomplete="current-password"
+        />
+        <HkButton variant="danger" :loading="totpBusy" :disabled="!totpDisablePassword" @click="disableTotp">
+          <Trash2 :size="14" /> {{ t("account.totpDisable") }}
+        </HkButton>
+      </div>
+    </HkModal>
+
     <!-- Unlinking removes a way in (never the password): a destructive
          action is confirmed, the family principle. -->
     <HkConfirmDialog
@@ -229,4 +560,39 @@ onMounted(async () => {
 }
 .ay-linked-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .ay-linked-meta { font-size: 0.8rem; }
+
+.ay-identity { display: flex; align-items: center; gap: 16px; }
+.ay-identity-avatar { position: relative; flex-shrink: 0; }
+.ay-identity-camera {
+  position: absolute; bottom: -4px; right: -4px;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; border-radius: 50%;
+  border: 1px solid rgb(var(--color-border));
+  background: rgb(var(--color-surface));
+  cursor: pointer;
+}
+.ay-identity-meta { min-width: 0; flex: 1; }
+.ay-identity-name { display: flex; align-items: center; gap: 8px; }
+.ay-identity-display { font-weight: 600; }
+.ay-identity-address { font-size: 0.85rem; margin-top: 2px; }
+.ay-identity-actions { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.ay-avatar-note { margin: 10px 0 0; font-size: 0.8rem; }
+
+.ay-security-rows { display: flex; flex-direction: column; }
+.ay-security-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.ay-security-row + .ay-security-row { border-top: 1px solid rgb(var(--color-border) / 40%); }
+.ay-security-text { min-width: 0; flex: 1; }
+.ay-security-title { font-weight: 600; }
+.ay-security-hint { font-size: 0.8rem; }
+
+.ay-form { display: flex; flex-direction: column; gap: 12px; }
+.ay-totp-scan { margin: 0; }
+.ay-totp-qr { display: flex; justify-content: center; }
+.ay-totp-secret { display: flex; flex-direction: column; gap: 4px; }
+.ay-totp-secret-code {
+  font-size: 0.85rem; letter-spacing: 0.08em; word-break: break-all;
+  padding: 8px 10px; border-radius: 8px;
+  background: rgb(var(--color-surface));
+  border: 1px solid rgb(var(--color-border) / 60%);
+}
 </style>

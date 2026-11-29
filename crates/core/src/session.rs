@@ -275,7 +275,8 @@ impl SessionStore {
         // function: a session without its TOTP code proven is never born.
         if let Some(factor) = account.and_then(|account| account.totp.as_ref()) {
             let code = totp_code.ok_or(LoginError::TotpRequired)?;
-            accept_totp(store, &address, factor, code).map_err(|_| LoginError::InvalidCredentials)?;
+            accept_totp(store, &address, factor, code)
+                .map_err(|_| LoginError::InvalidCredentials)?;
         }
         let display_name = account
             .map(|account| account.display_name.clone())
@@ -547,6 +548,7 @@ mod tests {
                     address,
                     display_name: "T".to_owned(),
                     quota_bytes: 0,
+                    totp: None,
                     admin: false,
                 }
             })
@@ -587,6 +589,7 @@ mod tests {
                     address: address.clone(),
                     display_name: "Test".to_owned(),
                     quota_bytes: 0,
+                    totp: None,
                     admin: false,
                 }],
                 ..Default::default()
@@ -623,6 +626,7 @@ mod tests {
             address: Address::parse(raw).expect("addr"),
             display_name: "T".to_owned(),
             quota_bytes: 0,
+            totp: None,
             admin: false,
         };
         let stored = StoredState {
@@ -709,7 +713,7 @@ mod tests {
             .expect("mint");
         // MUT:unlock-wrong-password — a wrong password never unlocks.
         assert!(matches!(
-            sessions.unlock_mailbox(&store, &token, "wrong"),
+            sessions.unlock_mailbox(&store, &token, "wrong", None),
             Err(LoginError::InvalidCredentials)
         ));
         let still = sessions.resolve(&token).expect("live");
@@ -717,18 +721,18 @@ mod tests {
         assert!(still.password.is_none());
         // An unknown token is refused the same way.
         assert!(matches!(
-            sessions.unlock_mailbox(&store, "no-such-token", "correct-horse-battery"),
+            sessions.unlock_mailbox(&store, "no-such-token", "correct-horse-battery", None),
             Err(LoginError::InvalidCredentials)
         ));
         sessions
-            .unlock_mailbox(&store, &token, "correct-horse-battery")
+            .unlock_mailbox(&store, &token, "correct-horse-battery", None)
             .expect("unlock");
         let unlocked = sessions.resolve(&token).expect("live");
         assert!(!unlocked.needs_mailbox_password);
         assert_eq!(unlocked.password.as_deref(), Some("correct-horse-battery"));
         // Unlocked, there is nothing left to unlock.
         assert!(matches!(
-            sessions.unlock_mailbox(&store, &token, "correct-horse-battery"),
+            sessions.unlock_mailbox(&store, &token, "correct-horse-battery", None),
             Err(LoginError::NotLocked)
         ));
     }
@@ -783,7 +787,7 @@ mod tests {
         // owed the session holds NO admin authority.
         assert!(!sessions.is_admin(&store, &locked));
         sessions
-            .unlock_mailbox(&store, &token, "correct-horse-battery")
+            .unlock_mailbox(&store, &token, "correct-horse-battery", None)
             .expect("unlock");
         let unlocked = sessions.resolve(&token).expect("live");
         assert!(sessions.is_admin(&store, &unlocked));
@@ -796,5 +800,129 @@ mod tests {
         stored.desired.accounts[0].admin = true;
         store.save(&stored).expect("save");
         assert!(sessions.is_admin(&store, &unlocked));
+    }
+
+    /// A store whose one account has a real hash AND an enrolled TOTP
+    /// factor with the given secret (last_step 0 — nothing accepted yet).
+    fn store_with_totp(address: &str, password: &str, secret: &str) -> RedbStateStore {
+        let dir = std::env::temp_dir().join(format!("ayane-session-{}", uuid::Uuid::new_v4()));
+        let store = RedbStateStore::open(dir.join("state.redb")).expect("open");
+        let address = Address::parse(address).expect("addr");
+        let stored = StoredState {
+            desired: DesiredState {
+                domains: vec![MailDomain {
+                    name: "example.test".to_owned(),
+                    catch_all: None,
+                    enabled: true,
+                    dkim: None,
+                }],
+                accounts: vec![Account {
+                    id: uuid::Uuid::new_v4(),
+                    address: address.clone(),
+                    display_name: "Test".to_owned(),
+                    quota_bytes: 0,
+                    totp: Some(ayane_proto::TotpFactor {
+                        secret: secret.to_owned(),
+                        last_step: 0,
+                    }),
+                    admin: false,
+                }],
+                ..Default::default()
+            },
+            password_hashes: HashMap::from([(
+                address.to_string(),
+                password::hash_password(password).expect("hash"),
+            )]),
+            external_identities: Vec::new(),
+        };
+        store.save(&stored).expect("save");
+        store
+    }
+
+    /// The code for the step one AHEAD of now: its acceptance window
+    /// (`now ± 1`) covers the wall clock wherever inside this second the
+    /// verification lands, so the test cannot flake on a step boundary
+    /// the way a code for exactly `now` could.
+    fn code_one_step_ahead(secret: &str) -> String {
+        let unix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        totp::code_at(secret, totp::step_at(unix) + 1).expect("code")
+    }
+
+    #[test]
+    fn totp_login_requires_the_code_and_burns_it_once() {
+        let secret = totp::generate_secret().expect("entropy");
+        let store = store_with_totp("test@example.test", "correct-horse-battery", &secret);
+        let sessions = SessionStore::new();
+        // The password alone does not mint a session: the factor is asked
+        // for BY NAME, so the panel knows to show the six-digit box.
+        assert!(matches!(
+            sessions.login(&store, "test@example.test", "correct-horse-battery", None),
+            Err(LoginError::TotpRequired)
+        ));
+        // A wrong code refuses with the credentials error — the code is
+        // the gate, and it stays shut.
+        assert!(matches!(
+            sessions.login(
+                &store,
+                "test@example.test",
+                "correct-horse-battery",
+                Some("000000")
+            ),
+            Err(LoginError::InvalidCredentials)
+        ));
+        // The right code signs in…
+        let code = code_one_step_ahead(&secret);
+        let (token, session) = sessions
+            .login(
+                &store,
+                "test@example.test",
+                "correct-horse-battery",
+                Some(&code),
+            )
+            .expect("login with code");
+        assert_eq!(session.address.as_str(), "test@example.test");
+        let _ = token;
+        // …and moves the stored replay bound up, so the SAME code cannot
+        // sign in a second time even inside its own freshness window.
+        let stored = store.load().expect("load");
+        let factor = stored.desired.accounts[0].totp.as_ref().expect("factor");
+        assert!(factor.last_step > 0, "the accepted step was persisted");
+        assert!(matches!(
+            sessions.login(
+                &store,
+                "test@example.test",
+                "correct-horse-battery",
+                Some(&code)
+            ),
+            Err(LoginError::InvalidCredentials)
+        ));
+    }
+
+    #[test]
+    fn totp_wrong_password_still_refuses_and_unenrolled_ignores_codes() {
+        let secret = totp::generate_secret().expect("entropy");
+        let store = store_with_totp("test@example.test", "correct-horse-battery", &secret);
+        let sessions = SessionStore::new();
+        // The password is checked first: a wrong password with a right
+        // code is still a refusal (the code alone proves nothing).
+        let code = code_one_step_ahead(&secret);
+        assert!(matches!(
+            sessions.login(&store, "test@example.test", "wrong-password", Some(&code)),
+            Err(LoginError::InvalidCredentials)
+        ));
+        // An account WITHOUT a factor ignores a code entirely — a client
+        // that always sends `totp_code` keeps working.
+        let plain = store_with_password("other@example.test", "correct-horse-battery");
+        let _ = sessions
+            .login(
+                &plain,
+                "other@example.test",
+                "correct-horse-battery",
+                Some("123456"),
+            )
+            .expect("unenrolled account ignores the code");
     }
 }

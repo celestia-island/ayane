@@ -763,9 +763,7 @@ impl DesiredState {
                         .bytes()
                         .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit());
                 if !valid {
-                    return Err(StateError::MalformedTotpSecret(
-                        account.address.to_string(),
-                    ));
+                    return Err(StateError::MalformedTotpSecret(account.address.to_string()));
                 }
             }
         }
@@ -939,6 +937,7 @@ mod tests {
                 address: address("inbox@example.com"),
                 display_name: "Inbox".to_owned(),
                 quota_bytes: 0,
+                totp: None,
                 admin: false,
             }],
             aliases: vec![Alias {
@@ -970,6 +969,7 @@ mod tests {
             address: address("inbox@example.com"),
             display_name: "Dup".to_owned(),
             quota_bytes: 0,
+            totp: None,
             admin: false,
         });
         assert!(matches!(

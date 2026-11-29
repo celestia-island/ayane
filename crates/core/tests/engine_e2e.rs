@@ -71,6 +71,7 @@ impl Fixture {
                     address: ayane_proto::Address::parse("inbox@example.test").expect("addr"),
                     display_name: "Inbox".to_owned(),
                     quota_bytes: 0,
+                    totp: None,
                     admin: false,
                 }],
                 ..Default::default()
@@ -399,6 +400,9 @@ async fn an_enabled_engine_delivers_mail_and_counts_it() {
             driver: Arc::new(driver.clone()),
             config: Arc::new(control_config),
             auth: Arc::new(ayane::auth::AuthState::local()),
+            pending_totp: std::sync::Arc::new(std::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
             mail_health: Some(Arc::new(ayane::MailHealth {
                 serving: engine.degraded().is_none(),
                 degraded: engine.degraded().cloned(),
@@ -743,6 +747,7 @@ async fn a_mail_service_that_cannot_start_leaves_the_control_plane_serving() {
         driver: Arc::new(ayane::driver::NativeDriver::new(engine.control().clone())),
         config: Arc::new(fixture.config(mail)),
         auth: Arc::new(ayane::auth::AuthState::local()),
+        pending_totp: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         mail_health: Some(Arc::new(ayane::MailHealth {
             serving: engine.degraded().is_none(),
             degraded: engine.degraded().cloned(),
@@ -1344,7 +1349,7 @@ impl ReadFixture {
             .expect("the engine starts");
         let sessions = Arc::new(ayane::session::SessionStore::new());
         let (token, _session) = sessions
-            .login(fixture.store.as_ref(), READER, READER_PASSWORD)
+            .login(fixture.store.as_ref(), READER, READER_PASSWORD, None)
             .expect("a mailbox session");
         let surface = ayane::transport::RpcSurface {
             app: ayane::state::AppState {
@@ -1352,6 +1357,9 @@ impl ReadFixture {
                 driver: Arc::new(NativeDriver::new(engine.control().clone())),
                 config: Arc::new(fixture.config(mail)),
                 auth: Arc::new(ayane::auth::AuthState::local()),
+                pending_totp: std::sync::Arc::new(std::sync::Mutex::new(
+                    std::collections::HashMap::new(),
+                )),
                 mail_health: Some(Arc::new(ayane::MailHealth {
                     serving: engine.degraded().is_none(),
                     degraded: engine.degraded().cloned(),
@@ -1782,6 +1790,7 @@ fn assembly_surface(
         config: Arc::new(config.clone()),
         auth: Arc::new(ayane::auth::AuthState::local()),
         mail_health: None,
+        pending_totp: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
     };
     ayane::transport::RpcSurface {
         app: state,
@@ -1830,6 +1839,7 @@ fn snapshot_for(selector: Option<&str>) -> ayane_proto::DesiredState {
             address: ayane_proto::Address::parse("inbox@example.test").expect("addr"),
             display_name: "Inbox".to_owned(),
             quota_bytes: 0,
+            totp: None,
             admin: false,
         }],
         ..Default::default()

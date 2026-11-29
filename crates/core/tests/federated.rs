@@ -121,6 +121,7 @@ fn fixture_with(tag: &str, google: bool) -> Fixture {
         address: ayane_proto::Address::parse(raw).expect("address"),
         display_name: raw.split('@').next().unwrap_or(raw).to_owned(),
         quota_bytes: 0,
+        totp: None,
         admin,
     };
     let alice = mk("alice@example.test", true);
@@ -180,6 +181,7 @@ fn fixture_with(tag: &str, google: bool) -> Fixture {
         config: Arc::new(config),
         auth: Arc::new(AuthState::new(catalog, http.clone())),
         mail_health: None,
+        pending_totp: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
     };
     let surface = RpcSurface {
         app: app.clone(),

@@ -168,17 +168,11 @@ pub async fn dispatch(
                 // load: the factor row renders Manage or Set up from the
                 // live account table, not from the session's mint-time
                 // snapshot.
-                let totp_enabled = app
-                    .store
-                    .load()
-                    .ok()
-                    .is_some_and(|stored| {
-                        stored.desired.accounts.iter().any(
-                            |account| {
-                                account.address == session.address
-                                    && account.totp.is_some()
-                            },
-                        )
+                let totp_enabled =
+                    app.store.load().ok().is_some_and(|stored| {
+                        stored.desired.accounts.iter().any(|account| {
+                            account.address == session.address && account.totp.is_some()
+                        })
                     });
                 RpcOutcome::Result(json!({
                     "address": session.address.as_str(),
@@ -1777,9 +1771,9 @@ fn account_password_change(
         .store
         .load()
         .map_err(|e| AppError::new("Admin.StoreFailed", e.to_string()))?;
-    let hash = stored.password_hash(&session.address).ok_or_else(|| {
-        AppError::new("Account.NotFound", "the session's mailbox has no account")
-    })?;
+    let hash = stored
+        .password_hash(&session.address)
+        .ok_or_else(|| AppError::new("Account.NotFound", "the session's mailbox has no account"))?;
     password::verify_password(&current, hash)
         .map_err(|_| AppError::new("Session.InvalidCredentials", "current password is wrong"))?;
     let next_hash = password::hash_password(&next)
@@ -1787,7 +1781,9 @@ fn account_password_change(
     let address = session.address.clone();
     update_state(app, &mut |stored| {
         if stored.password_hashes.contains_key(address.as_str()) {
-            stored.password_hashes.insert(address.as_str().to_owned(), next_hash.clone());
+            stored
+                .password_hashes
+                .insert(address.as_str().to_owned(), next_hash.clone());
             Ok(json!({ "saved": true, "address": address.as_str() }))
         } else {
             Err(AppError::new("Account.NotFound", "no such account"))
@@ -1840,10 +1836,16 @@ fn account_totp_enable(
         .get(session.address.as_str())
         .cloned()
         .ok_or_else(|| {
-            AppError::new("Account.TotpNoEnrolment", "no pending enrolment: call setup first")
+            AppError::new(
+                "Account.TotpNoEnrolment",
+                "no pending enrolment: call setup first",
+            )
         })?;
     let accepted = totp::verify(&secret, &code, 0, totp_now_step()).map_err(|_| {
-        AppError::new("Account.TotpBadCode", "the code did not match the pending secret")
+        AppError::new(
+            "Account.TotpBadCode",
+            "the code did not match the pending secret",
+        )
     })?;
     let address = session.address.clone();
     let factor = ayane_proto::TotpFactor {
@@ -1893,9 +1895,9 @@ fn account_totp_disable(
         .store
         .load()
         .map_err(|e| AppError::new("Admin.StoreFailed", e.to_string()))?;
-    let hash = stored.password_hash(&session.address).ok_or_else(|| {
-        AppError::new("Account.NotFound", "the session's mailbox has no account")
-    })?;
+    let hash = stored
+        .password_hash(&session.address)
+        .ok_or_else(|| AppError::new("Account.NotFound", "the session's mailbox has no account"))?;
     password::verify_password(&password, hash)
         .map_err(|_| AppError::new("Session.InvalidCredentials", "password is wrong"))?;
     let address = session.address.clone();
@@ -2495,6 +2497,7 @@ mod tests {
                 address: address(own),
                 display_name: "Tester".to_owned(),
                 quota_bytes: 0,
+                totp: None,
                 admin: false,
             }],
             shared: vec![ayane_proto::SharedMailbox {
@@ -2678,6 +2681,7 @@ mod tests {
             address: address("postmaster@acgsyzx.me"),
             display_name: "Postmaster".to_owned(),
             quota_bytes: 0,
+            totp: None,
             admin: false,
         });
         if let Some(account) = stored

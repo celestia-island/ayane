@@ -2174,6 +2174,7 @@ mod tests {
                 address: Address::parse(raw).expect("address"),
                 display_name: format!("Owner {index}"),
                 quota_bytes: 0,
+                totp: None,
                 admin: index == 0,
             });
         }

@@ -500,6 +500,7 @@ mod tests {
                     address,
                     display_name: "Alice".to_owned(),
                     quota_bytes: 0,
+                    totp: None,
                     admin: false,
                 }],
                 aliases: Vec::new(),
