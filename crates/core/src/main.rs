@@ -140,6 +140,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config: Arc::new(config.clone()),
         auth,
         mail_health: mail_health.clone(),
+        pending_totp: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
     };
     let sessions_path = config.state_dir.join("sessions.json");
     let surface = RpcSurface {

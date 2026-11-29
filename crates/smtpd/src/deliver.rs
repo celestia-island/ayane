@@ -1856,6 +1856,7 @@ mod tests {
             address: addr(raw),
             display_name: raw.to_owned(),
             quota_bytes: 0,
+            totp: None,
             admin: false,
         }
     }

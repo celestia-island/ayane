@@ -519,6 +519,25 @@ pub struct Account {
     /// Defaults false for states stored before the field existed.
     #[serde(default)]
     pub admin: bool,
+    /// The TOTP second factor this account signs in with, when enrolled.
+    /// Defaults none for states stored before the field existed.
+    #[serde(default)]
+    pub totp: Option<TotpFactor>,
+}
+
+/// One enrolled TOTP factor (RFC 6238, HMAC-SHA-1, six digits, 30-second
+/// steps — the variant every authenticator app defaults to).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TotpFactor {
+    /// The shared secret, base32 (RFC 4648, uppercase, no padding) — the
+    /// alphabet `otpauth://` URIs carry and authenticator apps accept.
+    pub secret: String,
+    /// The newest time step this factor has accepted. A code from a step
+    /// at or before it is refused even inside the freshness window, so one
+    /// code logs in exactly once (RFC 6238 §5.2). `0` until the first
+    /// accepted sign-in.
+    #[serde(default)]
+    pub last_step: u64,
 }
 
 /// A forwarding rule that does not keep a local copy.
@@ -579,6 +598,13 @@ pub enum StateError {
     /// this is a refusal rather than a warning.
     #[error("DKIM selector is malformed: {0}")]
     MalformedDkimSelector(String),
+    /// A TOTP factor's secret is not the alphabet the `otpauth://` URIs
+    /// carry (RFC 4648 uppercase base32, no padding, 128 bits at least) —
+    /// an unparseable secret would lock the account out with no way in
+    /// but the operator, so the rest state refuses it rather than storing
+    /// a factor no authenticator can scan.
+    #[error("TOTP secret is malformed for account {0}")]
+    MalformedTotpSecret(String),
 }
 
 /// The full desired configuration of one instance.
@@ -723,6 +749,38 @@ impl DesiredState {
                 return Err(StateError::UnknownDomain(
                     account.address.domain().to_owned(),
                 ));
+            }
+            // A TOTP secret the authenticator apps could not parse would
+            // lock the account out with no way in but the operator, so an
+            // enrolled factor's secret is held to the exact alphabet the
+            // `otpauth://` URIs carry: RFC 4648 uppercase, no padding, and
+            // at least 128 bits of entropy (16 bytes' worth of symbols).
+            //
+            // An EMPTY secret and the redaction marker are not secrets to
+            // judge: a read redacts every enrolled secret to the marker and
+            // a bulk state save inherits the stored factor rather than
+            // carrying it (see `put_state_impl`), so refusing those here
+            // would block an unrelated save (a display-name edit) over a
+            // secret the request never held. This layer's job is to refuse
+            // a secret that WILL be stored and cannot work.
+            //
+            // NOTE(leniency-scope): this acceptance is safe ONLY while no
+            // writer can store an empty/sentinel secret as a live factor —
+            // true today (enrolment always writes a generated secret; the
+            // bulk save inherits stored ones). A future surface that gains
+            // the power to WRITE `Account.totp` through this validation
+            // gains a dead-factor lever with it, and must re-tighten here.
+            if let Some(factor) = &account.totp {
+                let secret = factor.secret.trim();
+                let redacted = secret.is_empty() || secret == "__redacted__";
+                let valid = redacted
+                    || (secret.len() >= 26
+                        && secret
+                            .bytes()
+                            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit()));
+                if !valid {
+                    return Err(StateError::MalformedTotpSecret(account.address.to_string()));
+                }
             }
         }
         for alias in &self.aliases {
@@ -895,6 +953,7 @@ mod tests {
                 address: address("inbox@example.com"),
                 display_name: "Inbox".to_owned(),
                 quota_bytes: 0,
+                totp: None,
                 admin: false,
             }],
             aliases: vec![Alias {
@@ -926,6 +985,7 @@ mod tests {
             address: address("inbox@example.com"),
             display_name: "Dup".to_owned(),
             quota_bytes: 0,
+            totp: None,
             admin: false,
         });
         assert!(matches!(

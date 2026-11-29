@@ -54,6 +54,7 @@ fn fixture(tag: &str) -> Router {
         config: Arc::new(config),
         auth: Arc::new(ayane::auth::AuthState::local()),
         mail_health: None,
+        pending_totp: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
     };
     ayane::api::full_router(RpcSurface {
         app,

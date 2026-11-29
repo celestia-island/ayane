@@ -19,6 +19,7 @@ use lacrymira::{Command, KvOp, Reply, Value};
 use lacrymira_redb::RedbStore;
 
 pub mod password;
+pub mod totp;
 
 /// Why a store operation failed.
 #[derive(Debug, thiserror::Error)]
@@ -499,6 +500,7 @@ mod tests {
                     address,
                     display_name: "Alice".to_owned(),
                     quota_bytes: 0,
+                    totp: None,
                     admin: false,
                 }],
                 aliases: Vec::new(),

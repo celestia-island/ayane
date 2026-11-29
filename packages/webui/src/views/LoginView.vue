@@ -17,7 +17,7 @@ import {
 import { oauthErrorKey, t } from "../lib/i18n";
 import { toastError } from "../lib/toast";
 
-import { rpc, setSessionToken } from "../lib/rpc";
+import { RpcError, rpc, setSessionToken } from "../lib/rpc";
 
 import logoUrl from "../res/ayane.webp";
 
@@ -65,7 +65,42 @@ const account = ref("");
 /** Stage two is open once stage one has an account: the password is proven
  *  there, never on the opening card. */
 const verifyOpen = ref(false);
-const pending = ref(false);
+/**
+ * The generations with an in-flight verify call. A Set, not a boolean:
+ * an answer from an ABANDONED attempt must not turn the card's spinner
+ * off while the current attempt is still running (the abandoned one's
+ * `finally` runs whenever its promise settles — possibly after the next
+ * attempt started). Each attempt removes exactly its own generation.
+ */
+const pendingGens = new Set<string>();
+const pending = computed(() => pendingGens.size > 0);
+/**
+ * The factors the verify card announces. `password` is the default stage;
+ * when a login answer comes back `totp_required`, the card switches to the
+ * authenticator's six digits — the family's factor shape (`HkLoginFlow`
+ * renders the code box from the announced factors alone).
+ */
+const verifyFactors = ref<HkMfaFactor[]>(["password"]);
+/**
+ * The password proven at the password stage, replayed with the code at the
+ * TOTP stage (the login RPC takes both in one call). Held only across the
+ * two stages of one sign-in and cleared on every exit from the flow — it
+ * is never persisted and never leaves this component.
+ */
+let stagePassword = "";
+/** Whether the current verify stage is the TOTP one (the password has
+ *  already been proven once and the card is collecting the code). */
+let totpStage = false;
+/**
+ * The sign-in attempt's generation. Every entry into the verify flow (a
+ * new account submitted, a back navigation, a reset) bumps it; an answer
+ * that arrives for an older generation is dropped instead of writing a
+ * stale password or pushing a route the user already left. Without this,
+ * an in-flight `session.login` can land AFTER `onVerifyBack` and either
+ * overwrite `stagePassword` with the previous account's password or walk
+ * the user into the app they backed out of.
+ */
+let attemptGeneration = 0;
 /** The provider row whose sign-in is being started (it stays disabled). */
 const starting = ref<string | null>(null);
 
@@ -213,7 +248,7 @@ function remember(address: string, displayName: string): void {
  * the verify card asks for that password once (kept for the session only).
  */
 async function claim(code: string): Promise<void> {
-  pending.value = true;
+  pendingGens.add("claim");
   try {
     const result = await rpc.call<{
       token: string;
@@ -238,7 +273,7 @@ async function claim(code: string): Promise<void> {
     failureText.value = t("err.handoffInvalid");
     toastError(e);
   } finally {
-    pending.value = false;
+    pendingGens.delete("claim");
   }
 }
 
@@ -277,39 +312,102 @@ async function startProvider(provider: string): Promise<void> {
 function onAccountSubmit(_channel: string, username: string): void {
   const name = username.trim();
   if (!name) return;
+  // A new name is a new attempt: whatever an older in-flight call was
+  // proving belongs to the previous account and must not land.
+  attemptGeneration += 1;
+  resetTotpStage();
   account.value = name;
   verifyOpen.value = true;
 }
 
 /**
- * Stage two: the password. Either the mailbox password of a fresh sign-in,
- * or — after a provider proved the identity — the one-time password that
- * unlocks the session.
+ * Stage two: the password, then — when the account carries a TOTP factor
+ * — the authenticator's six digits on the same card. The password stage's
+ * proof is replayed with the code (`session.login` takes both in one
+ * call); a `totp_required` answer swaps the card's announced factor to
+ * `totp` and keeps the stage open, never minting a session early.
+ *
+ * Generation discipline: the call registers itself in `pendingGens`, and
+ * an answer whose attempt was abandoned is dropped BEFORE any effect —
+ * it may not overwrite the held password and may not navigate. The
+ * navigation itself sits OUTSIDE the try: a failed redirect (an aborted
+ * navigation rejects its promise) is post-success plumbing, not a
+ * credentials failure, and must not fall into the catch that toasts and
+ * resets the card.
  */
 async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
-  if (kind !== "password") return;
-  pending.value = true;
+  if (kind !== "password" && kind !== "totp") return;
+  const generation = `verify:${attemptGeneration}`;
+  const stale = () => generation !== `verify:${attemptGeneration}`;
+  pendingGens.add(generation);
+  let landed: { token: string; address: string; display_name: string } | "unlocked" | null = null;
+  let landAt: string | null = null;
   try {
+    if (kind === "password") stagePassword = proof;
+    const totpCode = kind === "totp" ? proof : undefined;
     if (unlockAddress.value !== null) {
-      await rpc.call("session.unlockMailbox", { password: proof });
-      await router.push(landingPath(providerReturnTo.value));
-      return;
+      const result = await rpc.call<{ totp_required?: boolean }>("session.unlockMailbox", {
+        password: stagePassword,
+        totp_code: totpCode,
+      });
+      if (stale()) return;
+      if (result.totp_required) {
+        totpStage = true;
+        verifyFactors.value = ["totp"];
+        return;
+      }
+      resetTotpStage();
+      landed = "unlocked";
+      landAt = landingPath(providerReturnTo.value);
+    } else {
+      const result = await rpc.call<{ totp_required?: boolean; token: string; address: string; display_name: string }>(
+        "session.login",
+        { address: account.value, password: stagePassword, totp_code: totpCode },
+      );
+      if (stale()) return;
+      if (result.totp_required) {
+        totpStage = true;
+        verifyFactors.value = ["totp"];
+        return;
+      }
+      resetTotpStage();
+      setSessionToken(result.token);
+      remember(result.address, result.display_name);
+      landed = result;
+      landAt = landingPath();
     }
-    const result = await rpc.call<{ token: string; address: string; display_name: string }>(
-      "session.login",
-      { address: account.value, password: proof },
-    );
-    setSessionToken(result.token);
-    remember(result.address, result.display_name);
-    await router.push(landingPath());
   } catch (e) {
+    if (stale()) return;
+    // The refusal's PATH decides the card's next stage: `TotpInvalid`
+    // means the password is already proven and the card stays on the
+    // code box; any other refusal (a wrong password on a stage whose
+    // account has no factor) returns it to the password stage, the
+    // proof the server would actually accept next.
+    if ((e as RpcError).path !== "Session.TotpInvalid") resetTotpStage();
     toastError(e);
+    return;
   } finally {
-    pending.value = false;
+    pendingGens.delete(generation);
+  }
+  if (landed === "unlocked") {
+    await router.push(landAt ?? "/inbox").catch(() => {});
+  } else if (landed) {
+    await router.push(landAt ?? "/inbox").catch(() => {});
   }
 }
 
+/** The two-stage bookkeeping resets when the flow leaves the verify
+ *  stage: the held password dies with it. */
+function resetTotpStage(): void {
+  totpStage = false;
+  stagePassword = "";
+  verifyFactors.value = ["password"];
+}
+
 function onVerifyBack(): void {
+  // Abandon the attempt: an answer still in flight belongs to it.
+  attemptGeneration += 1;
+  resetTotpStage();
   verifyOpen.value = false;
   // A locked session has nowhere to go back to: the card is the only way
   // forward, so the step stays open.
@@ -340,7 +438,7 @@ function onHandoffBack(): void {
       :step="verifyOpen ? 'verify' : 'account'"
       :loading="pending"
       :initial-username="account"
-      :verify-factors="['password']"
+      :verify-factors="verifyFactors"
       :verify-account-name="account"
       :verify-loading="pending"
       :verify-show-factor-picker="false"

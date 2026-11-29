@@ -185,6 +185,14 @@ async fn get_state(State(app): State<AppState>) -> Result<Json<DesiredState>, Ap
     if !redacted.audit.ai.api_token.is_empty() {
         redacted.audit.ai.api_token = crate::rpc::REDACTED_SENTINEL.to_owned();
     }
+    // A TOTP secret is a bearer second factor, so it is redacted exactly
+    // like the tokens above: the panel shows the marker, and the write
+    // side keeps the stored secret when it reads that marker back.
+    for account in &mut redacted.accounts {
+        if let Some(factor) = account.totp.as_mut() {
+            factor.secret = crate::rpc::REDACTED_SENTINEL.to_owned();
+        }
+    }
     Ok(Json(redacted))
 }
 
@@ -250,6 +258,23 @@ pub async fn put_state_impl(app: &AppState, body: PutState) -> Result<PutStateAc
         .iter()
         .map(|account| (account.address.as_str(), account.id))
         .collect();
+    // The TOTP factor is keyed by address the same way, and for the same
+    // reason: `PutAccount` carries no factor, so a save that replaced the
+    // snapshot without inheriting it would silently unenrol every account
+    // (a lockout AND a lost second factor in one panel click). A factor
+    // therefore survives a state PUT untouched — enrolling and dropping
+    // one are the account's own surfaces (`account.totp.*`), not the
+    // admin bulk editor's.
+    let existing_totp: HashMap<&str, &ayane_proto::TotpFactor> = keep
+        .accounts
+        .iter()
+        .filter_map(|account| {
+            account
+                .totp
+                .as_ref()
+                .map(|factor| (account.address.as_str(), factor))
+        })
+        .collect();
     let existing_shared: HashMap<&str, (Uuid, &Vec<Uuid>)> = keep
         .shared
         .iter()
@@ -286,12 +311,17 @@ pub async fn put_state_impl(app: &AppState, body: PutState) -> Result<PutStateAc
             status: StatusCode::INTERNAL_SERVER_ERROR,
         })?;
         password_hashes.insert(account.address.to_string(), hash);
+        // Inherited, never taken from the request: see `existing_totp`.
+        let totp = existing_totp
+            .get(account.address.as_str())
+            .map(|factor| (*factor).clone());
         desired.accounts.push(Account {
             id: ids_by_address[account.address.as_str()],
             address: account.address.clone(),
             display_name: account.display_name.clone(),
             quota_bytes: account.quota_bytes,
             admin: account.admin,
+            totp,
         });
     }
 

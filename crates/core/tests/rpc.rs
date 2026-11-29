@@ -46,6 +46,7 @@ async fn surface(tag: &str) -> (RpcSurface, PathBuf) {
                 address: ayane_proto::Address::parse("test@example.test").expect("addr"),
                 display_name: "Test".to_owned(),
                 quota_bytes: 0,
+                totp: None,
                 admin: false,
             }],
             // A shared mailbox the account is a member of, so the send leg
@@ -91,6 +92,7 @@ async fn surface(tag: &str) -> (RpcSurface, PathBuf) {
         config: Arc::new(config),
         auth: Arc::new(ayane::auth::AuthState::local()),
         mail_health: None,
+        pending_totp: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
     };
     let surface = RpcSurface {
         app,

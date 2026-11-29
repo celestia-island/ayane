@@ -515,6 +515,7 @@ mod tests {
                     address: addr("inbox@example.com"),
                     display_name: "Inbox".to_owned(),
                     quota_bytes: 1_073_741_824,
+                    totp: None,
                     admin: false,
                 },
                 Account {
@@ -522,6 +523,7 @@ mod tests {
                     address: addr("stale@retired.example"),
                     display_name: "Stale".to_owned(),
                     quota_bytes: 0,
+                    totp: None,
                     admin: false,
                 },
             ],
@@ -843,6 +845,7 @@ mod tests {
                 address: addr(&format!("{local}@example.com")),
                 display_name: (*local).to_owned(),
                 quota_bytes: 0,
+                totp: None,
                 admin: false,
             });
         }
@@ -1058,6 +1061,7 @@ mod tests {
                 address: addr(&format!("{long}@example.com")),
                 display_name: "Long".to_owned(),
                 quota_bytes: 0,
+                totp: None,
                 admin: false,
             }],
             ..variants_state(0b0001)
@@ -1285,6 +1289,7 @@ mod tests {
             address: addr("sa@example.com"),
             display_name: "Sa".to_owned(),
             quota_bytes: 0,
+            totp: None,
             admin: false,
         });
         state.aliases.push(Alias {

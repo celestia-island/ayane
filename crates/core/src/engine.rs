@@ -1021,6 +1021,7 @@ mod tests {
                     address: ayane_proto::Address::parse("inbox@example.test").expect("addr"),
                     display_name: "Inbox".to_owned(),
                     quota_bytes: 0,
+                    totp: None,
                     admin: false,
                 }],
                 shared: vec![ayane_proto::SharedMailbox {

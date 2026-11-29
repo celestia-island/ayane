@@ -1,6 +1,6 @@
 import { computed, defineComponent, onMounted, ref } from "vue";
 import { RouterView, useRoute, useRouter } from "vue-router";
-import { Globe, Link2, Mail, PenLine, Plug, ScanSearch, Send, Settings, ShieldAlert, SquarePen, Star, Trash2, Users } from "lucide-vue-next";
+import { Globe, Mail, PenLine, Plug, ScanSearch, Send, Settings, ShieldAlert, SquarePen, Star, Trash2, Users } from "lucide-vue-next";
 
 import {
   HkAboutBody,
@@ -11,7 +11,6 @@ import {
   HkHeaderPicker,
   HkIconButton,
   HkMenu,
-  HkModal,
   HkSelect,
   HkSettingsDialog,
   HkStatusBar,
@@ -45,6 +44,7 @@ import {
   setCurrentIdentity,
 } from "../lib/identity";
 import { useEngineHealth } from "../lib/health";
+import { avatarUrl } from "../lib/avatar";
 
 /** Build identity baked by vite (package version + <branch>:<hash7>). */
 declare const __AYANE_VERSION__: string;
@@ -105,13 +105,10 @@ export default defineComponent({
     const connState = ref<ConnectionState>("connecting");
     const settingsOpen = ref(false);
     const settingsSection = ref("language");
-    /** The hidden file input behind the upload-avatar button. */
-    const avatarInput = ref<HTMLInputElement>();
 
     const displayName = ref(localStorage.getItem("ayane.displayName") || "");
     const address = ref(localStorage.getItem("ayane.address") || "");
     const admin = ref(false);
-    const avatarUrl = ref(localStorage.getItem("ayane.avatar") || "");
     /**
      * Whether this mount's `session.whoami` has settled. No page of the
      * shell renders before it has: a session that still owes the mailbox
@@ -374,37 +371,6 @@ export default defineComponent({
     /** Pick a local image, cover-crop to 128px and store the data URL.
      *  Client-side only (the server keeps no profile blob yet) — the
      *  note in the account window says so. */
-    function onAvatarFile(e: Event): void {
-      const input = e.target as HTMLInputElement;
-      const file = input.files?.[0];
-      input.value = "";
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement("canvas");
-          canvas.width = 128;
-          canvas.height = 128;
-          const ctx = canvas.getContext("2d");
-          if (!ctx) return;
-          const scale = Math.max(128 / img.width, 128 / img.height);
-          const w = img.width * scale;
-          const h = img.height * scale;
-          ctx.drawImage(img, (128 - w) / 2, (128 - h) / 2, w, h);
-          avatarUrl.value = canvas.toDataURL("image/jpeg", 0.85);
-          localStorage.setItem("ayane.avatar", avatarUrl.value);
-        };
-        img.src = String(reader.result);
-      };
-      reader.readAsDataURL(file);
-    }
-
-    function removeAvatar(): void {
-      avatarUrl.value = "";
-      localStorage.removeItem("ayane.avatar");
-    }
-
     const aboutRows = computed(() => {
       const rows: { label: string; value: string; meta?: string }[] = [
         { label: t("settings.panel"), value: __AYANE_VERSION__ },
@@ -478,69 +444,20 @@ export default defineComponent({
                   }: {
                     open: boolean;
                     onUpdateOpen: (v: boolean) => void;
-                  }) => (
-                    <HkModal
-                      modelValue={open}
-                      onUpdate:modelValue={onUpdateOpen}
-                      title={t("menu.account")}
-                      width="26rem"
-                    >
-                      <div class="ay-account">
-                        <HkAvatar src={avatarUrl.value || undefined} name={displayName.value} size="lg" />
-                        <div class="ay-account-rows">
-                          <div class="ay-account-row">
-                            <span class="ay-account-label">{t("account.displayName")}</span>
-                            <span>{displayName.value || "—"}</span>
-                          </div>
-                          <div class="ay-account-row">
-                            <span class="ay-account-label">{t("account.address")}</span>
-                            <span class="ay-account-mono">{address.value || "—"}</span>
-                          </div>
-                          {admin.value && (
-                            <div class="ay-account-row">
-                              <span class="ay-account-label">{t("menu.account")}</span>
-                              <span class="ay-account-badge">{t("account.admin")}</span>
-                            </div>
-                          )}
-                        </div>
-                        <div class="ay-account-actions">
-                          {/* The way in to linked sign-ins: the identity
-                              menu is the account's own surface, and
-                              linking is an account action. */}
-                          <HkButton
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => {
-                              onUpdateOpen(false);
-                              void router.push("/account");
-                            }}
-                          >
-                            <Link2 size={14} /> {t("menu.linked")}
-                          </HkButton>
-                          <input
-                            ref={avatarInput}
-                            type="file"
-                            accept="image/*"
-                            style="display: none"
-                            onChange={onAvatarFile}
-                          />
-                          <HkButton
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => avatarInput.value?.click()}
-                          >
-                            {t("account.uploadAvatar")}
-                          </HkButton>
-                          {avatarUrl.value && (
-                            <HkButton variant="ghost" size="sm" onClick={removeAvatar}>
-                              {t("account.removeAvatar")}
-                            </HkButton>
-                          )}
-                        </div>
-                        <p class="ay-account-note">{t("account.avatarNote")}</p>
-                      </div>
-                    </HkModal>
-                  ),
+                  }) => {
+                    // The account window is a PAGE, not a blocking dialog:
+                    // the header's account row lands on /account (the
+                    // account page owns identity, security and linked
+                    // sign-ins) and the menu just closes. A render pass
+                    // with `open` true navigates once — the slot renders
+                    // nothing, so there is no dialog to re-open and the
+                    // loop cannot form.
+                    if (open) {
+                      onUpdateOpen(false);
+                      void router.push("/account");
+                    }
+                    return [];
+                  },
                 }}
               />
             ),
