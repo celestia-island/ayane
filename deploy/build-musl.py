@@ -130,6 +130,27 @@ def main() -> int:
     stamp = f"{branch}:{rev[:7]}"
     rule(f"building {TARGET} from HEAD {rev} (stamp {stamp})")
 
+    # The webmail panel is built HERE, from this tree, with the SAME stamp:
+    # `#[derive(RustEmbed)]` bakes `packages/webui/dist` in at compile time,
+    # and the committed dist is whatever branch last ran `pnpm build` — a
+    # binary built from master could therefore ship a panel whose own
+    # version line names a feature branch, which is exactly the "two
+    # versions in one footer" the status bar exists to expose. Rebuilding
+    # closes it: both rows are stamped by this lane, from this checkout.
+    pnpm = shutil.which("pnpm")
+    if pnpm is None:
+        fail("pnpm is not on PATH: the panel cannot be built from this tree")
+    webui_env = {
+        **os.environ,
+        "AYANE_BUILD_BRANCH": branch,
+        "AYANE_BUILD_COMMIT": rev[:7],
+    }
+    if run([pnpm, "--dir", "packages/webui", "build"], env=webui_env).returncode != 0:
+        fail("pnpm build (packages/webui)")
+    panel = root / "packages" / "webui" / "dist" / "index.html"
+    if not panel.is_file():
+        fail(f"the panel build produced no {panel}")
+
     cargo = shutil.which("cargo")
     if cargo is None:
         fail("cargo is not on PATH")
@@ -168,6 +189,16 @@ def main() -> int:
         fail(
             f"{binary} does not contain {ENGINE_MARKER.decode()}: it was not built from "
             "this tree (the 2026-11-27 cutover's binary was exactly this)"
+        )
+    # The panel inside the binary carries its OWN build line, and it must
+    # name this same stamp: a panel stamped from another branch would show
+    # a split footer (panel says one branch, engine says another) — the
+    # exact confusion the two-row status bar was added to expose, caused
+    # by shipping a committed dist.
+    if stamp.encode() not in payload:
+        fail(
+            f"{binary} does not embed a panel stamped {stamp!r}: the embedded "
+            "webui/dist does not come from this build (the lane rebuilds it above)"
         )
 
     version = subprocess.run(
