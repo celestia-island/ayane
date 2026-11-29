@@ -120,16 +120,17 @@ pub fn build_draft_message(
     let mut builder = Message::builder()
         .from(from_mailbox)
         .subject(subject.to_owned());
-    // ONE HEADER PER RECIPIENT, never a comma-joined string: an address
-    // may legitimately contain a comma inside a quoted display name, so a
-    // joined field cannot be split back without corrupting it. A parseable
-    // recipient is a real `To`; anything else (a half-typed entry) rides
-    // `X-Ayane-Draft-To` verbatim, safe-encoded — the reader concatenates
-    // every such header in order, which is exactly the field's own order.
-    let draft_header = HeaderName::new_from_ascii("X-Ayane-Draft-To".to_owned())
-        .map_err(|_| ComposeError::Message("draft header name rejected".to_owned()))?;
+    // ONE HEADER CARRYING A QUOTED LIST — never a bare comma join, and
+    // never one header per entry: `raw_header` REPLACES a same-named
+    // header (lettre's `insert_raw`), so a loop of them keeps only the
+    // last and silently drops every earlier half-typed recipient. Each
+    // entry is therefore quoted (`"..."`, with `\` and `"` escaped), which
+    // makes an in-entry comma just a character of the quoted string while
+    // the reader still sees one field. A parseable recipient is a real
+    // `To`; anything else (a half-typed entry) rides the draft header.
     let mut any_addressable = false;
     let mut any = false;
+    let mut unparsed: Vec<String> = Vec::new();
     for recipient in to {
         let trimmed = recipient.trim();
         if trimmed.is_empty() {
@@ -144,11 +145,21 @@ pub fn build_draft_message(
                 any_addressable = true;
                 builder = builder.to(Mailbox::new(None, addr));
             }
-            None => {
-                builder =
-                    builder.raw_header(HeaderValue::new(draft_header.clone(), trimmed.to_owned()));
-            }
+            None => unparsed.push(trimmed.to_owned()),
         }
+    }
+    if !unparsed.is_empty() {
+        let draft_header = HeaderName::new_from_ascii("X-Ayane-Draft-To".to_owned())
+            .map_err(|_| ComposeError::Message("draft header name rejected".to_owned()))?;
+        let field = unparsed
+            .iter()
+            .map(|entry| {
+                let escaped = entry.replace('\\', "\\\\").replace('"', "\\\"");
+                format!("\"{escaped}\"")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        builder = builder.raw_header(HeaderValue::new(draft_header, field));
     }
     // The builder refuses a message with no destination at all. A draft
     // with at least one real `To` has its envelope; one whose every entry
@@ -487,8 +498,67 @@ mod tests {
         assert_eq!(
             parsed.draft_to,
             vec!["Doe, John <john@example.com>".to_owned()],
-            "one header per entry, read back as one entry"
+            "one quoted entry, read back as one entry"
         );
+    }
+
+    /// TWO half-typed entries must both survive. This is the case the
+    /// one-header-per-entry shape silently lost: `raw_header` REPLACES a
+    /// same-named header, so the second write dropped the first and the
+    /// reader (which then saw one header) could never notice. The quoted
+    /// list keeps them in one field, and this pin turns red if either the
+    /// writer collapses back to a single entry or the reader degrades to
+    /// last-value-wins.
+    #[test]
+    fn two_half_typed_draft_entries_both_survive_the_round_trip() {
+        let entries = vec![
+            "ops@ (still looking up the domain)".to_owned(),
+            "Doe, John <john@example.com>".to_owned(),
+        ];
+        let message = build_draft_message(
+            &addr("noreply@example.com"),
+            "ayane",
+            &entries,
+            "half",
+            "body",
+        )
+        .expect("draft");
+        let bytes = render(&message);
+        let text = String::from_utf8_lossy(&bytes);
+        // One field, both entries, and the comma-bearing one is inside
+        // quotes so it is not read as two.
+        assert_eq!(
+            text.matches("X-Ayane-Draft-To:").count(),
+            1,
+            "the draft carries exactly one list field: {text}"
+        );
+        let parsed = crate::mime::parse(&bytes).expect("parse back");
+        assert_eq!(
+            parsed.draft_to, entries,
+            "every half-typed entry survives, in field order"
+        );
+    }
+
+    /// The list reader's own edges: quoted commas survive, a bare entry is
+    /// taken verbatim, and escaped quotes do not end the quoted run.
+    #[test]
+    fn the_quoted_list_reader_honours_commas_quotes_and_escapes() {
+        assert_eq!(
+            crate::mime::split_quoted_list(r#""a@x", "Doe, John <j@x>""#),
+            vec!["a@x".to_owned(), "Doe, John <j@x>".to_owned()]
+        );
+        // No quotes: commas separate (the shape an older writer produced).
+        assert_eq!(
+            crate::mime::split_quoted_list("a@x, b@y"),
+            vec!["a@x".to_owned(), "b@y".to_owned()]
+        );
+        // An escaped quote inside a quoted entry does not end the run.
+        assert_eq!(
+            crate::mime::split_quoted_list(r#""say \"hi\", please", "b@y""#),
+            vec![r#"say "hi", please"#.to_owned(), "b@y".to_owned()]
+        );
+        // Empty and whitespace-only fields produce no entries.
+        assert!(crate::mime::split_quoted_list("   ").is_empty());
     }
 
     #[test]

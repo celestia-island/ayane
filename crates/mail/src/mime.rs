@@ -44,12 +44,14 @@ pub struct ParsedMessage {
     pub date_epoch: Option<i64>,
     /// `Subject` header.
     pub subject: Option<String>,
-    /// Raw `X-Ayane-Draft-To` headers — the composer's recipient input as
-    /// the draft saved it (a half-typed address never becomes a real `To`).
-    /// ONE HEADER PER ENTRY, never a comma-joined field: an address may
-    /// carry a comma inside a quoted display name, and a joined string
-    /// cannot be split back without corrupting it. Empty when the draft
-    /// carries none; only drafts populate it.
+    /// The composer's half-typed recipient entries, as the draft saved
+    /// them (a parseable address never becomes one — it is a real `To`).
+    ///
+    /// The field is ONE header carrying a quoted list (`"a@x", "Doe, John
+    /// <j@x>"`): quoting is what lets an entry contain a comma, and a
+    /// single header is what survives lettre's `raw_header` replacing any
+    /// same-named predecessor instead of appending to it. Empty when the
+    /// draft carries none; only drafts populate it.
     pub draft_to: Vec<String>,
     /// Plain-text body when the message has one.
     pub text: Option<String>,
@@ -154,12 +156,14 @@ pub fn parse(raw: &[u8]) -> Option<ParsedMessage> {
         date: message.date().map(|d| d.to_rfc3339()),
         date_epoch: message.date().and_then(epoch_of),
         subject: message.subject().map(str::to_owned),
+        // One header, a quoted list: split on commas that sit OUTSIDE
+        // quotes and unquote each entry, so an entry's own comma survives.
         draft_to: message
             .headers()
-            .all("X-Ayane-Draft-To")
-            .filter_map(|header| header.value().as_text())
-            .map(str::to_owned)
-            .collect(),
+            .value("X-Ayane-Draft-To")
+            .and_then(|value| value.as_text())
+            .map(split_quoted_list)
+            .unwrap_or_default(),
         text,
         html,
         attachments,
@@ -205,6 +209,49 @@ fn epoch_of(date: mail_parser::DateTime) -> Option<i64> {
         .checked_add(i64::from(date.minute) * 60)?
         .checked_add(i64::from(date.second))?;
     seconds.checked_sub(offset)
+}
+
+/// Split a comma-separated field whose entries are double-quoted, honouring
+/// quoted commas and the `\\` / `\"` escapes the writer applies. An entry
+/// with no quotes is taken verbatim up to the next comma — the shape a
+/// hand-written header may carry.
+pub fn split_quoted_list(field: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut escaped = false;
+    for ch in field.chars() {
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            ',' if !quoted => {
+                let trimmed = normalize_folded(&current);
+                if !trimmed.is_empty() {
+                    out.push(trimmed);
+                }
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    let trimmed = normalize_folded(&current);
+    if !trimmed.is_empty() {
+        out.push(trimmed);
+    }
+    out
+}
+
+/// A header field may be folded across lines: the continuation's
+/// leading whitespace (and any CR/LF) is layout, not content. Collapsing
+/// it back to single spaces is what makes a long entry compare equal to
+/// what the user typed.
+fn normalize_folded(entry: &str) -> String {
+    entry.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Days since 1970-01-01 of a proleptic Gregorian date (Hinnant's
