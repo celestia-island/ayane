@@ -34,6 +34,11 @@ use ayane_store::RedbStateStore;
 /// `x86_64-unknown-linux-musl` here.
 const VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
+    " ",
+    // From `build.rs`: the git identity the pipeline stamped in — the same
+    // line `/api/health` reports as `engine_version`, so the banner and the
+    // panel agree on which build a host runs.
+    env!("AYANE_BUILD_STAMP"),
     " (",
     env!("CARGO_PKG_NAME"),
     " ",

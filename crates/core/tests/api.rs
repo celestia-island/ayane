@@ -150,8 +150,25 @@ async fn health_is_open_and_reports_the_engine_stack() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(value["service"], "ayane");
     assert_eq!(value["status"], "ok");
-    assert_eq!(value["engine"]["mta"], "postfix");
+    // The mail plane is the self-written engine (`ayane-smtpd`) on both the
+    // SMTP and the IMAP face; the retired Postfix/Dovecot rig names must
+    // never come back, and the rspamd sidecar stays the filter.
+    assert_eq!(value["engine"]["mta"], "ayane-smtpd");
+    assert_eq!(value["engine"]["imap"], "ayane-smtpd");
     assert_eq!(value["engine"]["filter"], "rspamd");
+    // The engine row the webmail status bar renders: the version line
+    // `<semver> <branch>:<hash7>` the build pipeline stamps in. A build
+    // outside the pipeline stamps `dev`; either way the line is present
+    // and names the semver.
+    let engine_version = value["engine_version"].as_str().expect("engine_version");
+    assert!(
+        engine_version.starts_with(env!("CARGO_PKG_VERSION")),
+        "engine_version {engine_version:?} does not start with the crate semver"
+    );
+    // The network block: the transport the panel rides and the region —
+    // `XX` when the deployment declares none.
+    assert_eq!(value["network"]["transport"], "ws");
+    assert_eq!(value["network"]["region"], "XX");
 }
 
 // MUT:api-fallback-never-spa
