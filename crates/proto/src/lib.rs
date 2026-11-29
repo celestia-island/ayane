@@ -755,13 +755,22 @@ impl DesiredState {
             // enrolled factor's secret is held to the exact alphabet the
             // `otpauth://` URIs carry: RFC 4648 uppercase, no padding, and
             // at least 128 bits of entropy (16 bytes' worth of symbols).
+            //
+            // An EMPTY secret and the redaction marker are not secrets to
+            // judge: a read redacts every enrolled secret to the marker and
+            // a bulk state save inherits the stored factor rather than
+            // carrying it (see `put_state_impl`), so refusing those here
+            // would block an unrelated save (a display-name edit) over a
+            // secret the request never held. This layer's job is to refuse
+            // a secret that WILL be stored and cannot work.
             if let Some(factor) = &account.totp {
                 let secret = factor.secret.trim();
-                let valid = !secret.is_empty()
-                    && secret.len() >= 26
-                    && secret
-                        .bytes()
-                        .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit());
+                let redacted = secret.is_empty() || secret == "__redacted__";
+                let valid = redacted
+                    || (secret.len() >= 26
+                        && secret
+                            .bytes()
+                            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit()));
                 if !valid {
                     return Err(StateError::MalformedTotpSecret(account.address.to_string()));
                 }

@@ -2380,8 +2380,10 @@ fn load_state(app: &AppState) -> Value {
 pub const REDACTED_SENTINEL: &str = "__redacted__";
 
 /// Strip the state's embedded secrets before any read leaves the process:
-/// the MCP token (revealed only once, at rotation) and the arona bearer
-/// token never ride an API reply. Absent-slice round-trip keeps PUTs safe.
+/// the MCP token (revealed only once, at rotation), the arona bearer
+/// token, and every enrolled TOTP secret. Absent-slice round-trip keeps
+/// PUTs safe: a secret that comes back as the sentinel means "keep the
+/// stored one", which is why the write side recognises the marker.
 fn redact_state(mut value: Value) -> Value {
     if let Some(Value::String(token)) = value.pointer_mut("/mcp/token") {
         if !token.is_empty() {
@@ -2391,6 +2393,21 @@ fn redact_state(mut value: Value) -> Value {
     if let Some(Value::String(token)) = value.pointer_mut("/audit/ai/api_token") {
         if !token.is_empty() {
             *token = REDACTED_SENTINEL.to_owned();
+        }
+    }
+    // A TOTP secret is a bearer second factor: anyone who reads it can
+    // mint codes. It never rides a state read — the admin panel's JSON
+    // editor shows the marker, and writing it back keeps the stored
+    // secret (see `put_state_impl`'s inheritance).
+    if let Some(Value::Array(accounts)) = value.pointer_mut("/accounts") {
+        for account in accounts {
+            if let Some(Value::Object(factor)) = account.pointer_mut("/totp") {
+                if let Some(Value::String(secret)) = factor.get_mut("secret") {
+                    if !secret.is_empty() {
+                        *secret = REDACTED_SENTINEL.to_owned();
+                    }
+                }
+            }
         }
     }
     value

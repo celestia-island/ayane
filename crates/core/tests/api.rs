@@ -25,11 +25,16 @@ fn temp_dir(tag: &str) -> PathBuf {
 struct Fixture {
     app: Router,
     state_dir: PathBuf,
+    /// The same store instance the app under test holds: the seed tests
+    /// write factors the API cannot (that is the point — enrolment is
+    /// the account's own surface, not the bulk editor's).
+    store: std::sync::Arc<dyn ayane_store::StateStore>,
 }
 
 fn fixture(tag: &str, token: Option<&str>) -> Fixture {
     let root = temp_dir(tag);
-    let store = RedbStateStore::open(root.join("store.redb")).expect("store");
+    let store: std::sync::Arc<dyn ayane_store::StateStore> =
+        std::sync::Arc::new(RedbStateStore::open(root.join("store.redb")).expect("store"));
     let driver = RecordingDriver::new(root.join("docker-compose.yml"));
     std::fs::write(root.join("docker-compose.yml"), "name: ayane\n").expect("compose stub");
     let config = Config {
@@ -45,7 +50,7 @@ fn fixture(tag: &str, token: Option<&str>) -> Fixture {
         mail: ayane::config::MailConfig::default(),
     };
     let app = ayane::app(AppState {
-        store: Arc::new(store),
+        store: store.clone(),
         driver: Arc::new(driver),
         config: Arc::new(config),
         auth: Arc::new(ayane::auth::AuthState::local()),
@@ -56,6 +61,7 @@ fn fixture(tag: &str, token: Option<&str>) -> Fixture {
     Fixture {
         app,
         state_dir: root.join("state"),
+        store,
     }
 }
 
@@ -282,6 +288,74 @@ async fn put_state_stores_and_redacts() {
         !serialized.contains("ayane-dev-pass"),
         "GET state must never expose passwords: {serialized}"
     );
+}
+
+/// A TOTP factor survives a bulk state save and its secret never leaves
+/// the process on a state read. This is the regression pin for the two
+/// audit findings the enrolment feature introduced and this fix closed:
+/// a `PUT` that carried no factor must not unenrol one (a lockout in one
+/// panel click), and a `GET` that echoed the secret would hand every
+/// bearer code to whoever can read the admin panel.
+#[tokio::test]
+async fn totp_factor_survives_state_put_and_its_secret_never_reads_back() {
+    let fixture = fixture("totp-put", Some("sekret"));
+    // First a bulk save to lay the three accounts down (the store starts
+    // empty), then seed one of them with an enrolled factor directly —
+    // enrolment is the account's own surface, not the bulk editor's.
+    let (status, ack) = put_state(&fixture.app, "sekret").await;
+    assert_eq!(status, StatusCode::OK, "ack {ack}");
+    seeded_account_with_factor(&fixture, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 42);
+
+    // The READ masks the secret but keeps the factor visible.
+    let (status, state) = get(&fixture.app, "/api/v1/state", Some("sekret")).await;
+    assert_eq!(status, StatusCode::OK);
+    let alice_view = state["accounts"]
+        .as_array()
+        .expect("accounts")
+        .iter()
+        .find(|account| account["address"] == "alice@example.test")
+        .expect("alice in read");
+    assert_eq!(alice_view["totp"]["secret"], "__redacted__");
+    assert_eq!(alice_view["totp"]["last_step"], 42);
+    let serialized = state.to_string();
+    assert!(
+        !serialized.contains("GEZDGNBVGY3TQOJQ"),
+        "GET state must never expose a TOTP secret: {serialized}"
+    );
+
+    // The WRITE carries no factor at all (PutAccount has no such field)
+    // — yet the stored factor must survive untouched.
+    let (status, ack) = put_state(&fixture.app, "sekret").await;
+    assert_eq!(status, StatusCode::OK, "ack {ack}");
+    let stored = fixture.store.load().expect("stored after put");
+    let alice = stored
+        .desired
+        .accounts
+        .iter()
+        .find(|account| account.address.as_str() == "alice@example.test")
+        .expect("alice after put");
+    let factor = alice.totp.as_ref().expect("factor survives the bulk save");
+    assert_eq!(factor.secret, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+    assert_eq!(factor.last_step, 42);
+}
+
+/// Write `secret`/`last_step` onto alice's account through the same
+/// store instance the app holds, replacing the whole snapshot (a store
+/// save is snapshot-shaped; the caller passes the freshly loaded one).
+fn seeded_account_with_factor(fixture: &Fixture, secret: &str, last_step: u64) {
+    let stored = fixture.store.load().expect("stored");
+    let mut seeded = stored.clone();
+    let account = seeded
+        .desired
+        .accounts
+        .iter_mut()
+        .find(|account| account.address.as_str() == "alice@example.test")
+        .expect("alice");
+    account.totp = Some(ayane_proto::TotpFactor {
+        secret: secret.to_owned(),
+        last_step,
+    });
+    fixture.store.save(&seeded).expect("seed");
 }
 
 #[tokio::test]

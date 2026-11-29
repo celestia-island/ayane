@@ -83,6 +83,16 @@ let stagePassword = "";
 /** Whether the current verify stage is the TOTP one (the password has
  *  already been proven once and the card is collecting the code). */
 let totpStage = false;
+/**
+ * The sign-in attempt's generation. Every entry into the verify flow (a
+ * new account submitted, a back navigation, a reset) bumps it; an answer
+ * that arrives for an older generation is dropped instead of writing a
+ * stale password or pushing a route the user already left. Without this,
+ * an in-flight `session.login` can land AFTER `onVerifyBack` and either
+ * overwrite `stagePassword` with the previous account's password or walk
+ * the user into the app they backed out of.
+ */
+let attemptGeneration = 0;
 /** The provider row whose sign-in is being started (it stays disabled). */
 const starting = ref<string | null>(null);
 
@@ -294,6 +304,10 @@ async function startProvider(provider: string): Promise<void> {
 function onAccountSubmit(_channel: string, username: string): void {
   const name = username.trim();
   if (!name) return;
+  // A new name is a new attempt: whatever an older in-flight call was
+  // proving belongs to the previous account and must not land.
+  attemptGeneration += 1;
+  resetTotpStage();
   account.value = name;
   verifyOpen.value = true;
 }
@@ -304,9 +318,16 @@ function onAccountSubmit(_channel: string, username: string): void {
  * proof is replayed with the code (`session.login` takes both in one
  * call); a `totp_required` answer swaps the card's announced factor to
  * `totp` and keeps the stage open, never minting a session early.
+ *
+ * Every `await` is followed by a generation check: an answer that belongs
+ * to an abandoned attempt (the user went back, or submitted another
+ * account) is dropped — it may not overwrite the held password and may
+ * not navigate.
  */
 async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
   if (kind !== "password" && kind !== "totp") return;
+  const generation = attemptGeneration;
+  const stale = () => generation !== attemptGeneration;
   pending.value = true;
   try {
     if (kind === "password") stagePassword = proof;
@@ -316,6 +337,7 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
         password: stagePassword,
         totp_code: totpCode,
       });
+      if (stale()) return;
       if (result.totp_required) {
         totpStage = true;
         verifyFactors.value = ["totp"];
@@ -329,6 +351,7 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
       "session.login",
       { address: account.value, password: stagePassword, totp_code: totpCode },
     );
+    if (stale()) return;
     if (result.totp_required) {
       totpStage = true;
       verifyFactors.value = ["totp"];
@@ -339,11 +362,20 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
     remember(result.address, result.display_name);
     await router.push(landingPath());
   } catch (e) {
-    // A wrong code keeps the card on the TOTP stage — the password is
-    // already proven, and the card's next proof is another code.
+    if (stale()) return;
+    // A non-TOTP refusal means the card is showing a factor this answer
+    // cannot satisfy (a wrong code on a card that is not really on the
+    // TOTP stage). Return it to the password stage so the next proof is
+    // the one the server accepts, instead of leaving a code box that can
+    // never succeed.
+    if (kind === "totp") {
+      resetTotpStage();
+    } else if (totpStage) {
+      resetTotpStage();
+    }
     toastError(e);
   } finally {
-    pending.value = false;
+    if (!stale()) pending.value = false;
   }
 }
 
@@ -356,6 +388,8 @@ function resetTotpStage(): void {
 }
 
 function onVerifyBack(): void {
+  // Abandon the attempt: an answer still in flight belongs to it.
+  attemptGeneration += 1;
   resetTotpStage();
   verifyOpen.value = false;
   // A locked session has nowhere to go back to: the card is the only way
