@@ -4,4 +4,5 @@ node_modules
 .env
 *.local.toml
 deploy/.env
-/state/
+/state/__pycache__/
+*.pyc
