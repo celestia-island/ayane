@@ -34,7 +34,7 @@ pub enum ComposeError {
 pub fn build_plain_message(
     from: &Address,
     from_name: &str,
-    to: &Address,
+    to: &[Address],
     subject: &str,
     body: &str,
 ) -> Result<Message, ComposeError> {
@@ -57,7 +57,7 @@ pub fn build_plain_message_as(
     from: &Address,
     from_name: &str,
     envelope_from: &Address,
-    to: &Address,
+    to: &[Address],
     subject: &str,
     body: &str,
 ) -> Result<Message, ComposeError> {
@@ -65,14 +65,15 @@ pub fn build_plain_message_as(
     reject_newlines("subject", subject)?;
 
     let from = Mailbox::new(Some(from_name.to_owned()), lettre_address(from)?);
-    let to = Mailbox::new(None, lettre_address(to)?);
 
-    let message = Message::builder()
-        .from(from)
-        .to(to.clone())
+    let mut builder = Message::builder().from(from);
+    for address in to {
+        builder = builder.to(Mailbox::new(None, lettre_address(address)?));
+    }
+    let message = builder
         .subject(subject.to_owned())
         .header(ContentType::TEXT_PLAIN)
-        .envelope(envelope_of(envelope_from, &to)?)
+        .envelope(envelope_of(envelope_from, to)?)
         .body(body.to_owned())
         .map_err(|error| ComposeError::Message(error.to_string()))?;
 
@@ -81,8 +82,11 @@ pub fn build_plain_message_as(
 
 /// The `MAIL FROM` / `RCPT TO` pair for one message: the sending account
 /// and the recipient the headers name.
-fn envelope_of(envelope_from: &Address, to: &Mailbox) -> Result<Envelope, ComposeError> {
-    let recipients = vec![to.email.clone()];
+fn envelope_of(envelope_from: &Address, to: &[Address]) -> Result<Envelope, ComposeError> {
+    let recipients: Vec<LettreAddress> = to
+        .iter()
+        .map(lettre_address)
+        .collect::<Result<_, _>>()?;
     Envelope::new(Some(lettre_address(envelope_from)?), recipients)
         .map_err(|error| ComposeError::Address(error.to_string()))
 }
@@ -211,7 +215,7 @@ fn parse_content_type(raw: &str) -> ContentType {
 pub fn build_composed_message(
     from: &Address,
     from_name: &str,
-    to: &Address,
+    to: &[Address],
     subject: &str,
     markdown: &str,
     attachments: &[OutgoingAttachment],
@@ -228,7 +232,7 @@ pub fn build_composed_message(
 pub fn build_composed_message_mode(
     from: &Address,
     from_name: &str,
-    to: &Address,
+    to: &[Address],
     subject: &str,
     body: &str,
     attachments: &[OutgoingAttachment],
@@ -257,7 +261,7 @@ pub fn build_composed_message_as(
     from: &Address,
     from_name: &str,
     envelope_from: &Address,
-    to: &Address,
+    to: &[Address],
     subject: &str,
     body: &str,
     attachments: &[OutgoingAttachment],
@@ -267,7 +271,6 @@ pub fn build_composed_message_as(
     reject_newlines("subject", subject)?;
 
     let from = Mailbox::new(Some(from_name.to_owned()), lettre_address(from)?);
-    let to = Mailbox::new(None, lettre_address(to)?);
 
     let alternative = if markdown {
         MultiPart::alternative_plain_html(body.to_owned(), markdown_to_html(body))
@@ -298,11 +301,13 @@ pub fn build_composed_message_as(
         mixed
     };
 
-    let message = Message::builder()
-        .from(from)
-        .to(to.clone())
+    let mut builder = Message::builder().from(from);
+    for address in to {
+        builder = builder.to(Mailbox::new(None, lettre_address(address)?));
+    }
+    let message = builder
         .subject(subject.to_owned())
-        .envelope(envelope_of(envelope_from, &to)?)
+        .envelope(envelope_of(envelope_from, to)?)
         .multipart(body)
         .map_err(|error| ComposeError::Message(error.to_string()))?;
 
@@ -340,7 +345,7 @@ mod tests {
         let message = build_plain_message(
             &addr("noreply@example.com"),
             "ayane",
-            &addr("ops@example.com"),
+            &[addr("ops@example.com")],
             "Quota warning",
             "Your mailbox is 90% full.",
         )
@@ -359,7 +364,7 @@ mod tests {
         let error = build_plain_message(
             &addr("noreply@example.com"),
             "ayane",
-            &addr("ops@example.com"),
+            &[addr("ops@example.com")],
             "hello\r\nBcc: victim@example.com",
             "body",
         )
@@ -372,7 +377,7 @@ mod tests {
         let error = build_plain_message(
             &addr("noreply@example.com"),
             "ayane\nBcc: victim@example.com",
-            &addr("ops@example.com"),
+            &[addr("ops@example.com")],
             "hello",
             "body",
         )
@@ -426,8 +431,15 @@ mod tests {
         let header_from = addr("alice+lists@example.com");
         let account = addr("alice@example.com");
         let to = addr("boss@example.com");
-        let message = build_plain_message_as(&header_from, "Alice", &account, &to, "s", "b")
-            .expect("message");
+        let message = build_plain_message_as(
+            &header_from,
+            "Alice",
+            &account,
+            std::slice::from_ref(&to),
+            "s",
+            "b",
+        )
+        .expect("message");
         let rendered = String::from_utf8(render(&message)).expect("utf8");
         assert!(
             rendered.contains("From: Alice <alice+lists@example.com>"),
@@ -450,7 +462,9 @@ mod tests {
         // The plain builder derives the envelope from the header; the `_as`
         // form is the one that splits them — and only the SENDER is split:
         // the recipient set still comes from the same headers.
-        let derived = build_plain_message(&header_from, "Alice", &to, "s", "b").expect("message");
+        let derived =
+            build_plain_message(&header_from, "Alice", std::slice::from_ref(&to), "s", "b")
+                .expect("message");
         assert_eq!(
             derived.envelope().to(),
             message.envelope().to(),
@@ -471,7 +485,7 @@ mod tests {
             &header_from,
             "Alice",
             &account,
-            &to,
+            std::slice::from_ref(&to),
             "s",
             "b",
             &attachments,
@@ -526,7 +540,7 @@ mod tests {
         let message = build_composed_message(
             &addr("noreply@example.com"),
             "ayane",
-            &addr("ops@example.com"),
+            &[addr("ops@example.com")],
             "Report",
             "**bold** statement",
             &[OutgoingAttachment {
@@ -552,7 +566,7 @@ mod tests {
         let message = build_composed_message(
             &addr("noreply@example.com"),
             "ayane",
-            &addr("ops@example.com"),
+            &[addr("ops@example.com")],
             "Note",
             "plain note",
             &[],

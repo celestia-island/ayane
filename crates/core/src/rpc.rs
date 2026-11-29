@@ -34,6 +34,14 @@ use crate::auth::{self, AttemptPurpose, AuthError, IdentityLinks};
 use crate::session::{LoginError, Session, SessionStore};
 use crate::state::AppState;
 
+/// How deep into the INBOX the correspondent roster (`mail.contacts`)
+/// reads — one bounded head-read per message, the same price a folder
+/// click pays.
+const CONTACT_ROSTER_LIMIT: usize = 200;
+/// How many distinct correspondents the roster answers with: an
+/// autocomplete catalog, not an export.
+const CONTACT_LIMIT: usize = 50;
+
 /// Application error: path + prose (renders as `-32000` with
 /// `"<Path>: <prose>"`).
 #[derive(Debug, Clone)]
@@ -201,6 +209,7 @@ pub async fn dispatch(
         "mail.trash" => mail_route(app, sessions, ctx, &params, mail_trash).await,
         "mail.purge" => mail_route(app, sessions, ctx, &params, mail_purge).await,
         "mail.fromAddresses" => mail_route(app, sessions, ctx, &params, mail_from_addresses).await,
+        "mail.contacts" => mail_route(app, sessions, ctx, &params, mail_contacts).await,
         "mail.templates.list" => mail_route(app, sessions, ctx, &params, mail_templates_list).await,
         "mail.templates.save" => mail_route(app, sessions, ctx, &params, mail_templates_save).await,
         "mail.templates.delete" => {
@@ -806,6 +815,66 @@ fn reader_error(error: ayane_smtpd::ReaderError) -> AppError {
     AppError::new(path, error.to_string())
 }
 
+/// `mail.contacts`: the correspondent directory the compose screen
+/// autocompletes against — every address that has ever sent the signed-in
+/// mailbox mail, newest first, capped.
+///
+/// The roster is the INBOX's own `From` heads: `maildir_reader::list`
+/// already reads a bounded header block per message for the roster page,
+/// so the aggregation costs no extra IO beyond what one folder click
+/// costs. A "Sent" pass would need the `To:` head, which the listing rows
+/// do not carry yet — disclosed as the feature's first-step scope.
+async fn mail_contacts(app: AppState, session: Session, params: Value) -> Result<Value, AppError> {
+    let identity = read_identity(&app, &session, identity_of(&params))?;
+    let self_address = identity.as_str().to_ascii_lowercase();
+    let reader = reader_of(&app);
+    let folder = ayane_smtpd::INBOX_FOLDER.to_owned();
+    let listing = blocking(move || {
+        reader
+            .list(&identity, &folder, CONTACT_ROSTER_LIMIT)
+            .map_err(reader_error)
+    })
+    .await?;
+    // First occurrence wins the name (the freshest spelling of it) and
+    // fixes the order: newest correspondent first. The mailbox's own
+    // identity is never a contact of itself.
+    let mut seen: Vec<(String, Option<String>)> = Vec::new();
+    for row in &listing.messages {
+        let Some(raw) = row.from.as_ref() else {
+            continue;
+        };
+        // The header's raw `Name <addr>` / bare `addr` spelling, split on
+        // the last angle bracket: a display name can contain `<` inside a
+        // quoted phrase, but the routing address is always the final one.
+        let (name, address) = match raw.rfind('<') {
+            Some(idx) if raw.ends_with('>') => (
+                raw[..idx].trim().trim_matches('"').to_owned(),
+                raw[idx + 1..raw.len() - 1].trim().to_owned(),
+            ),
+            _ => (String::new(), raw.trim().to_owned()),
+        };
+        if address.is_empty() || address.to_ascii_lowercase() == self_address {
+            continue;
+        }
+        let key = address.to_ascii_lowercase();
+        if seen.iter().any(|(seen_addr, _)| *seen_addr == key) {
+            continue;
+        }
+        seen.push((key, if name.is_empty() { None } else { Some(name) }));
+        if seen.len() >= CONTACT_LIMIT {
+            break;
+        }
+    }
+    let contacts: Vec<Value> = seen
+        .into_iter()
+        .map(|(address, name)| match name {
+            Some(name) => json!({ "address": address, "name": name }),
+            None => json!({ "address": address }),
+        })
+        .collect();
+    Ok(json!({ "contacts": contacts }))
+}
+
 async fn mail_list(app: AppState, session: Session, params: Value) -> Result<Value, AppError> {
     let mailbox = mailbox_of(&params, ayane_smtpd::INBOX_FOLDER);
     let limit = params
@@ -885,8 +954,29 @@ async fn mail_send(app: AppState, session: Session, params: Value) -> Result<Val
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_owned();
-    let to = ayane_proto::Address::parse(&to)
-        .map_err(|e| AppError::new("Mail.BadRecipient", e.to_string()))?;
+    // The recipient SET: a JSON array of addresses, or a bare string for
+    // the one-recipient shape older panels still speak. Each entry parses
+    // on its own, with the failing one NAMED — "which of the four was
+    // mistyped" is the difference between a fix and a guess.
+    let to_values: Vec<String> = match params.get("to") {
+        Some(Value::Array(entries)) => entries
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        Some(Value::String(single)) => vec![single.clone()],
+        _ => vec![to.clone()],
+    };
+    if to_values.is_empty() {
+        return Err(AppError::new("Mail.BadRecipient", "no recipient given"));
+    }
+    let to = to_values
+        .iter()
+        .map(|raw| {
+            ayane_proto::Address::parse(raw)
+                .map_err(|e| AppError::new("Mail.BadRecipient", format!("{raw}: {e}")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
 
     // Send identity: the session's own address, or a shared mailbox this
     // account belongs to (the From picker's 公共信箱 entries).
@@ -978,10 +1068,10 @@ async fn mail_send(app: AppState, session: Session, params: Value) -> Result<Val
         .filter(|id| !id.trim().is_empty())
         .map(str::to_owned);
     let sent_identity = from_address.clone();
-    let recipient = to.clone();
+    let recipients = to.clone();
     let (session, app2) = (session.clone(), app.clone());
     blocking(move || {
-        submit_locally(&app2, &session, &from_address, &recipient, &raw)?;
+        submit_locally(&app2, &session, &from_address, &recipients, &raw)?;
         let reader = reader_of(&app2);
         // The Sent copy belongs in the mailbox the message was sent *as* —
         // a shared mailbox the sender is a member of files its own mail.
@@ -1019,7 +1109,10 @@ async fn mail_send(app: AppState, session: Session, params: Value) -> Result<Val
         Ok(())
     })
     .await?;
-    Ok(json!({ "queued": true, "to": to.as_str() }))
+    Ok(json!({
+        "queued": true,
+        "to": to.iter().map(|address| address.as_str()).collect::<Vec<_>>(),
+    }))
 }
 
 /// Stage a composed message in the engine's spool as one the submission
@@ -1035,7 +1128,7 @@ fn submit_locally(
     app: &AppState,
     session: &Session,
     from: &ayane_proto::Address,
-    to: &ayane_proto::Address,
+    to: &[ayane_proto::Address],
     raw: &[u8],
 ) -> Result<(), AppError> {
     let mail = &app.config.mail;
@@ -1058,7 +1151,10 @@ fn submit_locally(
     envelope.helo = String::new();
     envelope.remote_ip = String::new();
     envelope.authenticated = Some(session.address.as_str().to_owned());
-    envelope.recipients = vec![to.as_str().to_owned()];
+    envelope.recipients = to
+        .iter()
+        .map(|address| address.as_str().to_owned())
+        .collect();
     // RFC 5321 §4.4 allows a trace field for a submission; the `with`
     // protocol token is `ESMTPA` only when SMTP authenticated, which is not
     // what happened here. `ayane` with the session's own address says what
