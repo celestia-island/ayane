@@ -44,10 +44,15 @@ pub struct ParsedMessage {
     pub date_epoch: Option<i64>,
     /// `Subject` header.
     pub subject: Option<String>,
-    /// Raw `X-Ayane-Draft-To` header — the composer's recipient input as
-    /// the draft saved it (a half-typed address never becomes a real `To`).
-    /// Only drafts carry it; the composer reads it back on "continue".
-    pub draft_to: Option<String>,
+    /// The composer's half-typed recipient entries, as the draft saved
+    /// them (a parseable address never becomes one — it is a real `To`).
+    ///
+    /// The field is ONE header carrying a quoted list (`"a@x", "Doe, John
+    /// <j@x>"`): quoting is what lets an entry contain a comma, and a
+    /// single header is what survives lettre's `raw_header` replacing any
+    /// same-named predecessor instead of appending to it. Empty when the
+    /// draft carries none; only drafts populate it.
+    pub draft_to: Vec<String>,
     /// Plain-text body when the message has one.
     pub text: Option<String>,
     /// Ammonia-sanitised HTML body (safe to render; remote content removed).
@@ -151,11 +156,14 @@ pub fn parse(raw: &[u8]) -> Option<ParsedMessage> {
         date: message.date().map(|d| d.to_rfc3339()),
         date_epoch: message.date().and_then(epoch_of),
         subject: message.subject().map(str::to_owned),
+        // One header, a quoted list: split on commas that sit OUTSIDE
+        // quotes and unquote each entry, so an entry's own comma survives.
         draft_to: message
             .headers()
             .value("X-Ayane-Draft-To")
-            .and_then(|v| v.as_text())
-            .map(str::to_owned),
+            .and_then(|value| value.as_text())
+            .map(split_quoted_list)
+            .unwrap_or_default(),
         text,
         html,
         attachments,
@@ -201,6 +209,73 @@ fn epoch_of(date: mail_parser::DateTime) -> Option<i64> {
         .checked_add(i64::from(date.minute) * 60)?
         .checked_add(i64::from(date.second))?;
     seconds.checked_sub(offset)
+}
+
+/// Undo header FOLDING and nothing else.
+///
+/// A folded field reaches us as `... text\r\n continued ...`: the line
+/// break plus the continuation's leading whitespace is layout standing for
+/// a single space. Every other character is content — a run of plain spaces
+/// inside an entry must survive, so this is deliberately NOT a whitespace
+/// collapse (`split_whitespace` would rewrite `a  b` into `a b`, silently
+/// changing what the user typed).
+fn unfold(entry: &str) -> String {
+    let mut out = String::with_capacity(entry.len());
+    let mut rest = entry.trim();
+    while let Some(idx) = rest.find(['\r', '\n']) {
+        out.push_str(&rest[..idx]);
+        // The break plus the continuation's leading whitespace → one space
+        // (a break with no continuation text contributes nothing).
+        let after = rest[idx..].trim_start_matches(['\r', '\n', ' ', '\t']);
+        if !after.is_empty() && !out.ends_with(' ') {
+            out.push(' ');
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out.trim().to_owned()
+}
+
+/// Split a comma-separated field whose entries are double-quoted, honouring
+/// quoted commas and the `\\` / `\"` escapes the writer applies. An entry
+/// with no quotes is taken verbatim up to the next comma — the shape a
+/// hand-written header may carry.
+///
+/// Entries are then UNFOLDED, never whitespace-collapsed: `mail_parser`
+/// hands us the raw CRLF of a folded header, so the break plus its
+/// continuation whitespace has to become one space — while a run of plain
+/// spaces inside an entry is content and must survive (`a  b` must stay
+/// `a  b`, not become `a b`). Deleting the unfold step would leak raw
+/// `\r\n` into a recipient.
+pub fn split_quoted_list(field: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut escaped = false;
+    for ch in field.chars() {
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            ',' if !quoted => {
+                let entry = unfold(&current);
+                if !entry.is_empty() {
+                    out.push(entry);
+                }
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    let entry = unfold(&current);
+    if !entry.is_empty() {
+        out.push(entry);
+    }
+    out
 }
 
 /// Days since 1970-01-01 of a proleptic Gregorian date (Hinnant's

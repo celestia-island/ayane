@@ -280,9 +280,15 @@ export default defineComponent({
     /** The inbox is a CONSOLE, not a document: its master-detail surface
      *  owns the full content box (flush columns, internal scrolls), so
      *  the shell hands it the stage host — no page scroll viewport, no
-     *  padding. Every other page keeps the document host. */
+     *  padding. The composer joins it: a full-height sheet whose BODY
+     *  scrolls (a long plain-text body used to push the whole page past
+     *  the viewport — the editor's height chain needs the definite host
+     *  height the stage provides). Every other page keeps the document
+     *  host. */
     const contentMode = computed<"document" | "stage">(() =>
-      FOLDER_KEYS.some((folder) => route.path.startsWith(`/${folder}`)) ? "stage" : "document",
+      FOLDER_KEYS.some((folder) => route.path.startsWith(`/${folder}`)) || route.path.startsWith("/compose")
+        ? "stage"
+        : "document",
     );
 
     /** HkSelect's option model ({value,label}) — the header cascade takes

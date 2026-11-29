@@ -10,7 +10,9 @@ import {
   HkMenu,
   HkModal,
   HkSectionCard,
+  HkTagInput,
   type HkMenuItem,
+  type HkTagOption,
 } from "@celestia-island/hikari";
 
 import { rpc } from "../lib/rpc";
@@ -45,7 +47,42 @@ const router = useRouter();
  *  centre names the mailbox in use on every page) — the composer no
  *  longer carries a second, competing selector. */
 const from = computed(() => currentIdentity());
-const to = ref("");
+/**
+ * The chip field emits one key per entry — but a PASTE of
+ * `a@x, b@y; c@z` arrives as a single key, and one chip holding three
+ * addresses cannot be parsed by the server (it refuses the whole send).
+ * Splitting here keeps the field's contract honest: one address, one chip.
+ */
+function onRecipientsChange(next: string[]): void {
+  const split = next
+    .flatMap((entry) => entry.split(/[,;]/))
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  // Only write back when the split actually changed the shape — an
+  // ordinary single-address add keeps the reference and the field's own
+  // chips.
+  const same = split.length === next.length && split.every((entry, i) => entry === next[i]);
+  if (!same) to.value = split;
+}
+
+/** The panel's rows: label = the display name (falling back to the
+ *  address), meta = the address when a name exists. */
+const contactOptions = computed<HkTagOption[]>(() =>
+  contacts.value.map((contact) =>
+    contact.name
+      ? { key: contact.address, label: contact.name, meta: contact.address }
+      : { key: contact.address, label: contact.address },
+  ),
+);
+/** The recipient SET, one chip each — the family's tag editor (chips
+ *  in the bordered field, a chevron opening the searchable panel, free
+ *  text allowed: an address the catalog has never seen is still a valid
+ *  recipient). */
+const to = ref<string[]>([]);
+/** The correspondent catalog (mail.contacts): everyone who has ever sent
+ *  this mailbox mail, newest first — the panel filters it locally, so the
+ *  search itself never waits on the network. */
+const contacts = ref<{ address: string; name?: string }[]>([]);
 const subject = ref("");
 const body = ref("");
 /** markdown | plain — the editor's own segmented control flips this. */
@@ -159,6 +196,19 @@ async function saveAsTemplate(): Promise<void> {
 }
 
 onMounted(async () => {
+  // The catalog is read once, when the composer opens: the panel filters
+  // it locally, so every keystroke of a search is instant and the panel
+  // never sits on a spinner.
+  try {
+    const result = await rpc.call<{ contacts: { address: string; name?: string }[] }>(
+      "mail.contacts",
+      {},
+    );
+    contacts.value = result.contacts;
+  } catch {
+    // The catalog is an enhancement: an empty list still leaves the
+    // free-text field fully usable.
+  }
   void loadIdentities();
   void loadTemplates();
 
@@ -170,9 +220,20 @@ onMounted(async () => {
   // (X-Ayane-Draft-To carries the recipient exactly as it was typed).
   try {
     const result = await rpc.call<{
-      message: { to: string[]; draft_to?: string | null; subject: string | null; text: string | null };
+      message: {
+        to: string[];
+        draft_to?: string[] | null;
+        subject: string | null;
+        text: string | null;
+      };
     }>("mail.read", { uid: draftParam, mailbox: "Drafts", markSeen: false });
-    to.value = result.message.draft_to ?? result.message.to[0] ?? "";
+    // Half-typed entries ride their own `X-Ayane-Draft-To` headers (one
+    // per entry, in field order) — a joined string could not be split
+    // back without corrupting a quoted display name that contains a
+    // comma. The list IS the field's order.
+    to.value = (result.message.draft_to ?? []).length
+      ? result.message.draft_to!
+      : result.message.to.filter(Boolean);
     subject.value = result.message.subject ?? "";
     body.value = result.message.text ?? "";
     draftUid.value = draftParam;
@@ -182,6 +243,10 @@ onMounted(async () => {
 });
 
 async function send(): Promise<void> {
+  if (!to.value.length) {
+    toastError(new Error("Mail.BadRecipient: " + t("compose.toRequired")));
+    return;
+  }
   busy.value = true;
   try {
     const payload: Record<string, unknown> = {
@@ -265,7 +330,14 @@ async function saveDraft(): Promise<void> {
                 : t("compose.variantsPlus")
           }}
         </p>
-        <HkInput v-model="to" type="email" required :label="t('compose.to')" placeholder="someone@example.com" />
+        <HkTagInput
+          v-model="to"
+          :options="contactOptions"
+          allow-custom
+          :label="t('compose.to')"
+          :placeholder="t('compose.toPlaceholder')"
+          @update:model-value="onRecipientsChange"
+        />
         <HkInput v-model="subject" :label="t('compose.subject')" />
         <div class="compose-editor">
           <span class="compose-editor-label">{{ t("compose.body") }}</span>
@@ -345,7 +417,16 @@ async function saveDraft(): Promise<void> {
 </template>
 
 <style scoped>
-.compose { width: 100%; display: flex; flex-direction: column; }
+.compose {
+  width: 100%;
+  /* Stage host gives a definite height; the composer fills it and owns
+     its own internal scroll — nothing in it may push the page. */
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 /* The composer owns the page: a shipped sheet fills the viewport rather
    than floating as a centred card with dead space under it. */
 .compose :deep(.hk-section-card),

@@ -34,7 +34,7 @@ pub enum ComposeError {
 pub fn build_plain_message(
     from: &Address,
     from_name: &str,
-    to: &Address,
+    to: &[Address],
     subject: &str,
     body: &str,
 ) -> Result<Message, ComposeError> {
@@ -57,7 +57,7 @@ pub fn build_plain_message_as(
     from: &Address,
     from_name: &str,
     envelope_from: &Address,
-    to: &Address,
+    to: &[Address],
     subject: &str,
     body: &str,
 ) -> Result<Message, ComposeError> {
@@ -65,14 +65,15 @@ pub fn build_plain_message_as(
     reject_newlines("subject", subject)?;
 
     let from = Mailbox::new(Some(from_name.to_owned()), lettre_address(from)?);
-    let to = Mailbox::new(None, lettre_address(to)?);
 
-    let message = Message::builder()
-        .from(from)
-        .to(to.clone())
+    let mut builder = Message::builder().from(from);
+    for address in to {
+        builder = builder.to(Mailbox::new(None, lettre_address(address)?));
+    }
+    let message = builder
         .subject(subject.to_owned())
         .header(ContentType::TEXT_PLAIN)
-        .envelope(envelope_of(envelope_from, &to)?)
+        .envelope(envelope_of(envelope_from, to)?)
         .body(body.to_owned())
         .map_err(|error| ComposeError::Message(error.to_string()))?;
 
@@ -81,8 +82,8 @@ pub fn build_plain_message_as(
 
 /// The `MAIL FROM` / `RCPT TO` pair for one message: the sending account
 /// and the recipient the headers name.
-fn envelope_of(envelope_from: &Address, to: &Mailbox) -> Result<Envelope, ComposeError> {
-    let recipients = vec![to.email.clone()];
+fn envelope_of(envelope_from: &Address, to: &[Address]) -> Result<Envelope, ComposeError> {
+    let recipients: Vec<LettreAddress> = to.iter().map(lettre_address).collect::<Result<_, _>>()?;
     Envelope::new(Some(lettre_address(envelope_from)?), recipients)
         .map_err(|error| ComposeError::Address(error.to_string()))
 }
@@ -104,38 +105,67 @@ fn envelope_of(envelope_from: &Address, to: &Mailbox) -> Result<Envelope, Compos
 pub fn build_draft_message(
     from: &Address,
     from_name: &str,
-    to: &str,
+    to: &[String],
     subject: &str,
     body: &str,
 ) -> Result<Message, ComposeError> {
     reject_newlines("from display name", from_name)?;
     reject_newlines("subject", subject)?;
-    reject_newlines("to", to)?;
+    for recipient in to {
+        reject_newlines("to", recipient)?;
+    }
 
     let from_mailbox = Mailbox::new(Some(from_name.to_owned()), lettre_address(from)?);
     let sender = lettre_address(from)?;
     let mut builder = Message::builder()
         .from(from_mailbox)
         .subject(subject.to_owned());
-    let destination = if to.trim().is_empty() {
-        None
-    } else {
-        Address::parse(to)
+    // ONE HEADER CARRYING A QUOTED LIST — never a bare comma join, and
+    // never one header per entry: `raw_header` REPLACES a same-named
+    // header (lettre's `insert_raw`), so a loop of them keeps only the
+    // last and silently drops every earlier half-typed recipient. Each
+    // entry is therefore quoted (`"..."`, with `\` and `"` escaped), which
+    // makes an in-entry comma just a character of the quoted string while
+    // the reader still sees one field. A parseable recipient is a real
+    // `To`; anything else (a half-typed entry) rides the draft header.
+    let mut any_addressable = false;
+    let mut any = false;
+    let mut unparsed: Vec<String> = Vec::new();
+    for recipient in to {
+        let trimmed = recipient.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        any = true;
+        match Address::parse(trimmed)
             .ok()
             .and_then(|parsed| lettre_address(&parsed).ok())
-            .map(|addr| Mailbox::new(None, addr))
-    };
-    if let Some(mailbox) = destination {
-        // A parseable recipient is a real To header.
-        builder = builder.to(mailbox);
-    } else {
-        if !to.trim().is_empty() {
-            // A half-typed recipient rides the draft header verbatim
-            // (safe-encoded) — there is nothing valid to put in To.
-            let name = HeaderName::new_from_ascii("X-Ayane-Draft-To".to_owned())
-                .map_err(|_| ComposeError::Message("draft header name rejected".to_owned()))?;
-            builder = builder.raw_header(HeaderValue::new(name, to.to_owned()));
+        {
+            Some(addr) => {
+                any_addressable = true;
+                builder = builder.to(Mailbox::new(None, addr));
+            }
+            None => unparsed.push(trimmed.to_owned()),
         }
+    }
+    if !unparsed.is_empty() {
+        let draft_header = HeaderName::new_from_ascii("X-Ayane-Draft-To".to_owned())
+            .map_err(|_| ComposeError::Message("draft header name rejected".to_owned()))?;
+        let field = unparsed
+            .iter()
+            .map(|entry| {
+                let escaped = entry.replace('\\', "\\\\").replace('"', "\\\"");
+                format!("\"{escaped}\"")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        builder = builder.raw_header(HeaderValue::new(draft_header, field));
+    }
+    // The builder refuses a message with no destination at all. A draft
+    // with at least one real `To` has its envelope; one whose every entry
+    // is still half-typed borrows the author as the destination — the
+    // bytes are never submitted, so the envelope is plumbing, not a claim.
+    if !any || !any_addressable {
         // The builder refuses a message with no destination at all; a
         // draft is never submitted, so its envelope points at the author
         // (the rendered bytes carry no To header — headers stay truthful).
@@ -211,7 +241,7 @@ fn parse_content_type(raw: &str) -> ContentType {
 pub fn build_composed_message(
     from: &Address,
     from_name: &str,
-    to: &Address,
+    to: &[Address],
     subject: &str,
     markdown: &str,
     attachments: &[OutgoingAttachment],
@@ -228,7 +258,7 @@ pub fn build_composed_message(
 pub fn build_composed_message_mode(
     from: &Address,
     from_name: &str,
-    to: &Address,
+    to: &[Address],
     subject: &str,
     body: &str,
     attachments: &[OutgoingAttachment],
@@ -257,7 +287,7 @@ pub fn build_composed_message_as(
     from: &Address,
     from_name: &str,
     envelope_from: &Address,
-    to: &Address,
+    to: &[Address],
     subject: &str,
     body: &str,
     attachments: &[OutgoingAttachment],
@@ -267,7 +297,6 @@ pub fn build_composed_message_as(
     reject_newlines("subject", subject)?;
 
     let from = Mailbox::new(Some(from_name.to_owned()), lettre_address(from)?);
-    let to = Mailbox::new(None, lettre_address(to)?);
 
     let alternative = if markdown {
         MultiPart::alternative_plain_html(body.to_owned(), markdown_to_html(body))
@@ -298,11 +327,13 @@ pub fn build_composed_message_as(
         mixed
     };
 
-    let message = Message::builder()
-        .from(from)
-        .to(to.clone())
+    let mut builder = Message::builder().from(from);
+    for address in to {
+        builder = builder.to(Mailbox::new(None, lettre_address(address)?));
+    }
+    let message = builder
         .subject(subject.to_owned())
-        .envelope(envelope_of(envelope_from, &to)?)
+        .envelope(envelope_of(envelope_from, to)?)
         .multipart(body)
         .map_err(|error| ComposeError::Message(error.to_string()))?;
 
@@ -340,7 +371,7 @@ mod tests {
         let message = build_plain_message(
             &addr("noreply@example.com"),
             "ayane",
-            &addr("ops@example.com"),
+            &[addr("ops@example.com")],
             "Quota warning",
             "Your mailbox is 90% full.",
         )
@@ -359,7 +390,7 @@ mod tests {
         let error = build_plain_message(
             &addr("noreply@example.com"),
             "ayane",
-            &addr("ops@example.com"),
+            &[addr("ops@example.com")],
             "hello\r\nBcc: victim@example.com",
             "body",
         )
@@ -372,7 +403,7 @@ mod tests {
         let error = build_plain_message(
             &addr("noreply@example.com"),
             "ayane\nBcc: victim@example.com",
-            &addr("ops@example.com"),
+            &[addr("ops@example.com")],
             "hello",
             "body",
         )
@@ -385,7 +416,7 @@ mod tests {
         let message = build_draft_message(
             &addr("noreply@example.com"),
             "ayane",
-            "ops@example.com",
+            &["ops@example.com".to_owned()],
             "Half-written note",
             "still typing",
         )
@@ -398,12 +429,224 @@ mod tests {
         assert!(text.contains("Subject: Half-written note"));
     }
 
+    /// A multi-recipient send keeps the header and the envelope in step:
+    /// one `To` per address, in the caller's order, and every one of them
+    /// on the envelope — the two lists are the same list.
+    #[test]
+    fn a_recipient_set_gets_one_to_header_each_and_the_same_envelope() {
+        let to = vec![
+            addr("b@example.com"),
+            addr("a@example.com"),
+            addr("c@example.com"),
+        ];
+        let message =
+            build_plain_message(&addr("noreply@example.com"), "ayane", &to, "three", "body")
+                .expect("message");
+        let bytes = render(&message);
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            text.contains("To: b@example.com, a@example.com, c@example.com")
+                || (text.contains("To: b@example.com,")
+                    && text.contains("a@example.com,")
+                    && text.contains("c@example.com")),
+            "every recipient reaches the To header, in order: {text}"
+        );
+        let envelope: Vec<String> = message
+            .envelope()
+            .to()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            envelope,
+            vec![
+                "b@example.com".to_owned(),
+                "a@example.com".to_owned(),
+                "c@example.com".to_owned()
+            ],
+            "the envelope carries every recipient, in the caller's order"
+        );
+    }
+
+    /// A draft keeps ONE header per entry, so nothing has to be split on
+    /// the way back: an address whose display name carries a comma would
+    /// otherwise be torn in two.
+    #[test]
+    fn a_draft_round_trips_a_comma_bearing_entry_without_splitting_it() {
+        let entries = vec![
+            "ops@example.com".to_owned(),
+            "Doe, John <john@example.com>".to_owned(),
+        ];
+        let message = build_draft_message(
+            &addr("noreply@example.com"),
+            "ayane",
+            &entries,
+            "half",
+            "body",
+        )
+        .expect("draft");
+        let bytes = render(&message);
+        let text = String::from_utf8_lossy(&bytes);
+        // The valid one is a real To; the comma-bearing one stays verbatim
+        // on its own draft header — untouched, unsplit.
+        assert!(text.contains("To: ops@example.com"));
+        assert!(
+            text.contains("Doe, John <john@example.com>"),
+            "the entry survives verbatim: {text}"
+        );
+        let parsed = crate::mime::parse(&bytes).expect("parse back");
+        assert_eq!(
+            parsed.draft_to,
+            vec!["Doe, John <john@example.com>".to_owned()],
+            "one quoted entry, read back as one entry"
+        );
+    }
+
+    /// TWO half-typed entries must both survive. This is the case the
+    /// one-header-per-entry shape silently lost: `raw_header` REPLACES a
+    /// same-named header, so the second write dropped the first and the
+    /// reader (which then saw one header) could never notice. The quoted
+    /// list keeps them in one field, and this pin turns red if either the
+    /// writer collapses back to a single entry or the reader degrades to
+    /// last-value-wins.
+    #[test]
+    fn two_half_typed_draft_entries_both_survive_the_round_trip() {
+        let entries = vec![
+            "ops@ (still looking up the domain)".to_owned(),
+            "Doe, John <john@example.com>".to_owned(),
+        ];
+        let message = build_draft_message(
+            &addr("noreply@example.com"),
+            "ayane",
+            &entries,
+            "half",
+            "body",
+        )
+        .expect("draft");
+        let bytes = render(&message);
+        let text = String::from_utf8_lossy(&bytes);
+        // One field, both entries, and the comma-bearing one is inside
+        // quotes so it is not read as two.
+        assert_eq!(
+            text.matches("X-Ayane-Draft-To:").count(),
+            1,
+            "the draft carries exactly one list field: {text}"
+        );
+        let parsed = crate::mime::parse(&bytes).expect("parse back");
+        assert_eq!(
+            parsed.draft_to, entries,
+            "every half-typed entry survives, in field order"
+        );
+    }
+
+    /// A recipient with a run of spaces round-trips through a real draft
+    /// byte-for-byte: the field stores what the user typed, and only the
+    /// header's own folding is undone on the way back.
+    #[test]
+    fn a_draft_preserves_a_whitespace_run_inside_an_entry() {
+        let entries = vec!["a  b".to_owned()];
+        let message = build_draft_message(
+            &addr("noreply@example.com"),
+            "ayane",
+            &entries,
+            "half",
+            "body",
+        )
+        .expect("draft");
+        let bytes = render(&message);
+        let parsed = crate::mime::parse(&bytes).expect("parse back");
+        assert_eq!(
+            parsed.draft_to, entries,
+            "a space run inside an entry is content, not layout"
+        );
+    }
+
+    /// The writer-side invariants together, with TWO entries whose space
+    /// runs DIFFER: exactly one draft field, every entry present with its
+    /// own spacing, and a real fold undone. One-entry pins cannot see the
+    /// writer's field count or distinguish unfolding from collapsing, so
+    /// this is the test that keeps the suite from depending on lettre's
+    /// fold width for the wrong reason.
+    #[test]
+    fn the_draft_field_is_one_and_a_fold_is_undone() {
+        let entries = vec!["a  b".to_owned(), "Doe, John <john@example.com>".to_owned()];
+        let message = build_draft_message(
+            &addr("noreply@example.com"),
+            "ayane",
+            &entries,
+            "half",
+            "body",
+        )
+        .expect("draft");
+        let bytes = render(&message);
+        let text = String::from_utf8_lossy(&bytes);
+        let fields = text
+            .lines()
+            .filter(|line| line.starts_with("X-Ayane-Draft-To:"))
+            .count();
+        assert_eq!(
+            fields, 1,
+            "the draft carries exactly one list field: {text}"
+        );
+        assert_eq!(
+            crate::mime::parse(&bytes).expect("parse back").draft_to,
+            entries,
+            "every entry survives with its own spacing"
+        );
+        // A fold (break + continuation whitespace) is one space, and the
+        // tab form of the same continuation reads identically.
+        assert_eq!(
+            crate::mime::split_quoted_list("\"Doe,\r\n <john@example.com>\""),
+            vec!["Doe, <john@example.com>".to_owned()]
+        );
+        assert_eq!(
+            crate::mime::split_quoted_list("\"Doe,\r\n\t<john@example.com>\""),
+            vec!["Doe, <john@example.com>".to_owned()]
+        );
+    }
+
+    /// The list reader's own edges: quoted commas survive, a bare entry is
+    /// taken verbatim, and escaped quotes do not end the quoted run.
+    #[test]
+    fn the_quoted_list_reader_honours_commas_quotes_and_escapes() {
+        assert_eq!(
+            crate::mime::split_quoted_list(r#""a@x", "Doe, John <j@x>""#),
+            vec!["a@x".to_owned(), "Doe, John <j@x>".to_owned()]
+        );
+        // No quotes: commas separate (the shape an older writer produced).
+        assert_eq!(
+            crate::mime::split_quoted_list("a@x, b@y"),
+            vec!["a@x".to_owned(), "b@y".to_owned()]
+        );
+        // An escaped quote inside a quoted entry does not end the run.
+        assert_eq!(
+            crate::mime::split_quoted_list(r#""say \"hi\", please", "b@y""#),
+            vec![r#"say "hi", please"#.to_owned(), "b@y".to_owned()]
+        );
+        // Empty and whitespace-only fields produce no entries.
+        assert!(crate::mime::split_quoted_list("   ").is_empty());
+
+        // A RUN of spaces inside an entry is the user's text, not folding
+        // — it must survive verbatim (an earlier whitespace-collapse
+        // silently rewrote `a  b` into `a b`).
+        assert_eq!(
+            crate::mime::split_quoted_list(r#""a  b", "c@d""#),
+            vec!["a  b".to_owned(), "c@d".to_owned()]
+        );
+        // A genuine fold (break + continuation whitespace) reads back as
+        // one space — layout, not content.
+        assert_eq!(
+            crate::mime::split_quoted_list("\"a@x\",\r\n \"b@y\""),
+            vec!["a@x".to_owned(), "b@y".to_owned()]
+        );
+    }
+
     #[test]
     fn drafts_keep_a_half_typed_recipient_verbatim() {
         let message = build_draft_message(
             &addr("noreply@example.com"),
             "ayane",
-            "ops@ (still looking up the domain)",
+            &["ops@ (still looking up the domain)".to_owned()],
             "Half-written note",
             "still typing",
         )
@@ -426,8 +669,15 @@ mod tests {
         let header_from = addr("alice+lists@example.com");
         let account = addr("alice@example.com");
         let to = addr("boss@example.com");
-        let message = build_plain_message_as(&header_from, "Alice", &account, &to, "s", "b")
-            .expect("message");
+        let message = build_plain_message_as(
+            &header_from,
+            "Alice",
+            &account,
+            std::slice::from_ref(&to),
+            "s",
+            "b",
+        )
+        .expect("message");
         let rendered = String::from_utf8(render(&message)).expect("utf8");
         assert!(
             rendered.contains("From: Alice <alice+lists@example.com>"),
@@ -450,7 +700,9 @@ mod tests {
         // The plain builder derives the envelope from the header; the `_as`
         // form is the one that splits them — and only the SENDER is split:
         // the recipient set still comes from the same headers.
-        let derived = build_plain_message(&header_from, "Alice", &to, "s", "b").expect("message");
+        let derived =
+            build_plain_message(&header_from, "Alice", std::slice::from_ref(&to), "s", "b")
+                .expect("message");
         assert_eq!(
             derived.envelope().to(),
             message.envelope().to(),
@@ -471,7 +723,7 @@ mod tests {
             &header_from,
             "Alice",
             &account,
-            &to,
+            std::slice::from_ref(&to),
             "s",
             "b",
             &attachments,
@@ -491,7 +743,7 @@ mod tests {
         let error = build_draft_message(
             &addr("noreply@example.com"),
             "ayane",
-            "ops@example.com\r\nBcc: victim@example.com",
+            &["ops@example.com\r\nBcc: victim@example.com".to_owned()],
             "hello",
             "body",
         )
@@ -526,7 +778,7 @@ mod tests {
         let message = build_composed_message(
             &addr("noreply@example.com"),
             "ayane",
-            &addr("ops@example.com"),
+            &[addr("ops@example.com")],
             "Report",
             "**bold** statement",
             &[OutgoingAttachment {
@@ -552,7 +804,7 @@ mod tests {
         let message = build_composed_message(
             &addr("noreply@example.com"),
             "ayane",
-            &addr("ops@example.com"),
+            &[addr("ops@example.com")],
             "Note",
             "plain note",
             &[],
