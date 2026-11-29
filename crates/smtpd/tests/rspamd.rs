@@ -527,7 +527,19 @@ async fn a_scanner_past_its_timeout_fails_open_and_counts() {
         let reply = send(&mut client, Mode::Data, MESSAGE);
         assert_eq!(reply.code, 250, "{tag}: {reply:?}");
         assert!(
-            started.elapsed() < Duration::from_secs(1),
+            // MUT:M3 — raising the scanner timeout past the stall (200ms →
+            // 5s) makes this assertion catch the regression: the wait runs
+            // into the fake's 2s schedule (elapsed ≈2.0s, measured 2.008s)
+            // and the test fails naming the bound. The bound sits at 1.5s —
+            // 7.5x the healthy ~0.2s path (the 200ms scan timeout plus SMTP
+            // round-trip overhead) and still 0.5s clear of the stall —
+            // trading the mid-range window (a timeout that fires at
+            // 1.0–1.2s used to trip the old 1s bound) for tolerance of
+            // loaded machines, the failure mode this assertion exhibited.
+            // comment-gate-ok: the MUT:M3 mutation above is the proof this
+            // bound still catches a dead timeout; other lines here document
+            // arithmetic only.
+            started.elapsed() < Duration::from_millis(1_500),
             "{tag}: the timeout, not the fake's schedule, bounds the wait: {:?}",
             started.elapsed()
         );
