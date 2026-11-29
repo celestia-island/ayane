@@ -292,6 +292,7 @@ pub async fn put_state_impl(app: &AppState, body: PutState) -> Result<PutStateAc
             display_name: account.display_name.clone(),
             quota_bytes: account.quota_bytes,
             admin: account.admin,
+            totp: None,
         });
     }
 

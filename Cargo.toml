@@ -68,6 +68,11 @@ lacrymira-redb = "^0.1"
 
 # passwords (Dovecot {SHA512-CRYPT})
 sha-crypt = "^0.6"
+# TOTP (RFC 6238) second factors: HMAC over SHA-1 — the variant every
+# authenticator app defaults to — with the shared secret carried base32.
+sha1 = "^0.10"
+hmac = "^0.12"
+base32 = "^0.5"
 getrandom = "^0.3"
 
 # auth: the family's login-mode contract and the OAuth relying-party core

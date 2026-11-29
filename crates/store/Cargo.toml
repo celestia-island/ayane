@@ -20,6 +20,9 @@ sha-crypt = { workspace = true }
 getrandom = { workspace = true }
 thiserror = { workspace = true }
 chrono = { workspace = true }
+sha1 = { workspace = true }
+hmac = { workspace = true }
+base32 = { workspace = true }
 
 [dev-dependencies]
 uuid = { workspace = true }

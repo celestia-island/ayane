@@ -24,7 +24,7 @@
 
 use serde_json::{json, Value};
 
-use ayane_store::StoredState;
+use ayane_store::{password, totp, StoredState};
 
 use kirino::auth::identity::external::ExternalIdentityStore;
 
@@ -125,7 +125,14 @@ pub async fn dispatch(
         }),
         "session.claimHandoff" => wrap(claim_handoff(app, sessions, ctx, &params)),
         "session.unlockMailbox" => wrap(match required(&params, "password") {
-            Ok(password) => unlock_mailbox(app, sessions, ctx, token_of(&params), &password),
+            Ok(password) => unlock_mailbox(
+                app,
+                sessions,
+                ctx,
+                token_of(&params),
+                &password,
+                params.get("totp_code").and_then(Value::as_str),
+            ),
             Err(refused) => Err(refused),
         }),
         // Linked sign-ins of the authenticated mailbox. Listing is a
@@ -157,11 +164,28 @@ pub async fn dispatch(
                 // locked, the live account table afterwards), never the
                 // flag as it stood at mint time.
                 let admin = sessions.is_admin(app.store.as_ref(), &session);
+                // The account page's security card reads this once per
+                // load: the factor row renders Manage or Set up from the
+                // live account table, not from the session's mint-time
+                // snapshot.
+                let totp_enabled = app
+                    .store
+                    .load()
+                    .ok()
+                    .is_some_and(|stored| {
+                        stored.desired.accounts.iter().any(
+                            |account| {
+                                account.address == session.address
+                                    && account.totp.is_some()
+                            },
+                        )
+                    });
                 RpcOutcome::Result(json!({
                     "address": session.address.as_str(),
                     "display_name": session.display_name,
                     "admin": admin,
                     "needs_mailbox_password": session.needs_mailbox_password,
+                    "totp_enabled": totp_enabled,
                 }))
             }
             Err(e) => RpcOutcome::App(e),
@@ -226,6 +250,26 @@ pub async fn dispatch(
         },
         "admin.accounts.setAdmin" => match require_admin(app, sessions, ctx, &params) {
             Ok(()) => wrap_result(set_account_admin(app, &params)),
+            Err(e) => RpcOutcome::App(e),
+        },
+        // The signed-in account's own security surfaces. All four are
+        // gated on the mailbox being unlocked (a provider-minted session
+        // owes its password before it can change any way in) — the same
+        // gate the linked-sign-in changes sit behind.
+        "account.password.change" => match session_of(sessions, ctx, &params) {
+            Ok(_) => wrap_result(account_password_change(app, sessions, ctx, &params)),
+            Err(e) => RpcOutcome::App(e),
+        },
+        "account.totp.setup" => match session_of(sessions, ctx, &params) {
+            Ok(_) => wrap_result(account_totp_setup(app, sessions, ctx, &params)),
+            Err(e) => RpcOutcome::App(e),
+        },
+        "account.totp.enable" => match session_of(sessions, ctx, &params) {
+            Ok(_) => wrap_result(account_totp_enable(app, sessions, ctx, &params)),
+            Err(e) => RpcOutcome::App(e),
+        },
+        "account.totp.disable" => match session_of(sessions, ctx, &params) {
+            Ok(_) => wrap_result(account_totp_disable(app, sessions, ctx, &params)),
             Err(e) => RpcOutcome::App(e),
         },
         "admin.policy.get" => match require_admin(app, sessions, ctx, &params) {
@@ -461,18 +505,28 @@ fn unlock_mailbox(
     ctx: &mut WsContext,
     token: Option<String>,
     password: &str,
+    totp_code: Option<&str>,
 ) -> Result<Value, AppError> {
     // The token of the params, else the connection's; pinned on the
     // connection from here on.
     session_for(sessions, ctx, token)?;
     let token = ctx.token.clone().expect("set by session_for");
-    let unlocked = match sessions.unlock_mailbox(app.store.as_ref(), &token, password) {
+    let unlocked = match sessions.unlock_mailbox(app.store.as_ref(), &token, password, totp_code) {
         Ok(unlocked) => unlocked,
         Err(LoginError::NotLocked) => {
             return Err(AppError::new(
                 "Session.MailboxNotLocked",
                 "this session owes no mailbox password",
             ));
+        }
+        // The password stage passed but the account carries a TOTP factor:
+        // the same challenge shape `session.login` answers with, so the
+        // panel's verify card switches to the six digits either way.
+        Err(LoginError::TotpRequired) => {
+            return Ok(json!({
+                "totp_required": true,
+                "factors": ["totp"],
+            }));
         }
         Err(LoginError::UnknownAccount | LoginError::InvalidCredentials) => {
             return Err(AppError::new(
@@ -563,7 +617,8 @@ fn login(
 ) -> Result<Value, AppError> {
     let address = required(params, "address")?;
     let password = required(params, "password")?;
-    match sessions.login(app.store.as_ref(), &address, &password) {
+    let totp_code = params.get("totp_code").and_then(Value::as_str);
+    match sessions.login(app.store.as_ref(), &address, &password, totp_code) {
         Ok((token, session)) => {
             ctx.token = Some(token.clone());
             Ok(json!({
@@ -573,6 +628,13 @@ fn login(
                 "admin": session.admin,
             }))
         }
+        // The password stage passed but the account carries a TOTP factor:
+        // no token leaves, and the panel asks for the authenticator's six
+        // digits (the family factor shape the verify card switches on).
+        Err(LoginError::TotpRequired) => Ok(json!({
+            "totp_required": true,
+            "factors": ["totp"],
+        })),
         Err(
             LoginError::UnknownAccount | LoginError::InvalidCredentials | LoginError::NotLocked,
         ) => Err(AppError::new(
@@ -1671,6 +1733,191 @@ fn set_account_admin(app: &AppState, params: &Value) -> Result<Value, AppError> 
             .validate()
             .map_err(|e| AppError::new("Admin.StateRejected", e.to_string()))?;
         Ok(json!({ "saved": true, "address": address.as_str(), "admin": admin }))
+    })
+}
+
+// ── the account's own security surfaces ──────────────────────────────────
+
+/// The wall clock's step, read once per entry point that needs it. The
+/// store's TOTP math stays time-free; this is the session layer's clock.
+fn totp_now_step() -> u64 {
+    totp::step_at(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+    )
+}
+
+/// `account.password.change {current, next}`: the signed-in mailbox
+/// changes its own password.
+///
+/// The current password is PROVEN against the stored hash first — the
+/// session cookie alone is never enough to replace a way in, the same
+/// rule that keeps a stolen tab from cutting the owner off. The new hash
+/// lands under the store's lock; the mail plane's [`StoreVerifier`]
+/// re-reads the store on every verification, so IMAP and submission see
+/// the new password on the next attempt with no reload.
+fn account_password_change(
+    app: &AppState,
+    sessions: &SessionStore,
+    ctx: &mut WsContext,
+    params: &Value,
+) -> Result<Value, AppError> {
+    let session = require_mailbox_unlocked(session_of(sessions, ctx, params)?)?;
+    let current = required(params, "current")?;
+    let next = required(params, "next")?;
+    if next.len() < 8 {
+        return Err(AppError::new(
+            "Account.WeakPassword",
+            "the new password must be at least 8 characters",
+        ));
+    }
+    let stored = app
+        .store
+        .load()
+        .map_err(|e| AppError::new("Admin.StoreFailed", e.to_string()))?;
+    let hash = stored.password_hash(&session.address).ok_or_else(|| {
+        AppError::new("Account.NotFound", "the session's mailbox has no account")
+    })?;
+    password::verify_password(&current, hash)
+        .map_err(|_| AppError::new("Session.InvalidCredentials", "current password is wrong"))?;
+    let next_hash = password::hash_password(&next)
+        .map_err(|e| AppError::new("Admin.StoreFailed", e.to_string()))?;
+    let address = session.address.clone();
+    update_state(app, &mut |stored| {
+        if stored.password_hashes.contains_key(address.as_str()) {
+            stored.password_hashes.insert(address.as_str().to_owned(), next_hash.clone());
+            Ok(json!({ "saved": true, "address": address.as_str() }))
+        } else {
+            Err(AppError::new("Account.NotFound", "no such account"))
+        }
+    })
+}
+
+/// `account.totp.setup`: mint an enrolment — the fresh secret (base32)
+/// and the `otpauth://` URI the authenticator app scans.
+///
+/// The secret parks in memory, keyed by the enrolling address, until a
+/// code proves the app actually read it (`account.totp.enable`). A
+/// restart drops the pending stage and the user starts again: nothing
+/// half-earned is ever stored beside real factors.
+fn account_totp_setup(
+    app: &AppState,
+    sessions: &SessionStore,
+    ctx: &mut WsContext,
+    params: &Value,
+) -> Result<Value, AppError> {
+    let session = require_mailbox_unlocked(session_of(sessions, ctx, params)?)?;
+    let secret = totp::generate_secret()
+        .map_err(|e| AppError::new("Admin.StoreFailed", format!("entropy: {e}")))?;
+    let uri = totp::otpauth_uri(&secret, "ayane", session.address.as_str());
+    app.pending_totp
+        .lock()
+        .expect("pending totp mutex")
+        .insert(session.address.as_str().to_owned(), secret.clone());
+    Ok(json!({ "secret": secret, "otpauth": uri }))
+}
+
+/// `account.totp.enable {code}`: prove the authenticator app read the
+/// pending secret, then store the factor.
+///
+/// The proving code is verified before anything is written; the step it
+/// belonged to becomes the factor's replay bound, so the very code that
+/// armed the factor cannot arm a session later.
+fn account_totp_enable(
+    app: &AppState,
+    sessions: &SessionStore,
+    ctx: &mut WsContext,
+    params: &Value,
+) -> Result<Value, AppError> {
+    let session = require_mailbox_unlocked(session_of(sessions, ctx, params)?)?;
+    let code = required(params, "code")?;
+    let secret = app
+        .pending_totp
+        .lock()
+        .expect("pending totp mutex")
+        .get(session.address.as_str())
+        .cloned()
+        .ok_or_else(|| {
+            AppError::new("Account.TotpNoEnrolment", "no pending enrolment: call setup first")
+        })?;
+    let accepted = totp::verify(&secret, &code, 0, totp_now_step()).map_err(|_| {
+        AppError::new("Account.TotpBadCode", "the code did not match the pending secret")
+    })?;
+    let address = session.address.clone();
+    let factor = ayane_proto::TotpFactor {
+        secret: secret.clone(),
+        last_step: accepted,
+    };
+    update_state(app, &mut |stored| {
+        let account = stored
+            .desired
+            .accounts
+            .iter_mut()
+            .find(|account| account.address == address)
+            .ok_or_else(|| AppError::new("Account.NotFound", "no such account"))?;
+        if account.totp.is_some() {
+            return Err(AppError::new(
+                "Account.TotpAlready",
+                "a factor is already enrolled; disable it first",
+            ));
+        }
+        account.totp = Some(factor.clone());
+        stored
+            .desired
+            .validate()
+            .map_err(|e| AppError::new("Admin.StateRejected", e.to_string()))?;
+        Ok(json!({ "enabled": true }))
+    })?;
+    app.pending_totp
+        .lock()
+        .expect("pending totp mutex")
+        .remove(address.as_str());
+    Ok(json!({ "enabled": true }))
+}
+
+/// `account.totp.disable {password}`: remove the factor after the caller
+/// re-proves the mailbox password. Disabling a way in is a privileged act
+/// even for its owner — the password re-proof is what keeps a drive-by
+/// session from stripping the account's second factor.
+fn account_totp_disable(
+    app: &AppState,
+    sessions: &SessionStore,
+    ctx: &mut WsContext,
+    params: &Value,
+) -> Result<Value, AppError> {
+    let session = require_mailbox_unlocked(session_of(sessions, ctx, params)?)?;
+    let password = required(params, "password")?;
+    let stored = app
+        .store
+        .load()
+        .map_err(|e| AppError::new("Admin.StoreFailed", e.to_string()))?;
+    let hash = stored.password_hash(&session.address).ok_or_else(|| {
+        AppError::new("Account.NotFound", "the session's mailbox has no account")
+    })?;
+    password::verify_password(&password, hash)
+        .map_err(|_| AppError::new("Session.InvalidCredentials", "password is wrong"))?;
+    let address = session.address.clone();
+    update_state(app, &mut |stored| {
+        let account = stored
+            .desired
+            .accounts
+            .iter_mut()
+            .find(|account| account.address == address)
+            .ok_or_else(|| AppError::new("Account.NotFound", "no such account"))?;
+        if account.totp.is_none() {
+            return Err(AppError::new(
+                "Account.TotpNotEnrolled",
+                "no factor is enrolled",
+            ));
+        }
+        account.totp = None;
+        stored
+            .desired
+            .validate()
+            .map_err(|e| AppError::new("Admin.StateRejected", e.to_string()))?;
+        Ok(json!({ "enabled": false }))
     })
 }
 

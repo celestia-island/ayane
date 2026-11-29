@@ -66,6 +66,23 @@ const account = ref("");
  *  there, never on the opening card. */
 const verifyOpen = ref(false);
 const pending = ref(false);
+/**
+ * The factors the verify card announces. `password` is the default stage;
+ * when a login answer comes back `totp_required`, the card switches to the
+ * authenticator's six digits — the family's factor shape (`HkLoginFlow`
+ * renders the code box from the announced factors alone).
+ */
+const verifyFactors = ref<HkMfaFactor[]>(["password"]);
+/**
+ * The password proven at the password stage, replayed with the code at the
+ * TOTP stage (the login RPC takes both in one call). Held only across the
+ * two stages of one sign-in and cleared on every exit from the flow — it
+ * is never persisted and never leaves this component.
+ */
+let stagePassword = "";
+/** Whether the current verify stage is the TOTP one (the password has
+ *  already been proven once and the card is collecting the code). */
+let totpStage = false;
 /** The provider row whose sign-in is being started (it stays disabled). */
 const starting = ref<string | null>(null);
 
@@ -282,34 +299,64 @@ function onAccountSubmit(_channel: string, username: string): void {
 }
 
 /**
- * Stage two: the password. Either the mailbox password of a fresh sign-in,
- * or — after a provider proved the identity — the one-time password that
- * unlocks the session.
+ * Stage two: the password, then — when the account carries a TOTP factor
+ * — the authenticator's six digits on the same card. The password stage's
+ * proof is replayed with the code (`session.login` takes both in one
+ * call); a `totp_required` answer swaps the card's announced factor to
+ * `totp` and keeps the stage open, never minting a session early.
  */
 async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
-  if (kind !== "password") return;
+  if (kind !== "password" && kind !== "totp") return;
   pending.value = true;
   try {
+    if (kind === "password") stagePassword = proof;
+    const totpCode = kind === "totp" ? proof : undefined;
     if (unlockAddress.value !== null) {
-      await rpc.call("session.unlockMailbox", { password: proof });
+      const result = await rpc.call<{ totp_required?: boolean }>("session.unlockMailbox", {
+        password: stagePassword,
+        totp_code: totpCode,
+      });
+      if (result.totp_required) {
+        totpStage = true;
+        verifyFactors.value = ["totp"];
+        return;
+      }
+      resetTotpStage();
       await router.push(landingPath(providerReturnTo.value));
       return;
     }
-    const result = await rpc.call<{ token: string; address: string; display_name: string }>(
+    const result = await rpc.call<{ totp_required?: boolean; token: string; address: string; display_name: string }>(
       "session.login",
-      { address: account.value, password: proof },
+      { address: account.value, password: stagePassword, totp_code: totpCode },
     );
+    if (result.totp_required) {
+      totpStage = true;
+      verifyFactors.value = ["totp"];
+      return;
+    }
+    resetTotpStage();
     setSessionToken(result.token);
     remember(result.address, result.display_name);
     await router.push(landingPath());
   } catch (e) {
+    // A wrong code keeps the card on the TOTP stage — the password is
+    // already proven, and the card's next proof is another code.
     toastError(e);
   } finally {
     pending.value = false;
   }
 }
 
+/** The two-stage bookkeeping resets when the flow leaves the verify
+ *  stage: the held password dies with it. */
+function resetTotpStage(): void {
+  totpStage = false;
+  stagePassword = "";
+  verifyFactors.value = ["password"];
+}
+
 function onVerifyBack(): void {
+  resetTotpStage();
   verifyOpen.value = false;
   // A locked session has nowhere to go back to: the card is the only way
   // forward, so the step stays open.
@@ -340,7 +387,7 @@ function onHandoffBack(): void {
       :step="verifyOpen ? 'verify' : 'account'"
       :loading="pending"
       :initial-username="account"
-      :verify-factors="['password']"
+      :verify-factors="verifyFactors"
       :verify-account-name="account"
       :verify-loading="pending"
       :verify-show-factor-picker="false"

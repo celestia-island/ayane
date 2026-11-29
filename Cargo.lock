@@ -278,13 +278,16 @@ name = "ayane-store"
 version = "0.1.0"
 dependencies = [
  "ayane-proto",
+ "base32",
  "chrono",
  "getrandom 0.3.4",
+ "hmac 0.12.1",
  "lacrymira",
  "lacrymira-redb",
  "rmp-serde",
  "serde",
  "sha-crypt",
+ "sha1 0.10.7",
  "thiserror 2.0.21",
  "uuid",
 ]
@@ -294,6 +297,12 @@ name = "base16ct"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4c7f02d4ea65f2c1853089ffd8d2787bdbc63de2f0d29dedbcf8ccdfa0ccd4cf"
+
+[[package]]
+name = "base32"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "022dfe9eb35f19ebbcb51e0b40a5ab759f46ad60cadf7297e0bd085afb50e076"
 
 [[package]]
 name = "base64"

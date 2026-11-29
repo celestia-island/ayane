@@ -519,6 +519,25 @@ pub struct Account {
     /// Defaults false for states stored before the field existed.
     #[serde(default)]
     pub admin: bool,
+    /// The TOTP second factor this account signs in with, when enrolled.
+    /// Defaults none for states stored before the field existed.
+    #[serde(default)]
+    pub totp: Option<TotpFactor>,
+}
+
+/// One enrolled TOTP factor (RFC 6238, HMAC-SHA-1, six digits, 30-second
+/// steps — the variant every authenticator app defaults to).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TotpFactor {
+    /// The shared secret, base32 (RFC 4648, uppercase, no padding) — the
+    /// alphabet `otpauth://` URIs carry and authenticator apps accept.
+    pub secret: String,
+    /// The newest time step this factor has accepted. A code from a step
+    /// at or before it is refused even inside the freshness window, so one
+    /// code logs in exactly once (RFC 6238 §5.2). `0` until the first
+    /// accepted sign-in.
+    #[serde(default)]
+    pub last_step: u64,
 }
 
 /// A forwarding rule that does not keep a local copy.
@@ -579,6 +598,13 @@ pub enum StateError {
     /// this is a refusal rather than a warning.
     #[error("DKIM selector is malformed: {0}")]
     MalformedDkimSelector(String),
+    /// A TOTP factor's secret is not the alphabet the `otpauth://` URIs
+    /// carry (RFC 4648 uppercase base32, no padding, 128 bits at least) —
+    /// an unparseable secret would lock the account out with no way in
+    /// but the operator, so the rest state refuses it rather than storing
+    /// a factor no authenticator can scan.
+    #[error("TOTP secret is malformed for account {0}")]
+    MalformedTotpSecret(String),
 }
 
 /// The full desired configuration of one instance.
@@ -723,6 +749,24 @@ impl DesiredState {
                 return Err(StateError::UnknownDomain(
                     account.address.domain().to_owned(),
                 ));
+            }
+            // A TOTP secret the authenticator apps could not parse would
+            // lock the account out with no way in but the operator, so an
+            // enrolled factor's secret is held to the exact alphabet the
+            // `otpauth://` URIs carry: RFC 4648 uppercase, no padding, and
+            // at least 128 bits of entropy (16 bytes' worth of symbols).
+            if let Some(factor) = &account.totp {
+                let secret = factor.secret.trim();
+                let valid = !secret.is_empty()
+                    && secret.len() >= 26
+                    && secret
+                        .bytes()
+                        .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit());
+                if !valid {
+                    return Err(StateError::MalformedTotpSecret(
+                        account.address.to_string(),
+                    ));
+                }
             }
         }
         for alias in &self.aliases {

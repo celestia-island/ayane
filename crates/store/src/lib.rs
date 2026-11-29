@@ -19,6 +19,7 @@ use lacrymira::{Command, KvOp, Reply, Value};
 use lacrymira_redb::RedbStore;
 
 pub mod password;
+pub mod totp;
 
 /// Why a store operation failed.
 #[derive(Debug, thiserror::Error)]

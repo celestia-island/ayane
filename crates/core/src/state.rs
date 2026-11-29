@@ -1,5 +1,6 @@
 //! Shared application state handed to every handler.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::auth::AuthState;
@@ -26,6 +27,11 @@ pub struct AppState {
     /// for a process whose mail section is disabled, which is what makes the
     /// disabled shape byte-for-byte the old `/api/health` payload.
     pub mail_health: Option<Arc<MailHealth>>,
+    /// The TOTP secrets awaiting their first accepted code, keyed by the
+    /// enrolling account's address. In memory on purpose: a restart drops
+    /// a half-finished enrolment and the user starts it again — nothing
+    /// half-earned survives, and nothing is stored beside real factors.
+    pub pending_totp: Arc<std::sync::Mutex<HashMap<String, String>>>,
 }
 
 impl AppState {
