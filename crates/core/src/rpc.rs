@@ -1302,6 +1302,29 @@ async fn mail_from_addresses(
         "display_name": session.display_name,
         "kind": "personal",
     })];
+    // An administrator session switches between every hosted mailbox (the
+    // postmaster identity must be reachable for system notices). The
+    // "shared" kind is the UI's public-mailbox tag, reused here. The same
+    // double confirmation the resolver grant uses: the switcher listing a
+    // mailbox the admin can no longer operate would be display-only
+    // staleness, but it is exactly the shape this confirmation exists to
+    // eliminate.
+    let live_admin = stored
+        .desired
+        .accounts
+        .iter()
+        .any(|account| account.address == session.address && account.admin);
+    if session.admin && live_admin {
+        for account in &stored.desired.accounts {
+            if account.address != session.address {
+                identities.push(json!({
+                    "address": account.address.as_str(),
+                    "display_name": account.display_name.clone(),
+                    "kind": "shared",
+                }));
+            }
+        }
+    }
     if let Some(account) = stored
         .desired
         .accounts
@@ -1359,6 +1382,37 @@ fn read_identity_with_display(
     resolve_read_identity(app, session, requested)
 }
 
+/// An administrator session operates any hosted mailbox: the admin role is
+/// the grant (the postmaster identity must be reachable for system notices
+/// without a shared-membership dance). The helper itself is pinned
+/// directly; the send resolver is pinned end-to-end through it. The READ
+/// resolver's wiring of this helper is NOT separately tested — its
+/// distinct return shape (the local part as display name) is unexercised
+/// by the suite.
+fn admin_operates_mailbox(
+    stored: &ayane_store::StoredState,
+    session: &Session,
+    parsed: &ayane_proto::Address,
+) -> bool {
+    // DOUBLE CONFIRMATION — the session must have been minted with the
+    // admin flag AND the live table must still say admin right now: a
+    // withdrawal takes effect immediately instead of riding the session's
+    // 12h TTL (the doctrine this module shares with `require_admin`).
+    // Locked and token-override shapes are refused by `mail_route` before
+    // a resolver is reached, so neither shortcut applies here.
+    let live_admin = stored
+        .desired
+        .accounts
+        .iter()
+        .any(|account| account.address == session.address && account.admin);
+    let hosted_target = stored
+        .desired
+        .accounts
+        .iter()
+        .any(|account| account.address == *parsed);
+    session.admin && live_admin && hosted_target
+}
+
 fn resolve_read_identity(
     app: &AppState,
     session: &Session,
@@ -1377,6 +1431,10 @@ fn resolve_read_identity(
         .map_err(|e| AppError::new("Admin.StoreFailed", e.to_string()))?;
     let parsed = ayane_proto::Address::parse(requested)
         .map_err(|e| AppError::new("Mail.BadRecipient", e.to_string()))?;
+    if admin_operates_mailbox(&stored, session, &parsed) {
+        let display = parsed.local().to_owned();
+        return Ok((parsed, display));
+    }
     let Some(account) = stored
         .desired
         .accounts
@@ -1425,6 +1483,9 @@ fn resolve_send_identity(
     let parsed = ayane_proto::Address::parse(requested)
         .map_err(|e| AppError::new("Mail.BadRecipient", e.to_string()))?;
     if variant_of(&stored.desired.policy.variants, &parsed, &own) {
+        return Ok((parsed, session.display_name.clone()));
+    }
+    if admin_operates_mailbox(stored, session, &parsed) {
         return Ok((parsed, session.display_name.clone()));
     }
     let Some(account) = stored
@@ -2356,4 +2417,71 @@ mod tests {
     }
 
     // ── send identity: Gmail-style variants ─────────────────────────────
+
+    /// The admin grant fixture: an admin session plus a stored state whose
+    /// hosted mailboxes include the postmaster identity.
+    fn admin_fixture() -> (Session, ayane_store::StoredState) {
+        let mut session = session_for("langyo@acgsyzx.me");
+        session.admin = true;
+        let mut stored = store_for("langyo@acgsyzx.me", variants(0));
+        // The stored owner row is admin:TRUE — the live-table half of the
+        // helper's double confirmation.
+        stored.desired.accounts.push(ayane_proto::Account {
+            id: uuid::Uuid::new_v4(),
+            address: address("postmaster@acgsyzx.me"),
+            display_name: "Postmaster".to_owned(),
+            quota_bytes: 0,
+            admin: false,
+        });
+        if let Some(account) = stored
+            .desired
+            .accounts
+            .iter_mut()
+            .find(|account| account.address == address("langyo@acgsyzx.me"))
+        {
+            account.admin = true;
+        }
+        (session, stored)
+    }
+
+    /// The admin grant: an admin session may send as any hosted mailbox —
+    /// the postmaster identity is the point (system notices are sent from
+    /// it).
+    #[test]
+    fn admin_session_sends_as_any_hosted_mailbox() {
+        let (session, stored) = admin_fixture();
+        let (resolved, _) = resolve_send_identity(&stored, &session, Some("postmaster@acgsyzx.me"))
+            .expect("admin send resolves");
+        assert_eq!(resolved.as_str(), "postmaster@acgsyzx.me");
+    }
+
+    /// The mirror for the read path: the same helper answers the read
+    /// resolver, so one fixture pins both directions.
+    #[test]
+    fn admin_grant_helper_covers_the_hosted_mailbox() {
+        let (session, stored) = admin_fixture();
+        let parsed = address("postmaster@acgsyzx.me");
+        assert!(admin_operates_mailbox(&stored, &session, &parsed));
+        // …and refuses a mailbox that is not hosted here at all.
+        assert!(!admin_operates_mailbox(
+            &stored,
+            &session,
+            &address("stranger@elsewhere.test")
+        ));
+    }
+
+    /// A non-admin session stays membership-gated: another account's
+    /// address is refused even on the same hosted domain.
+    #[test]
+    fn non_admin_session_cannot_send_as_another_account() {
+        let (session, stored) = admin_fixture();
+        let session = {
+            let mut s = session;
+            s.admin = false;
+            s
+        };
+        let err = resolve_send_identity(&stored, &session, Some("postmaster@acgsyzx.me"))
+            .expect_err("non-admin must stay membership-gated");
+        assert!(err.to_string().contains("shared mailbox"));
+    }
 }
