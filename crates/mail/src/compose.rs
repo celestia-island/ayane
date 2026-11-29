@@ -539,6 +539,28 @@ mod tests {
         );
     }
 
+    /// A recipient with a run of spaces round-trips through a real draft
+    /// byte-for-byte: the field stores what the user typed, and only the
+    /// header's own folding is undone on the way back.
+    #[test]
+    fn a_draft_preserves_a_whitespace_run_inside_an_entry() {
+        let entries = vec!["a  b".to_owned()];
+        let message = build_draft_message(
+            &addr("noreply@example.com"),
+            "ayane",
+            &entries,
+            "half",
+            "body",
+        )
+        .expect("draft");
+        let bytes = render(&message);
+        let parsed = crate::mime::parse(&bytes).expect("parse back");
+        assert_eq!(
+            parsed.draft_to, entries,
+            "a space run inside an entry is content, not layout"
+        );
+    }
+
     /// The list reader's own edges: quoted commas survive, a bare entry is
     /// taken verbatim, and escaped quotes do not end the quoted run.
     #[test]
@@ -559,6 +581,20 @@ mod tests {
         );
         // Empty and whitespace-only fields produce no entries.
         assert!(crate::mime::split_quoted_list("   ").is_empty());
+
+        // A RUN of spaces inside an entry is the user's text, not folding
+        // — it must survive verbatim (an earlier whitespace-collapse
+        // silently rewrote `a  b` into `a b`).
+        assert_eq!(
+            crate::mime::split_quoted_list(r#""a  b", "c@d""#),
+            vec!["a  b".to_owned(), "c@d".to_owned()]
+        );
+        // A genuine fold (break + continuation whitespace) reads back as
+        // one space — layout, not content.
+        assert_eq!(
+            crate::mime::split_quoted_list("\"a@x\",\r\n \"b@y\""),
+            vec!["a@x".to_owned(), "b@y".to_owned()]
+        );
     }
 
     #[test]

@@ -211,10 +211,40 @@ fn epoch_of(date: mail_parser::DateTime) -> Option<i64> {
     seconds.checked_sub(offset)
 }
 
+/// Undo header FOLDING and nothing else.
+///
+/// A folded field reaches us as `... text\r\n continued ...`: the line
+/// break plus the continuation's leading whitespace is layout standing for
+/// a single space. Every other character is content — a run of plain spaces
+/// inside an entry must survive, so this is deliberately NOT a whitespace
+/// collapse (`split_whitespace` would rewrite `a  b` into `a b`, silently
+/// changing what the user typed).
+fn unfold(entry: &str) -> String {
+    let mut out = String::with_capacity(entry.len());
+    let mut rest = entry.trim();
+    while let Some(idx) = rest.find(['\r', '\n']) {
+        out.push_str(&rest[..idx]);
+        // The break plus the continuation's leading whitespace → one space
+        // (a break with no continuation text contributes nothing).
+        let after = rest[idx..].trim_start_matches(['\r', '\n', ' ', '\t']);
+        if !after.is_empty() && !out.ends_with(' ') {
+            out.push(' ');
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out.trim().to_owned()
+}
+
 /// Split a comma-separated field whose entries are double-quoted, honouring
 /// quoted commas and the `\\` / `\"` escapes the writer applies. An entry
 /// with no quotes is taken verbatim up to the next comma — the shape a
 /// hand-written header may carry.
+///
+/// Entries are only TRIMMED, never whitespace-collapsed: a header may fold
+/// across lines (the parser hands us the unfolded text), so folding is not
+/// ours to undo, and collapsing runs inside an entry would silently rewrite
+/// what the user typed (`a  b` must stay `a  b`, not become `a b`).
 pub fn split_quoted_list(field: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
@@ -230,28 +260,20 @@ pub fn split_quoted_list(field: &str) -> Vec<String> {
             '\\' if quoted => escaped = true,
             '"' => quoted = !quoted,
             ',' if !quoted => {
-                let trimmed = normalize_folded(&current);
-                if !trimmed.is_empty() {
-                    out.push(trimmed);
+                let entry = unfold(&current);
+                if !entry.is_empty() {
+                    out.push(entry);
                 }
                 current.clear();
             }
             _ => current.push(ch),
         }
     }
-    let trimmed = normalize_folded(&current);
-    if !trimmed.is_empty() {
-        out.push(trimmed);
+    let entry = unfold(&current);
+    if !entry.is_empty() {
+        out.push(entry);
     }
     out
-}
-
-/// A header field may be folded across lines: the continuation's
-/// leading whitespace (and any CR/LF) is layout, not content. Collapsing
-/// it back to single spaces is what makes a long entry compare equal to
-/// what the user typed.
-fn normalize_folded(entry: &str) -> String {
-    entry.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Days since 1970-01-01 of a proleptic Gregorian date (Hinnant's
