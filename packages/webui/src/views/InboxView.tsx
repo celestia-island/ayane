@@ -23,7 +23,7 @@ import { currentIdentity, identityParams } from "../lib/identity";
 import { t } from "../lib/i18n";
 import { toastError } from "../lib/toast";
 
-/** The exact IMAP names the route may carry (?box=…). */
+/** The exact IMAP names the mailbox prop carries (wire spelling). */
 const FOLDERS = ["INBOX", "Starred", "Sent", "Drafts", "Trash"] as const;
 type Folder = (typeof FOLDERS)[number];
 

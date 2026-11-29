@@ -32,20 +32,33 @@ const router = createRouter({
       component: () => import("./layouts/ShellLayout.tsx"),
       children: [
         { path: "", redirect: "/inbox" },
+        // Every mailbox is its own route: the URL carries the folder, not an
+        // IMAP enumeration in a query string. The wire name (INBOX/Sent/…)
+        // stays a route-prop concern and never reaches the address bar.
+        { path: "inbox", component: () => import("./views/InboxView.tsx"), props: { mailbox: "INBOX" } },
+        { path: "starred", component: () => import("./views/InboxView.tsx"), props: { mailbox: "Starred" } },
+        { path: "sent", component: () => import("./views/InboxView.tsx"), props: { mailbox: "Sent" } },
+        { path: "drafts", component: () => import("./views/InboxView.tsx"), props: { mailbox: "Drafts" } },
+        { path: "trash", component: () => import("./views/InboxView.tsx"), props: { mailbox: "Trash" } },
         {
-          path: "inbox",
-          component: () => import("./views/InboxView.tsx"),
-          props: (route) => ({ mailbox: String(route.query.box || "INBOX") }),
-        },
-        {
-          path: "read/:uid",
+          path: "read/:box/:uid",
           component: () => import("./views/ReadView.vue"),
-          props: (route) => ({
+          props: (route) => {
             // The id is the maildir file name; `Number()` here would turn it
             // into NaN and every open message would 404 against the reader.
-            uid: decodeURIComponent(String(route.params.uid)),
-            mailbox: String(route.query.box || "INBOX"),
-          }),
+            const FOLDER_BY_KEY: Record<string, string> = {
+              inbox: "INBOX",
+              starred: "Starred",
+              sent: "Sent",
+              drafts: "Drafts",
+              trash: "Trash",
+            };
+            const key = String(route.params.box || "inbox").toLowerCase();
+            return {
+              uid: decodeURIComponent(String(route.params.uid)),
+              mailbox: FOLDER_BY_KEY[key] ?? "INBOX",
+            };
+          },
         },
         { path: "compose", component: () => import("./views/ComposeView.vue") },
         // Linked sign-ins: the one place a provider identity is linked to
@@ -63,6 +76,21 @@ const router = createRouter({
 });
 
 router.beforeEach((to) => {
+  // Legacy deep links from before every mailbox had its own route: the old
+  // read shape was /read/:uid?box=Sent (folder AND uid both in play — the
+  // uid must travel to the new three-segment shape, not be dropped onto the
+  // folder list), and the old list shape was /inbox?box=Sent.
+  const FOLDERS = new Set(["inbox", "starred", "sent", "drafts", "trash"]);
+  const legacyRead = to.path.match(/^\/read\/([^/]+)$/);
+  if (legacyRead) {
+    const rawBox = typeof to.query.box === "string" ? to.query.box.toLowerCase() : "";
+    const folder = FOLDERS.has(rawBox) ? rawBox : "inbox";
+    return { path: `/read/${folder}/${legacyRead[1]}`, query: {} };
+  }
+  const legacyBox = typeof to.query.box === "string" ? to.query.box.toLowerCase() : "";
+  if (legacyBox && FOLDERS.has(legacyBox) && legacyBox !== "inbox") {
+    return { path: `/${legacyBox}`, query: {} };
+  }
   if (to.path !== "/login" && !localStorage.getItem("ayane.session")) {
     return "/login";
   }

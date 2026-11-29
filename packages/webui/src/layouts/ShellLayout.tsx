@@ -138,7 +138,13 @@ export default defineComponent({
 
     const pageTitle = computed(() => {
       if (route.path.startsWith("/compose")) return t("compose.button");
-      if (route.path.startsWith("/read")) return t("folder.inbox");
+      const folderKey = String(route.params.box || "").toLowerCase();
+      if (route.path.startsWith("/read") && folderKey in FOLDER_LABEL) {
+        return t(FOLDER_LABEL[folderKey as keyof typeof FOLDER_LABEL]);
+      }
+      for (const folder of ["starred", "sent", "drafts", "trash"]) {
+        if (route.path.startsWith(`/${folder}`)) return t(FOLDER_LABEL[folder as keyof typeof FOLDER_LABEL]);
+      }
       if (route.path.startsWith("/net-cert")) return t("sidebar.net.cert");
       if (route.path.startsWith("/net-traffic")) return t("sidebar.net.traffic");
       if (route.path.startsWith("/net-lists")) return t("sidebar.net.lists");
@@ -146,11 +152,13 @@ export default defineComponent({
       if (route.path.startsWith("/net-mcp")) return t("sidebar.net.mcp");
       if (route.path.startsWith("/admin")) return t("sidebar.users");
       if (route.path.startsWith("/account")) return t("account.pageTitle");
-      const box = typeof route.query.box === "string" ? route.query.box : "";
-      return t(FOLDER_LABEL[(box.toLowerCase() || "inbox") as keyof typeof FOLDER_LABEL]);
+      for (const folder of ["inbox", "starred", "sent", "drafts", "trash"]) {
+        if (route.path.startsWith(`/${folder}`)) return t(FOLDER_LABEL[folder as keyof typeof FOLDER_LABEL]);
+      }
+      return t("folder.inbox");
     });
 
-    /** Sidebar key → IMAP mailbox name carried in ?box= (exact server
+    /** Sidebar key → IMAP mailbox name the route props carry (exact server
      *  spelling: INBOX / Starred / Sent / Drafts / Trash). */
     const MAILBOX_OF_KEY: Record<string, string> = {
       inbox: "INBOX",
@@ -160,7 +168,7 @@ export default defineComponent({
       trash: "Trash",
     };
 
-    /** Folder keys are the IMAP names the list route carries (box=…),
+    /** Folder keys are the IMAP names the list route carries (as path segments),
      *  except the two pseudo-entries (compose, admin). */
     const FOLDER_KEYS = ["inbox", "starred", "sent", "drafts", "trash"] as const;
     /** Exact IMAP names the roster route carries. */
@@ -228,11 +236,9 @@ export default defineComponent({
         (key) => route.path.startsWith(`/${key}`),
       );
       if (netKey) return netKey;
-      // The route's box parameter IS the folder key (INBOX is the default,
-      // and the legacy ?box=Sent spelling reads as the sent folder).
-      const box = route.query.box;
-      if (typeof box === "string" && FOLDER_KEYS.includes(box as never)) {
-        return box === "INBOX" ? "inbox" : (box.toLowerCase() as string);
+      // The route path IS the folder key: every mailbox is its own page.
+      for (const key of FOLDER_KEYS) {
+        if (route.path.startsWith(`/${key}`)) return key;
       }
       return "inbox";
     });
@@ -262,19 +268,17 @@ export default defineComponent({
         badgeVariant: identity.kind === "shared" ? ("info" as const) : ("primary" as const),
       })),
     );
-    const onMailSurface = computed(
-      () =>
-        route.path.startsWith("/inbox") ||
-        route.path.startsWith("/read") ||
-        route.path.startsWith("/compose"),
-    );
+    // The identity switcher is a header fixture, not a page feature: the
+    // centre of the header ALWAYS names the mailbox in use, on every page
+    // (2026-11-29 user ruling — it used to appear only on the mail
+    // surfaces, which is exactly the scatter this rework removes).
 
     /** The inbox is a CONSOLE, not a document: its master-detail surface
      *  owns the full content box (flush columns, internal scrolls), so
      *  the shell hands it the stage host — no page scroll viewport, no
      *  padding. Every other page keeps the document host. */
     const contentMode = computed<"document" | "stage">(() =>
-      route.path.startsWith("/inbox") ? "stage" : "document",
+      FOLDER_KEYS.some((folder) => route.path.startsWith(`/${folder}`)) ? "stage" : "document",
     );
 
     /** HkSelect's option model ({value,label}) — the header cascade takes
@@ -289,7 +293,7 @@ export default defineComponent({
       } else if (key === "compose" || key === "admin") {
         router.push(`/${key}`);
       } else if (key in MAILBOX_OF_KEY) {
-        router.push(key === "inbox" ? "/inbox" : `/inbox?box=${MAILBOX_OF_KEY[key]}`);
+        router.push(key === "inbox" ? "/inbox" : `/${key}`);
       }
       close?.();
     }
@@ -448,7 +452,7 @@ export default defineComponent({
                   // same facility the chest console's hub pickers use),
                   // not a form select.
                   center: () =>
-                    onMailSurface.value && identityOptions.value.length > 1 ? (
+                    identityOptions.value.length > 0 ? (
                       <HkHeaderPicker
                         class="ay-identity-picker"
                         modelValue={currentIdentity()}
