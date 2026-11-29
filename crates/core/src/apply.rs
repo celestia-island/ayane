@@ -220,11 +220,24 @@ pub async fn apply(
     // `ayane-smtpd --deliver`. It is written by the same diff-then-write rule as
     // the rendered maps, so an apply that changed nothing rewrites nothing here
     // either, and a consumer that polls it sees the change without being told.
+    //
+    // The snapshot carries NO TOTP secrets: the mail-plane consumers read
+    // routing and signer facts, and none of them authenticate a user by a
+    // factor — the IMAP/submission verifier reads the STORE live
+    // (`StoreVerifier`), not this file. A factor's secret is a bearer
+    // second factor; serializing it here would hand every enrolled code's
+    // seed to a world-readable file on every admin apply click. Stripped
+    // per account, and the file's mode tightened to 0o600 — this snapshot
+    // is operational state, not public documentation.
+    let mut snapshot_desired = stored.desired.clone();
+    for account in &mut snapshot_desired.accounts {
+        account.totp = None;
+    }
     let snapshot = RenderedFile {
         rel_path: SNAPSHOT_PATH.to_owned(),
-        contents: serde_json::to_string_pretty(&stored.desired)
+        contents: serde_json::to_string_pretty(&snapshot_desired)
             .map_err(|e| ApplyError::Io(format!("state snapshot: {e}")))?,
-        mode: 0o644,
+        mode: 0o600,
     };
     let target = state_dir.join(&snapshot.rel_path);
     let existing = tokio::fs::read(&target).await.ok();

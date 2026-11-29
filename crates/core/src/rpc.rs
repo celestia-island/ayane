@@ -522,6 +522,12 @@ fn unlock_mailbox(
                 "factors": ["totp"],
             }));
         }
+        Err(LoginError::TotpInvalid) => {
+            return Err(AppError::new(
+                "Session.TotpInvalid",
+                "mailbox password is wrong",
+            ));
+        }
         Err(LoginError::UnknownAccount | LoginError::InvalidCredentials) => {
             return Err(AppError::new(
                 "Session.InvalidCredentials",
@@ -629,6 +635,15 @@ fn login(
             "totp_required": true,
             "factors": ["totp"],
         })),
+        // The password verified; only the code was wrong. Same prose as a
+        // credentials failure (the message must not confirm the password),
+        // a different PATH — the panel keeps the card on the code box
+        // instead of bouncing the user back to a password they already
+        // proved.
+        Err(LoginError::TotpInvalid) => Err(AppError::new(
+            "Session.TotpInvalid",
+            "address or password is wrong",
+        )),
         Err(
             LoginError::UnknownAccount | LoginError::InvalidCredentials | LoginError::NotLocked,
         ) => Err(AppError::new(

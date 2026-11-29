@@ -763,6 +763,13 @@ impl DesiredState {
             // would block an unrelated save (a display-name edit) over a
             // secret the request never held. This layer's job is to refuse
             // a secret that WILL be stored and cannot work.
+            //
+            // NOTE(leniency-scope): this acceptance is safe ONLY while no
+            // writer can store an empty/sentinel secret as a live factor —
+            // true today (enrolment always writes a generated secret; the
+            // bulk save inherits stored ones). A future surface that gains
+            // the power to WRITE `Account.totp` through this validation
+            // gains a dead-factor lever with it, and must re-tighten here.
             if let Some(factor) = &account.totp {
                 let secret = factor.secret.trim();
                 let redacted = secret.is_empty() || secret == "__redacted__";

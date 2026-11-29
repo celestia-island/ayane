@@ -358,6 +358,59 @@ fn seeded_account_with_factor(fixture: &Fixture, secret: &str, last_step: u64) {
     fixture.store.save(&seeded).expect("seed");
 }
 
+/// The apply's file snapshot (`state_dir/desired-state.json`) never
+/// carries a TOTP secret: the file is the one state surface an ordinary
+/// admin click WRITES (apply), it was world-readable at 0o644, and the
+/// secret is a bearer second factor. This is the file-level pin the
+/// GET-body pin could not cover — the same handler writes a file the
+/// HTTP response never shows.
+#[tokio::test]
+async fn apply_snapshot_carries_no_totp_secret_and_is_owner_only() {
+    let fixture = fixture("totp-apply", Some("sekret"));
+    // Lay the accounts down first (the store starts empty), then enrol.
+    let (status, ack) = put_state(&fixture.app, "sekret").await;
+    assert_eq!(status, StatusCode::OK, "ack {ack}");
+    seeded_account_with_factor(&fixture, "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 7);
+
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/apply")
+                .header("x-admin-token", "sekret")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let snapshot = fixture.state_dir.join("desired-state.json");
+    let bytes = std::fs::read(&snapshot).expect("snapshot exists after apply");
+    let text = String::from_utf8(bytes).expect("utf8 snapshot");
+    assert!(
+        !text.contains("GEZDGNBVGY3TQOJQ"),
+        "the apply snapshot must never carry a TOTP secret: {text}"
+    );
+    // The factor is stripped outright (the consumers need no factors);
+    // what remains is the serde-default `null` placeholder — no secret,
+    // no shape to fill in.
+    assert!(
+        !text.contains("\"totp\": {"),
+        "the snapshot strips the factor outright (consumers need no factors): {text}"
+    );
+    let permissions = std::fs::metadata(&snapshot)
+        .expect("metadata")
+        .permissions();
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&permissions) & 0o777,
+        0o600,
+        "the snapshot is operational state, owner-only"
+    );
+}
+
 #[tokio::test]
 async fn put_state_rejects_short_passwords_and_bad_state() {
     let fixture = fixture("put-invalid", Some("sekret"));

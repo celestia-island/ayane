@@ -17,7 +17,7 @@ import {
 import { oauthErrorKey, t } from "../lib/i18n";
 import { toastError } from "../lib/toast";
 
-import { rpc, setSessionToken } from "../lib/rpc";
+import { RpcError, rpc, setSessionToken } from "../lib/rpc";
 
 import logoUrl from "../res/ayane.webp";
 
@@ -65,7 +65,15 @@ const account = ref("");
 /** Stage two is open once stage one has an account: the password is proven
  *  there, never on the opening card. */
 const verifyOpen = ref(false);
-const pending = ref(false);
+/**
+ * The generations with an in-flight verify call. A Set, not a boolean:
+ * an answer from an ABANDONED attempt must not turn the card's spinner
+ * off while the current attempt is still running (the abandoned one's
+ * `finally` runs whenever its promise settles — possibly after the next
+ * attempt started). Each attempt removes exactly its own generation.
+ */
+const pendingGens = new Set<string>();
+const pending = computed(() => pendingGens.size > 0);
 /**
  * The factors the verify card announces. `password` is the default stage;
  * when a login answer comes back `totp_required`, the card switches to the
@@ -240,7 +248,7 @@ function remember(address: string, displayName: string): void {
  * the verify card asks for that password once (kept for the session only).
  */
 async function claim(code: string): Promise<void> {
-  pending.value = true;
+  pendingGens.add("claim");
   try {
     const result = await rpc.call<{
       token: string;
@@ -265,7 +273,7 @@ async function claim(code: string): Promise<void> {
     failureText.value = t("err.handoffInvalid");
     toastError(e);
   } finally {
-    pending.value = false;
+    pendingGens.delete("claim");
   }
 }
 
@@ -319,16 +327,21 @@ function onAccountSubmit(_channel: string, username: string): void {
  * call); a `totp_required` answer swaps the card's announced factor to
  * `totp` and keeps the stage open, never minting a session early.
  *
- * Every `await` is followed by a generation check: an answer that belongs
- * to an abandoned attempt (the user went back, or submitted another
- * account) is dropped — it may not overwrite the held password and may
- * not navigate.
+ * Generation discipline: the call registers itself in `pendingGens`, and
+ * an answer whose attempt was abandoned is dropped BEFORE any effect —
+ * it may not overwrite the held password and may not navigate. The
+ * navigation itself sits OUTSIDE the try: a failed redirect (an aborted
+ * navigation rejects its promise) is post-success plumbing, not a
+ * credentials failure, and must not fall into the catch that toasts and
+ * resets the card.
  */
 async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
   if (kind !== "password" && kind !== "totp") return;
-  const generation = attemptGeneration;
-  const stale = () => generation !== attemptGeneration;
-  pending.value = true;
+  const generation = `verify:${attemptGeneration}`;
+  const stale = () => generation !== `verify:${attemptGeneration}`;
+  pendingGens.add(generation);
+  let landed: { token: string; address: string; display_name: string } | "unlocked" | null = null;
+  let landAt: string | null = null;
   try {
     if (kind === "password") stagePassword = proof;
     const totpCode = kind === "totp" ? proof : undefined;
@@ -344,38 +357,42 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
         return;
       }
       resetTotpStage();
-      await router.push(landingPath(providerReturnTo.value));
-      return;
+      landed = "unlocked";
+      landAt = landingPath(providerReturnTo.value);
+    } else {
+      const result = await rpc.call<{ totp_required?: boolean; token: string; address: string; display_name: string }>(
+        "session.login",
+        { address: account.value, password: stagePassword, totp_code: totpCode },
+      );
+      if (stale()) return;
+      if (result.totp_required) {
+        totpStage = true;
+        verifyFactors.value = ["totp"];
+        return;
+      }
+      resetTotpStage();
+      setSessionToken(result.token);
+      remember(result.address, result.display_name);
+      landed = result;
+      landAt = landingPath();
     }
-    const result = await rpc.call<{ totp_required?: boolean; token: string; address: string; display_name: string }>(
-      "session.login",
-      { address: account.value, password: stagePassword, totp_code: totpCode },
-    );
-    if (stale()) return;
-    if (result.totp_required) {
-      totpStage = true;
-      verifyFactors.value = ["totp"];
-      return;
-    }
-    resetTotpStage();
-    setSessionToken(result.token);
-    remember(result.address, result.display_name);
-    await router.push(landingPath());
   } catch (e) {
     if (stale()) return;
-    // A non-TOTP refusal means the card is showing a factor this answer
-    // cannot satisfy (a wrong code on a card that is not really on the
-    // TOTP stage). Return it to the password stage so the next proof is
-    // the one the server accepts, instead of leaving a code box that can
-    // never succeed.
-    if (kind === "totp") {
-      resetTotpStage();
-    } else if (totpStage) {
-      resetTotpStage();
-    }
+    // The refusal's PATH decides the card's next stage: `TotpInvalid`
+    // means the password is already proven and the card stays on the
+    // code box; any other refusal (a wrong password on a stage whose
+    // account has no factor) returns it to the password stage, the
+    // proof the server would actually accept next.
+    if ((e as RpcError).path !== "Session.TotpInvalid") resetTotpStage();
     toastError(e);
+    return;
   } finally {
-    if (!stale()) pending.value = false;
+    pendingGens.delete(generation);
+  }
+  if (landed === "unlocked") {
+    await router.push(landAt ?? "/inbox").catch(() => {});
+  } else if (landed) {
+    await router.push(landAt ?? "/inbox").catch(() => {});
   }
 }
 

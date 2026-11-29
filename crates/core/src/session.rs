@@ -41,6 +41,14 @@ pub enum LoginError {
     /// implementer; the code stage remains the gate.)
     #[error("a totp code is required")]
     TotpRequired,
+    /// The password verified but the CODE did not. A distinct internal
+    /// variant so the panel keeps the card on the code box (the password
+    /// is already proven; asking for it again would be the wrong next
+    /// proof). The RPC surface answers it with the same prose as a
+    /// credentials failure — the code path names the situation, the
+    /// message must not.
+    #[error("invalid totp code")]
+    TotpInvalid,
 }
 
 /// Verify `code` against `factor` and move the factor's replay bound
@@ -275,8 +283,7 @@ impl SessionStore {
         // function: a session without its TOTP code proven is never born.
         if let Some(factor) = account.and_then(|account| account.totp.as_ref()) {
             let code = totp_code.ok_or(LoginError::TotpRequired)?;
-            accept_totp(store, &address, factor, code)
-                .map_err(|_| LoginError::InvalidCredentials)?;
+            accept_totp(store, &address, factor, code).map_err(|_| LoginError::TotpInvalid)?;
         }
         let display_name = account
             .map(|account| account.display_name.clone())
@@ -370,7 +377,7 @@ impl SessionStore {
         {
             let code = totp_code.ok_or(LoginError::TotpRequired)?;
             accept_totp(store, &session.address, factor, code)
-                .map_err(|_| LoginError::InvalidCredentials)?;
+                .map_err(|_| LoginError::TotpInvalid)?;
         }
         // MUT:unlock-verify-then-clear — the lock clears only after the
         // hash verified; a wrong password leaves the session locked.
@@ -862,8 +869,8 @@ mod tests {
             sessions.login(&store, "test@example.test", "correct-horse-battery", None),
             Err(LoginError::TotpRequired)
         ));
-        // A wrong code refuses with the credentials error — the code is
-        // the gate, and it stays shut.
+        // A wrong code refuses with its own named variant — the password
+        // is proven, so the panel keeps the card on the code box.
         assert!(matches!(
             sessions.login(
                 &store,
@@ -871,7 +878,7 @@ mod tests {
                 "correct-horse-battery",
                 Some("000000")
             ),
-            Err(LoginError::InvalidCredentials)
+            Err(LoginError::TotpInvalid)
         ));
         // The right code signs in…
         let code = code_one_step_ahead(&secret);
@@ -897,7 +904,7 @@ mod tests {
                 "correct-horse-battery",
                 Some(&code)
             ),
-            Err(LoginError::InvalidCredentials)
+            Err(LoginError::TotpInvalid)
         ));
     }
 
