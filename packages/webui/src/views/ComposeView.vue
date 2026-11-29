@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { FileDown, Files, Paperclip, Send, X } from "lucide-vue-next";
 import { useRoute, useRouter } from "vue-router";
 
@@ -10,14 +10,13 @@ import {
   HkMenu,
   HkModal,
   HkSectionCard,
-  HkSelect,
   type HkMenuItem,
 } from "@celestia-island/hikari";
 
 import { rpc } from "../lib/rpc";
 import { t } from "../lib/i18n";
 import { toastError, toastSuccess } from "../lib/toast";
-import { identityParams } from "../lib/identity";
+import { currentIdentity, identityParams } from "../lib/identity";
 
 interface Identity {
   address: string;
@@ -42,7 +41,10 @@ interface DraftAttachment {
 
 const route = useRoute();
 const router = useRouter();
-const from = ref("");
+/** The From address follows the GLOBAL identity switcher (the header
+ *  centre names the mailbox in use on every page) — the composer no
+ *  longer carries a second, competing selector. */
+const from = computed(() => currentIdentity());
 const to = ref("");
 const subject = ref("");
 const body = ref("");
@@ -61,7 +63,6 @@ const templateMenuAnchor = ref<HTMLElement | null>(null);
 const saveTemplateOpen = ref(false);
 const templateName = ref("");
 
-const identityOptions = ref<{ value: string; label: string }[]>([]);
 /** The address-variant switches the administrator enabled: the composer only
  *  *mentions* them (the variant itself is typed, never listed as an
  *  identity). */
@@ -81,13 +82,6 @@ async function loadIdentities(): Promise<void> {
       outbound_dots: result.variants?.outbound_dots === true,
       outbound_plus: result.variants?.outbound_plus === true,
     };
-    identityOptions.value = result.identities.map((identity) => ({
-      value: identity.address,
-      label: `${identity.display_name} <${identity.address}> · ${
-        identity.kind === "shared" ? t("compose.fromShared") : t("compose.fromPersonal")
-      }`,
-    }));
-    if (!from.value) from.value = result.identities[0]?.address ?? "";
   } catch (e) {
     toastError(e);
   }
@@ -262,11 +256,6 @@ async function saveDraft(): Promise<void> {
   <div class="compose" @dragover.prevent @drop="onDrop">
     <HkSectionCard :title="t('compose.button')" padded>
       <div class="compose-fields">
-        <HkSelect
-          v-model="from"
-          :label="t('compose.from')"
-          :options="identityOptions"
-        />
         <p v-if="variants.outbound_dots || variants.outbound_plus" class="muted compose-variant-hint">
           {{
             variants.outbound_dots && variants.outbound_plus

@@ -73,7 +73,7 @@ onMounted(async () => {
 <template>
   <div :class="{ read: true, 'read-embedded': props.embedded }">
     <div v-if="!props.embedded" class="read-top">
-      <HkButton variant="ghost" size="sm" @click="router.push(props.mailbox === 'Drafts' ? '/inbox?box=Drafts' : '/inbox')">
+      <HkButton variant="ghost" size="sm" @click="router.push(`/${props.mailbox.toLowerCase()}`)">
         <ArrowLeft :size="14" /> {{ t("read.back") }}
       </HkButton>
       <HkButton
