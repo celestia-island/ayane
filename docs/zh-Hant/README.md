@@ -15,8 +15,9 @@ description: "Celestia 自建的郵件服務——自寫 SMTP 引擎、maildir �
 
 <br />
 
-> **狀態：已上線。** 控制平面、渲染式 Webmail 與 Celestia ID 登入都已跑在生產環境。郵件引擎是本倉自己的程式碼：`crates/smtpd` 收發 SMTP、
-> 驗證 SPF/DKIM/ARC/DMARC、投遞進 maildir，域外信件經 MX 帶 DKIM 簽章送出。
+> **狀態：已上線。** 控制平面、渲染式 Webmail 與 Celestia ID 登入都已跑在生產環境。郵件引擎
+> 是本倉自己的程式碼：`crates/smtpd` 收發 SMTP、驗證 SPF/DKIM/ARC/DMARC、投遞進 maildir，
+> 域外信件經 MX 帶 DKIM 簽章送出。
 > Webmail 直接讀同一棵 maildir——堆疊裡已經沒有 IMAP 伺服器，也沒有 Dovecot 要設定。
 
 ## ayane 補的一層

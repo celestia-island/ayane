@@ -25,8 +25,8 @@
 </div>
 
 > **Status: live.** The control plane, rendered webmail and the Celestia ID
-> sign-in run in production. The mail engine is
-> this repository's own: `crates/smtpd` speaks SMTP inbound and submission,
+> sign-in run in production. The mail engine is this repository's own:
+> `crates/smtpd` speaks SMTP inbound and submission,
 > verifies SPF/DKIM/ARC/DMARC, delivers into maildirs with its own retry
 > horizon, and sends off-host mail over MX with DKIM signing. The webmail reads
 > those same maildirs directly — there is no IMAP server in the stack any
