@@ -21,11 +21,10 @@ fn an_installed_store_feeds_the_deployment_reader() {
     )
     .expect("write");
 
-    // This binary runs one test, so there is no concurrent reader of the
-    // variable (the crate denies `unsafe`, so the call is unsafed-free by
-    // construction: Rust 2024 marks env mutation unsafe, and this crate's
-    // lint forbids the block — the test therefore points the store at the
-    // file through `ConfigStore::builder().file(..)` instead of the env path.
+    // The store is pointed at the file through `builder().file(..)` rather
+    // than the env path: this binary has no reason to mutate the process
+    // environment, and the workspace lint (unsafe_code = warn) is meant to
+    // see none anyway.
     let store = kirino_config::ConfigStore::builder()
         .schema(deployment::schema())
         .file(&path)
