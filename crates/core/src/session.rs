@@ -119,6 +119,9 @@ pub struct Session {
     /// `Session.MailboxLocked` until [`SessionStore::unlock_mailbox`]
     /// verifies it once.
     pub needs_mailbox_password: bool,
+    /// How this session was minted — see [`SessionOrigin`]. In-memory
+    /// only (a restarted process re-authenticates from scratch).
+    pub origin: SessionOrigin,
     /// When the session expires.
     pub expires: Instant,
 }
@@ -131,7 +134,27 @@ impl Session {
     }
 }
 
-/// The on-disk mirror of one live session (sessions.json, 0600).
+/// How a session was minted. Drives the two mail gates: a
+/// provider-minted session owes the mailbox password; a passkey-minted
+/// session does NOT (its credential could only have been enrolled by a
+/// mailbox-proven session, and the assertion re-proves possession) yet
+/// must never be mistaken for the admin-token override, which is the
+/// one shape the `password: None` marker used to name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SessionOrigin {
+    /// `mint_provider` — a foreign identity; owes the mailbox password.
+    Provider,
+    /// `login_passkey` — proven by enrollment + assertion.
+    Passkey,
+    /// `admin_login` — the admin-token override session.
+    AdminToken,
+    /// `session.login` — the password proved the mailbox. Also the
+    /// fallback when a persisted record predates the field.
+    #[serde(other)]
+    #[default]
+    Password,
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct PersistedSession {
     address: Address,
@@ -142,6 +165,9 @@ struct PersistedSession {
     /// Absent on files written before provider sign-in: never locked.
     #[serde(default)]
     needs_mailbox_password: bool,
+    /// Absent on files written before the passkey login existed.
+    #[serde(default)]
+    origin: SessionOrigin,
     /// Seconds remaining at save time; re-armed as an absolute instant
     /// on load.
     expires_in: u64,
@@ -202,6 +228,7 @@ impl SessionStore {
                     admin: record.admin,
                     password: record.password,
                     needs_mailbox_password: record.needs_mailbox_password,
+                    origin: record.origin,
                     expires,
                 },
             );
@@ -226,6 +253,7 @@ impl SessionStore {
                         admin: s.admin,
                         password: s.password.clone(),
                         needs_mailbox_password: s.needs_mailbox_password,
+                        origin: s.origin,
                         expires_in: s.expires.duration_since(now).as_secs(),
                     },
                 )
@@ -299,6 +327,7 @@ impl SessionStore {
             admin,
             Some(password_raw.to_owned()),
             false,
+            SessionOrigin::Password,
         )
     }
 
@@ -323,7 +352,14 @@ impl SessionStore {
         cached_credential: Option<String>,
     ) -> Result<(String, Session), LoginError> {
         let locked = cached_credential.is_none();
-        self.mint(address, display_name, admin, cached_credential, locked)
+        self.mint(
+            address,
+            display_name,
+            admin,
+            cached_credential,
+            locked,
+            SessionOrigin::Provider,
+        )
     }
 
     /// Prove the mailbox password of a locked session and unlock it.
@@ -391,6 +427,41 @@ impl SessionStore {
         Ok(unlocked)
     }
 
+    /// Mint a session after a passkey assertion proved possession of a
+    /// credential enrolled on the account. No password and no TOTP code
+    /// cross this path: the assertion IS the factor (credential
+    /// possession plus user verification at the authenticator), which is
+    /// what makes a passkey a full sign-in rather than a second factor —
+    /// an account with both a TOTP and a passkey may sign in either way.
+    ///
+    /// # Errors
+    ///
+    /// [`LoginError::UnknownAccount`] when the credential's owner is not a
+    /// hosted account, or the token entropy fails.
+    pub fn login_passkey(
+        &self,
+        store: &dyn StateStore,
+        address: Address,
+    ) -> Result<(String, Session), LoginError> {
+        let stored = store.load().map_err(|_| LoginError::UnknownAccount)?;
+        let account = stored
+            .desired
+            .accounts
+            .iter()
+            .find(|account| account.address == address)
+            .ok_or(LoginError::UnknownAccount)?;
+        let display_name = account.display_name.clone();
+        let admin = account.admin;
+        self.mint(
+            address,
+            display_name,
+            admin,
+            Some(String::new()),
+            false,
+            SessionOrigin::Passkey,
+        )
+    }
+
     /// Mint an admin session after the admin token matched.
     ///
     /// # Errors
@@ -411,6 +482,7 @@ impl SessionStore {
             true,
             None,
             false,
+            SessionOrigin::AdminToken,
         )
     }
 
@@ -451,8 +523,10 @@ impl SessionStore {
         if session.needs_mailbox_password {
             return false;
         }
-        // The no-password marker of a token-override session.
-        if session.admin && session.password.is_none() {
+        // The no-password marker of a token-override session. A passkey
+        // admin session is a REAL session: its authority comes from the
+        // live admin check below, not from this marker.
+        if session.admin && session.password.is_none() && session.origin != SessionOrigin::Passkey {
             return true;
         }
         store.load().is_ok_and(|stored| {
@@ -476,6 +550,7 @@ impl SessionStore {
         admin: bool,
         password: Option<String>,
         needs_mailbox_password: bool,
+        origin: SessionOrigin,
     ) -> Result<(String, Session), LoginError> {
         let mut raw = [0u8; 32];
         getrandom::fill(&mut raw).map_err(|_| LoginError::InvalidCredentials)?;
@@ -486,6 +561,7 @@ impl SessionStore {
             admin,
             password,
             needs_mailbox_password,
+            origin,
             expires: Instant::now() + SESSION_TTL,
         };
         self.inner
@@ -541,6 +617,29 @@ mod tests {
     use ayane_store::{RedbStateStore, StoredState};
     use std::collections::HashMap;
 
+    /// A passkey sign-in mints the session for the credential's owner —
+    /// display name and admin flag ride the account, no password is
+    /// involved — and an unknown owner is refused.
+    #[test]
+    fn passkey_login_mints_for_the_credential_owner() {
+        let store = store_with(&["ops@example.test"]);
+        let sessions = SessionStore::new();
+        let address = Address::parse("ops@example.test").expect("addr");
+        let minted = sessions.login_passkey(&store, address.clone());
+        let (token, session) = minted.expect("minted");
+        assert_eq!(session.address, address);
+        assert_eq!(session.display_name, "T");
+        assert!(!session.admin);
+        // The token is a live session, resolvable through the store.
+        assert!(sessions.resolve(&token).is_ok());
+
+        let stranger = Address::parse("ghost@example.test").expect("addr");
+        assert!(matches!(
+            sessions.login_passkey(&store, stranger),
+            Err(LoginError::UnknownAccount)
+        ));
+    }
+
     fn store_with(addresses: &[&str]) -> RedbStateStore {
         let dir = std::env::temp_dir().join(format!("ayane-session-{}", uuid::Uuid::new_v4()));
         let store = RedbStateStore::open(dir.join("state.redb")).expect("open");
@@ -556,7 +655,9 @@ mod tests {
                     display_name: "T".to_owned(),
                     quota_bytes: 0,
                     totp: None,
+                    passkeys: Vec::new(),
                     admin: false,
+                    passkey_user_handle: None,
                 }
             })
             .collect();
@@ -597,7 +698,9 @@ mod tests {
                     display_name: "Test".to_owned(),
                     quota_bytes: 0,
                     totp: None,
+                    passkeys: Vec::new(),
                     admin: false,
+                    passkey_user_handle: None,
                 }],
                 ..Default::default()
             },
@@ -634,7 +737,9 @@ mod tests {
             display_name: "T".to_owned(),
             quota_bytes: 0,
             totp: None,
+            passkeys: Vec::new(),
             admin: false,
+            passkey_user_handle: None,
         };
         let stored = StoredState {
             desired: DesiredState {
@@ -833,6 +938,8 @@ mod tests {
                         last_step: 0,
                     }),
                     admin: false,
+                    passkey_user_handle: None,
+                    passkeys: Vec::new(),
                 }],
                 ..Default::default()
             },

@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@celestia-island/hikari": "^0.55.520",
+    "@celestia-island/kirino": "^0.9",
     "lucide-vue-next": "^1",
     "vue": "^3",
     "vue-router": "^5"

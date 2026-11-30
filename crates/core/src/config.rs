@@ -231,6 +231,21 @@ pub struct Config {
     /// Bearer-style admin token protecting the management API
     /// (`X-Admin-Token`); management endpoints answer 503 while unset.
     pub admin_token: Option<String>,
+    /// The WebAuthn relying-party id — config key `ayane.webauthn_rp_id`
+    /// (env fallback `AYANE_WEBAUTHN_RP_ID`), typically the panel's host. Unset means the deployment offers no passkey
+    /// ceremonies: every passkey RPC answers `Passkey.NotConfigured` and
+    /// the login page offers no passkey entry — the chest posture, where
+    /// an unconfigured host is simply not asked for a credential.
+    pub webauthn_rp_id: Option<String>,
+    /// The browser origins — config key `ayane.webauthn_origins` (env
+    /// fallback `AYANE_WEBAUTHN_ORIGINS`, comma-separated, scheme + host
+    /// [+ port]) ceremonies must have been run from. Empty
+    /// with an RP id set defaults to the RP id's canonical https origin.
+    pub webauthn_origins: Vec<String>,
+    /// The authenticator-facing name — config key `ayane.webauthn_rp_name`
+    /// (env fallback `AYANE_WEBAUTHN_RP_NAME`); defaults
+    /// to the crate's own name when unset.
+    pub webauthn_rp_name: Option<String>,
     /// Compose file of the engine containers (for reloads).
     pub compose_file: PathBuf,
     /// TLS certificate chain (PEM) the cert check reads: the leaf's
@@ -277,6 +292,22 @@ impl Config {
             lookup("ayane.state_dir").unwrap_or_else(|| DEFAULT_STATE_DIR.to_owned()),
         );
         let admin_token = lookup("ayane.admin_token");
+        // Passkey ceremonies: undeclared keys, so the composite adapter's
+        // env fall-through derives `AYANE_WEBAUTHN_*` from the file key.
+        let webauthn_rp_id = lookup("ayane.webauthn_rp_id")
+            .map(|raw| raw.trim().to_owned())
+            .filter(|raw| !raw.is_empty());
+        let webauthn_rp_name = lookup("ayane.webauthn_rp_name")
+            .map(|raw| raw.trim().to_owned())
+            .filter(|raw| !raw.is_empty());
+        let webauthn_origins = lookup("ayane.webauthn_origins")
+            .map(|raw| {
+                raw.split(',')
+                    .map(|origin| origin.trim().to_owned())
+                    .filter(|origin| !origin.is_empty())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         let compose_file = PathBuf::from(
             lookup("ayane.compose_file").unwrap_or_else(|| DEFAULT_COMPOSE_FILE.to_owned()),
         );
@@ -287,6 +318,9 @@ impl Config {
             log_filter,
             state_dir,
             admin_token,
+            webauthn_rp_id,
+            webauthn_rp_name,
+            webauthn_origins,
             compose_file,
             cert_file,
             mail,

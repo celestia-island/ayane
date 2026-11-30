@@ -22,6 +22,7 @@ pub mod dns;
 pub mod driver;
 pub mod engine;
 pub mod net;
+pub mod passkey;
 pub mod rpc;
 pub mod session;
 pub mod state;

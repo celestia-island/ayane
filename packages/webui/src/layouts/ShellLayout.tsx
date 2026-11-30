@@ -1,6 +1,6 @@
 import { computed, defineComponent, onMounted, ref } from "vue";
 import { RouterView, useRoute, useRouter } from "vue-router";
-import { Globe, Mail, PenLine, Plug, ScanSearch, Send, Settings, ShieldAlert, SquarePen, Star, Trash2, Users } from "lucide-vue-next";
+import { Globe, Mail, PenLine, Plug, ScanSearch, Send, Settings, ShieldAlert, SquarePen, Star, Trash2, UserRound, Users } from "lucide-vue-next";
 
 import {
   HkAboutBody,
@@ -207,10 +207,17 @@ export default defineComponent({
         items: navItems.value.filter((item) => FOLDER_KEYS.includes(item.key as never)),
       },
       {
+        id: "account",
+        label: t("sidebar.group.account"),
+        items: [
+          { key: "account", label: t("sidebar.account"), icon: UserRound },
+          { key: "net-cert", label: t("sidebar.net.cert"), icon: Globe },
+        ],
+      },
+      {
         id: "net",
         label: t("sidebar.group.net"),
         items: [
-          { key: "net-cert", label: t("sidebar.net.cert"), icon: Globe },
           { key: "net-traffic", label: t("sidebar.net.traffic"), icon: Send },
           { key: "net-lists", label: t("sidebar.net.lists"), icon: ShieldAlert },
           { key: "net-audit", label: t("sidebar.net.audit"), icon: ScanSearch },
@@ -235,6 +242,7 @@ export default defineComponent({
 
     const activeKey = computed(() => {
       if (route.path.startsWith("/compose")) return "compose";
+      if (route.path.startsWith("/account")) return "account";
       if (route.path.startsWith("/admin")) return "admin";
       const netKey = ["net-cert", "net-traffic", "net-lists", "net-audit", "net-mcp"].find(
         (key) => route.path.startsWith(`/${key}`),
@@ -300,6 +308,8 @@ export default defineComponent({
     function navigate(key: string, close?: () => void): void {
       if (key.startsWith("net-")) {
         router.push(`/${key}`);
+      } else if (key === "account") {
+        router.push("/account");
       } else if (key === "compose" || key === "admin") {
         router.push(`/${key}`);
       } else if (key in MAILBOX_OF_KEY) {

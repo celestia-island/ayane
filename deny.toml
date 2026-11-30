@@ -102,6 +102,19 @@ license-files = [{ path = "LICENSE", hash = 0x4313eae3 }]
 name = "kirino"
 expression = "LicenseRef-SySL-1.0"
 license-files = [{ path = "LICENSE", hash = 0x629cea03 }]
+# The two kirino sub-crats publish with `license-file` metadata (the
+# workspace's Synthetic Source License) which the registry index does not
+# surface, so cargo-deny calls them unlicensed. They are kirino's own
+# workspace crates under the same text; the assertion names it directly.
+[[licenses.clarify]]
+name = "kirino-config"
+expression = "LicenseRef-SySL-1.0"
+license-files = [{ path = "LICENSE", hash = 0x629cea03 }]
+
+[[licenses.clarify]]
+name = "kirino-envelope"
+expression = "LicenseRef-SySL-1.0"
+license-files = [{ path = "LICENSE", hash = 0x629cea03 }]
 
 [[licenses.clarify]]
 name = "kirino-macro"

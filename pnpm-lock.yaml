@@ -11,6 +11,9 @@ importers:
       '@celestia-island/hikari':
         specifier: ^0.55.520
         version: 0.55.520(@types/three@0.185.4)(three@0.185.1)(vue@3.5.46(typescript@5.9.3))
+      '@celestia-island/kirino':
+        specifier: ^0.9
+        version: 0.9.11
       lucide-vue-next:
         specifier: ^1
         version: 1.0.0(vue@3.5.46(typescript@5.9.3))
@@ -248,6 +251,9 @@ packages:
     peerDependenciesMeta:
       pinia:
         optional: true
+
+  '@celestia-island/kirino@0.9.11':
+    resolution: {integrity: sha512-Qx2taSOrLZm/BhaOljHMFTtNVSFopifBkMN10oOuz9E+36WakIK4BTtWn5nBHZCCg+6f711iP1KYJHzDrWbtGw==}
 
   '@celestia-island/tairitsu-host-client@0.1.0':
     resolution: {integrity: sha512-Ge8jNk5B8n1vfHyJBrhrAUKgaFIhWDvh40JrN/awgvJ0iXPO1BABCnj02bsjT+FYLg8QRCBt6jeTJXrI51OOtw==}
@@ -1344,6 +1350,8 @@ snapshots:
       marked: 18.2.1
       three: 0.185.1
       vue: 3.5.46(typescript@5.9.3)
+
+  '@celestia-island/kirino@0.9.11': {}
 
   '@celestia-island/tairitsu-host-client@0.1.0': {}
 

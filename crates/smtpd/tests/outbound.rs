@@ -66,7 +66,9 @@ fn listener_state() -> DesiredState {
         display_name: "Girl".to_owned(),
         quota_bytes: 0,
         totp: None,
+        passkeys: Vec::new(),
         admin: false,
+        passkey_user_handle: None,
     });
     state
 }
@@ -234,7 +236,9 @@ async fn a_message_for_a_remote_domain_lands_in_that_hosts_maildir() {
             display_name: "Girl".to_owned(),
             quota_bytes: 0,
             totp: None,
+            passkeys: Vec::new(),
             admin: false,
+            passkey_user_handle: None,
         }];
         state.aliases.clear();
         state.shared.clear();

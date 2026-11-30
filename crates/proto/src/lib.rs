@@ -523,6 +523,43 @@ pub struct Account {
     /// Defaults none for states stored before the field existed.
     #[serde(default)]
     pub totp: Option<TotpFactor>,
+    /// The WebAuthn credentials (passkeys) this account signs in with.
+    /// Defaults empty for states stored before the field existed.
+    #[serde(default)]
+    pub passkeys: Vec<PasskeyCredential>,
+    /// The opaque WebAuthn user handle, base64url — minted once at the
+    /// first enrollment and stable after. Deliberately NOT the account
+    /// id: the handle ships to remote authenticators and sync vendors,
+    /// and the id is the key the state's identity graph hangs from.
+    #[serde(default)]
+    pub passkey_user_handle: Option<String>,
+}
+
+/// One enrolled WebAuthn credential (a passkey) — the PUBLIC half only:
+/// the credential id, its COSE public key and the signature counter are
+/// exactly what a relying party keeps, and nothing here is secret, so the
+/// field rides the state snapshot unredacted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasskeyCredential {
+    /// The credential id, base64url (RFC 4648, unpadded) — the encoding
+    /// the browser ceremony and the kirino helpers speak.
+    pub id: String,
+    /// The credential public key, COSE form, base64url.
+    pub public_key_cose: String,
+    /// The newest signature counter this credential presented. A sign-in
+    /// whose counter lands at or below it is refused (cloned-credential
+    /// guard); `0` until the authenticator itself reports otherwise.
+    #[serde(default)]
+    pub sign_counter: u32,
+    /// The friendly label the owner gave the credential.
+    #[serde(default)]
+    pub name: String,
+    /// Enrolment instant, unix seconds.
+    #[serde(default)]
+    pub created_at: u64,
+    /// The transports the authenticator reported at registration.
+    #[serde(default)]
+    pub transports: Vec<String>,
 }
 
 /// One enrolled TOTP factor (RFC 6238, HMAC-SHA-1, six digits, 30-second
@@ -745,6 +782,52 @@ impl DesiredState {
             }
         }
         for account in &self.accounts {
+            // A credential id is RP-WIDE: the same id under two accounts
+            // would make assertion resolution ambiguous.
+            {
+                let mut owners: std::collections::HashMap<&str, &Address> =
+                    std::collections::HashMap::new();
+                for account in &self.accounts {
+                    for passkey in &account.passkeys {
+                        if let Some(first) = owners.get(passkey.id.as_str()) {
+                            return Err(StateError::DuplicateAddress(format!(
+                                "passkey credential {} is enrolled on {} and {}",
+                                passkey.id, first, account.address
+                            )));
+                        }
+                        owners.insert(passkey.id.as_str(), &account.address);
+                    }
+                }
+            }
+            // Passkey halves are public but not free-form: a malformed
+            // id or COSE payload here would silently break every later
+            // ceremony, and a credential bound to two accounts would make
+            // sign-in resolution ambiguous.
+            if account.passkeys.len() > 1 {
+                let mut seen_credentials = std::collections::HashSet::new();
+                for passkey in &account.passkeys {
+                    if !seen_credentials.insert(passkey.id.as_str()) {
+                        return Err(StateError::DuplicateAddress(format!(
+                            "duplicate passkey credential id on {}: {}",
+                            account.address, passkey.id
+                        )));
+                    }
+                }
+            }
+            for passkey in &account.passkeys {
+                if passkey.id.is_empty() {
+                    return Err(StateError::DuplicateAddress(format!(
+                        "passkey credential id must not be empty on {}",
+                        account.address
+                    )));
+                }
+                if passkey.public_key_cose.is_empty() {
+                    return Err(StateError::DuplicateAddress(format!(
+                        "passkey COSE key must not be empty on {}: {}",
+                        account.address, passkey.id
+                    )));
+                }
+            }
             if !seen.contains(&format!("@{}", account.address.domain())) {
                 return Err(StateError::UnknownDomain(
                     account.address.domain().to_owned(),
@@ -876,6 +959,19 @@ impl DesiredState {
 mod tests {
     use super::*;
 
+    /// A state snapshot written BEFORE the passkey field existed loads
+    /// with an empty roster — the serde default is the migration.
+    #[test]
+    fn accounts_without_the_passkey_field_load_with_an_empty_roster() {
+        let legacy = r#"{"id":"5f0d5f0d-0000-4000-8000-000000000001",
+            "address":"ops@example.test",
+            "display_name":"Ops","quota_bytes":0,
+            "totp":null}"#;
+        let account: Account = serde_json::from_str(legacy).expect("legacy loads");
+        assert!(account.passkeys.is_empty());
+        assert!(account.totp.is_none());
+    }
+
     #[test]
     fn normalises_case() {
         let address = Address::parse("Ops.Team@Example.COM").expect("address");
@@ -954,6 +1050,8 @@ mod tests {
                 display_name: "Inbox".to_owned(),
                 quota_bytes: 0,
                 totp: None,
+                passkeys: Vec::new(),
+                passkey_user_handle: None,
                 admin: false,
             }],
             aliases: vec![Alias {
@@ -986,6 +1084,8 @@ mod tests {
             display_name: "Dup".to_owned(),
             quota_bytes: 0,
             totp: None,
+            passkeys: Vec::new(),
+            passkey_user_handle: None,
             admin: false,
         });
         assert!(matches!(

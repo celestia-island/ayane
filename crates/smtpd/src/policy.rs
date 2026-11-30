@@ -306,7 +306,9 @@ mod tests {
                 display_name: "Inbox".to_owned(),
                 quota_bytes: 0,
                 totp: None,
+                passkeys: Vec::new(),
                 admin: false,
+                passkey_user_handle: None,
             }],
             aliases: vec![Alias {
                 source: addr("sales@example.com"),

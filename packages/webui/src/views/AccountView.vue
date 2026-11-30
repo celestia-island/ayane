@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { Camera, KeyRound, Link2, Link2Off, ShieldCheck, Trash2 } from "lucide-vue-next";
+import { Camera, KeyRound, Link2, Link2Off, ShieldCheck, Trash2, Usb } from "lucide-vue-next";
 
 import {
   HkAlert,
@@ -11,7 +11,6 @@ import {
   HkIconChip,
   HkIconButton,
   HkInput,
-  HkModal,
   HkPageHeader,
   HkQrCode,
   HkSectionCard,
@@ -19,6 +18,14 @@ import {
   type HkLoginDiscovery,
 } from "@celestia-island/hikari";
 
+import {
+  deletePasskey,
+  listPasskeys,
+  PasskeyCancelled,
+  passkeySupported as passkeySupportedCheck,
+  registerPasskey,
+  renamePasskey,
+} from "../utils/passkey";
 import { avatarUrl, compressToAvatar, removeAvatar, setAvatar } from "../lib/avatar";
 import { oauthErrorKey, t } from "../lib/i18n";
 import { rpc } from "../lib/rpc";
@@ -208,6 +215,112 @@ async function disableTotp(): Promise<void> {
   }
 }
 
+/* ── passkeys: roster, enrolment, rename, drop ────────────────────── */
+
+const passkeys = ref<PasskeyEntry[]>([]);
+const passkeyReady = ref(false);
+/** The platform can run the ceremony: secure context + credentials API. */
+const passkeyPlatformOk = passkeySupportedCheck();
+const passkeyBusy = ref(false);
+const passkeyError = ref("");
+/** The enrolment editor: a device label, then the browser ceremony. */
+const passkeyEnrolling = ref(false);
+const passkeyAddName = ref("");
+/** The rename editor's key: which credential is being relabelled. */
+const passkeyRenaming = ref<string | null>(null);
+const passkeyNewName = ref("");
+/** The drop confirm is armed on this credential. */
+const passkeyRemoving = ref<PasskeyEntry | null>(null);
+
+interface PasskeyEntry {
+  id: string;
+  name: string;
+  created_at: number;
+  transports: string[];
+}
+
+async function loadPasskeys(): Promise<void> {
+  try {
+    passkeys.value = await listPasskeys();
+    // NotConfigured never lands here: the deployment offers the card
+    // only when it configured a relying party.
+    passkeyReady.value = true;
+  } catch (err) {
+    // A deployment without the configuration says so with one path —
+    // that hides the card instead of toasting a missing feature.
+    const message = String(err instanceof Error ? err.message : err);
+    if (!message.includes("Passkey.NotConfigured")) toastError(err);
+  }
+}
+
+async function enrollPasskey(): Promise<void> {
+  passkeyError.value = "";
+  const name = passkeyAddName.value.trim() || t("account.passkeyDefaultName");
+  passkeyBusy.value = true;
+  try {
+    await registerPasskey(name);
+    passkeyEnrolling.value = false;
+    passkeyAddName.value = "";
+    toastSuccess(t("account.passkeyEnrolled"));
+    await loadPasskeys();
+  } catch (err) {
+    if (err instanceof PasskeyCancelled) return; // the browser's own cancel
+    passkeyError.value = String(err instanceof Error ? err.message : err);
+  } finally {
+    passkeyBusy.value = false;
+  }
+}
+
+async function applyRename(entry: PasskeyEntry | null): Promise<void> {
+  if (!entry) return;
+  const name = passkeyNewName.value.trim();
+  if (!name || name === entry.name) {
+    passkeyRenaming.value = null;
+    return;
+  }
+  passkeyBusy.value = true;
+  try {
+    await renamePasskey(entry.id, name);
+    entry.name = name;
+    passkeyRenaming.value = null;
+    toastSuccess(t("account.passkeyRenamed"));
+  } catch (err) {
+    toastError(err);
+  } finally {
+    passkeyBusy.value = false;
+  }
+}
+
+async function dropPasskey(): Promise<void> {
+  const entry = passkeyRemoving.value;
+  if (!entry) return;
+  passkeyBusy.value = true;
+  try {
+    await deletePasskey(entry.id);
+    passkeys.value = passkeys.value.filter((row) => row.id !== entry.id);
+    passkeyRemoving.value = null;
+    toastSuccess(t("account.passkeyRemoved"));
+  } catch (err) {
+    toastError(err);
+  } finally {
+    passkeyBusy.value = false;
+  }
+}
+
+/** The credential being relabelled, resolved once for the editor. */
+const renamingEntry = computed(
+  () => passkeys.value.find((entry) => entry.id === passkeyRenaming.value) ?? null,
+);
+
+function startRename(entry: PasskeyEntry): void {
+  passkeyRenaming.value = entry.id;
+  passkeyNewName.value = entry.name;
+}
+
+function formatDateShort(seconds: number): string {
+  return new Date(seconds * 1000).toLocaleDateString();
+}
+
 /* ── linked sign-ins (unchanged semantics) ────────────────────────── */
 
 /** The server localises nothing: a provider is named by its id, here. */
@@ -251,6 +364,9 @@ async function load(): Promise<void> {
   } finally {
     loading.value = false;
   }
+  // The passkey card's availability is its own answer; a deployment
+  // without the configuration hides the card rather than erroring here.
+  void loadPasskeys();
 }
 
 /** Leave for the provider: the server issues a one-time ticket and the
@@ -391,10 +507,39 @@ onMounted(async () => {
             variant="ghost"
             size="sm"
             :disabled="!canChange"
-            @click="openPasswordModal"
+            @click="passwordOpen ? ((passwordOpen = false), (currentPassword = ''), (newPassword = ''), (confirmPassword = ''), (passwordError = '')) : openPasswordModal()"
           >
-            {{ t("account.change") }}
+            {{ passwordOpen ? t("account.editorCollapse") : t("account.change") }}
           </HkButton>
+        </div>
+        <!-- The editor lives IN the card, under its row: changing the
+             password never blocks the page behind a dialog. -->
+        <div v-if="passwordOpen" class="ay-security-editor">
+          <HkInput
+            v-model="currentPassword"
+            type="password"
+            :label="t('account.currentPassword')"
+            autocomplete="current-password"
+          />
+          <HkInput
+            v-model="newPassword"
+            type="password"
+            :label="t('account.newPassword')"
+            :hint="t('account.passwordShort')"
+            autocomplete="new-password"
+          />
+          <HkInput
+            v-model="confirmPassword"
+            type="password"
+            :label="t('account.confirmPassword')"
+            :error="passwordError || undefined"
+            autocomplete="new-password"
+          />
+          <div class="ay-security-editor-actions">
+            <HkButton variant="primary" :loading="passwordBusy" @click="changePassword">
+              {{ t("account.change") }}
+            </HkButton>
+          </div>
         </div>
         <div class="ay-security-row">
           <HkIconChip :icon="ShieldCheck" tone="primary" />
@@ -415,7 +560,115 @@ onMounted(async () => {
             {{ who?.totp_enabled ? t("account.totpDisable") : t("account.totpSetup") }}
           </HkButton>
         </div>
+        <!-- TOTP enrolment, inline: the QR, the secret and the code live
+             in the card until the first code proves the enrolment. -->
+        <div v-if="totpOpen" class="ay-security-editor">
+          <p class="muted ay-totp-scan">{{ t("account.totpScanHint") }}</p>
+          <div v-if="totpUri" class="ay-totp-qr">
+            <HkQrCode :value="totpUri" :size="168" />
+          </div>
+          <div v-if="totpSecret" class="ay-totp-secret">
+            <span class="ay-security-hint">{{ t("account.totpSecretLabel") }}</span>
+            <code class="ay-totp-secret-code">{{ totpSecret }}</code>
+          </div>
+          <HkInput
+            v-model="totpCode"
+            inputmode="numeric"
+            :label="t('account.totpCodeLabel')"
+          />
+          <div v-if="totpError" class="ay-security-editor-error">{{ totpError }}</div>
+          <div class="ay-security-editor-actions">
+            <HkButton
+              variant="primary"
+              :loading="totpBusy"
+              :disabled="!totpSecret || totpCode.trim().length !== 6"
+              @click="enableTotp"
+            >
+              {{ t("account.totpEnable") }}
+            </HkButton>
+          </div>
+        </div>
+        <!-- Disabling a factor re-proves the password, inline. -->
+        <div v-if="totpDisableOpen" class="ay-security-editor">
+          <p class="muted">{{ t("account.totpDisableHint") }}</p>
+          <HkInput
+            v-model="totpDisablePassword"
+            type="password"
+            :label="t('account.currentPassword')"
+            autocomplete="current-password"
+          />
+          <div class="ay-security-editor-actions">
+            <HkButton variant="danger" :loading="totpBusy" :disabled="!totpDisablePassword" @click="disableTotp">
+              <Trash2 :size="14" /> {{ t("account.totpDisable") }}
+            </HkButton>
+          </div>
+        </div>
       </div>
+    </HkSectionCard>
+
+    <!-- ── Passkeys ────────────────────────────────────────────────────
+         Offered only where the deployment configured a relying party:
+         the card hides entirely otherwise, the same posture the login
+         page takes. -->
+    <HkSectionCard v-if="passkeyReady && passkeyPlatformOk" :title="t('account.passkeyTitle')" :icon="Usb" padded>
+      <p class="muted ay-linked-hint">{{ t("account.passkeyHint") }}</p>
+      <div v-if="passkeyError" class="ay-security-editor-error">{{ passkeyError }}</div>
+      <ul class="ay-passkey-list">
+        <li v-for="entry in passkeys" :key="entry.id" class="ay-linked-row">
+          <HkIconChip :icon="Usb" tone="primary" />
+          <div class="ay-security-text">
+            <div class="ay-security-title">
+              {{ passkeyRenaming === entry.id ? passkeyNewName : entry.name }}
+            </div>
+            <div class="ay-security-hint">
+              {{ t("account.passkeySince", { date: formatDateShort(entry.created_at) }) }}
+            </div>
+          </div>
+          <HkIconButton
+            :size="24"
+            variant="ghost"
+            :aria-label="t('account.passkeyRename')"
+            @click="startRename(entry)"
+          >
+            <KeyRound :size="14" />
+          </HkIconButton>
+          <HkButton variant="ghost" size="sm" @click="passkeyRemoving = entry">
+            {{ t("account.passkeyRemove") }}
+          </HkButton>
+        </li>
+      </ul>
+      <!-- The rename editor rides under the renamed row. -->
+      <div v-if="passkeyRenaming" class="ay-security-editor">
+        <HkInput v-model="passkeyNewName" :label="t('account.passkeyName')" />
+        <div class="ay-security-editor-actions">
+          <HkButton size="sm" :loading="passkeyBusy" @click="applyRename(renamingEntry)">
+            {{ t("admin.save") }}
+          </HkButton>
+          <HkButton variant="ghost" size="sm" @click="passkeyRenaming = null">
+            {{ t("account.editorCollapse") }}
+          </HkButton>
+        </div>
+      </div>
+      <!-- Enrolment: the ceremony is the browser's; the label is typed
+           here, the authenticator does the rest. -->
+      <div class="ay-security-editor">
+        <HkInput v-model="passkeyAddName" :label="t('account.passkeyName')" :hint="t('account.passkeyNameHint')" />
+        <div class="ay-security-editor-actions">
+          <HkButton variant="primary" :loading="passkeyBusy" :disabled="!canChange" @click="enrollPasskey">
+            {{ t("account.passkeyAdd") }}
+          </HkButton>
+        </div>
+      </div>
+      <HkConfirmDialog
+        :open="passkeyRemoving !== null"
+        :title="t('account.passkeyRemoveTitle', { name: passkeyRemoving?.name ?? '' })"
+        :message="t('account.passkeyRemoveMessage', { name: passkeyRemoving?.name ?? '' })"
+        :confirm-label="t('account.passkeyRemove')"
+        :loading="passkeyBusy"
+        @confirm="dropPasskey"
+        @cancel="passkeyRemoving = null"
+        @update:open="(v: boolean) => { if (!v) passkeyRemoving = null; }"
+      />
     </HkSectionCard>
 
     <!-- ── Linked sign-ins ───────────────────────────────────────────── -->
@@ -450,94 +703,6 @@ onMounted(async () => {
       <p v-else-if="!loading" class="muted">{{ t("account.linked.none") }}</p>
     </HkSectionCard>
 
-    <!-- ── password modal ────────────────────────────────────────────── -->
-    <HkModal
-      :model-value="passwordOpen"
-      :title="t('account.changePassword')"
-      width="24rem"
-      @update:model-value="(v: boolean) => (passwordOpen = v)"
-    >
-      <div class="ay-form">
-        <HkInput
-          v-model="currentPassword"
-          type="password"
-          :label="t('account.currentPassword')"
-          autocomplete="current-password"
-        />
-        <HkInput
-          v-model="newPassword"
-          type="password"
-          :label="t('account.newPassword')"
-          :hint="t('account.passwordShort')"
-          autocomplete="new-password"
-        />
-        <HkInput
-          v-model="confirmPassword"
-          type="password"
-          :label="t('account.confirmPassword')"
-          :error="passwordError || undefined"
-          autocomplete="new-password"
-        />
-        <HkButton variant="primary" :loading="passwordBusy" @click="changePassword">
-          {{ t("account.change") }}
-        </HkButton>
-      </div>
-    </HkModal>
-
-    <!-- ── TOTP setup modal ──────────────────────────────────────────── -->
-    <HkModal
-      :model-value="totpOpen"
-      :title="t('account.totpSetup')"
-      width="26rem"
-      @update:model-value="(v: boolean) => (totpOpen = v)"
-    >
-      <div class="ay-form">
-        <p class="muted ay-totp-scan">{{ t("account.totpScanHint") }}</p>
-        <div v-if="totpUri" class="ay-totp-qr">
-          <HkQrCode :value="totpUri" :size="168" />
-        </div>
-        <div v-if="totpSecret" class="ay-totp-secret">
-          <span class="ay-security-hint">{{ t("account.totpSecretLabel") }}</span>
-          <code class="ay-totp-secret-code">{{ totpSecret }}</code>
-        </div>
-        <HkInput
-          v-model="totpCode"
-          inputmode="numeric"
-          :label="t('account.totpCodeLabel')"
-          placeholder="123456"
-        />
-        <HkButton
-          variant="primary"
-          :loading="totpBusy"
-          :disabled="!totpSecret || totpCode.trim().length !== 6"
-          @click="enableTotp"
-        >
-          {{ t("account.totpEnable") }}
-        </HkButton>
-      </div>
-    </HkModal>
-
-    <!-- ── TOTP disable: the password re-proof ───────────────────────── -->
-    <HkModal
-      :model-value="totpDisableOpen"
-      :title="t('account.totpDisable')"
-      width="24rem"
-      @update:model-value="(v: boolean) => (totpDisableOpen = v)"
-    >
-      <div class="ay-form">
-        <p class="muted">{{ t("account.totpDisableHint") }}</p>
-        <HkInput
-          v-model="totpDisablePassword"
-          type="password"
-          :label="t('account.currentPassword')"
-          autocomplete="current-password"
-        />
-        <HkButton variant="danger" :loading="totpBusy" :disabled="!totpDisablePassword" @click="disableTotp">
-          <Trash2 :size="14" /> {{ t("account.totpDisable") }}
-        </HkButton>
-      </div>
-    </HkModal>
-
     <!-- Unlinking removes a way in (never the password): a destructive
          action is confirmed, the family principle. -->
     <HkConfirmDialog
@@ -556,6 +721,21 @@ onMounted(async () => {
 <style scoped>
 .ay-account-page { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
 .ay-linked-hint { margin: 0 0 12px; }
+.ay-passkey-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+/* The inline editors: the row above stays put and the editor unfolds
+   under it, inside the same card — no dialog ever covers the page. */
+.ay-security-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  margin-top: 10px;
+  border: 1px solid rgb(var(--color-border) / 50%);
+  border-radius: var(--radius-md, 8px);
+  background: rgb(var(--color-surface) / 50%);
+}
+.ay-security-editor-actions { display: flex; gap: 8px; }
+.ay-security-editor-error { color: rgb(var(--color-error)); font-size: 0.8rem; }
 .ay-linked-locked { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .ay-linked-locked > :first-child { align-self: stretch; }
 .ay-linked-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }

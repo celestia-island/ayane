@@ -275,6 +275,22 @@ pub async fn put_state_impl(app: &AppState, body: PutState) -> Result<PutStateAc
                 .map(|factor| (account.address.as_str(), factor))
         })
         .collect();
+    // Passkeys inherit the same way: `PutAccount` carries none, and a
+    // bulk save that dropped them would silently unenrol every
+    // credential (they are enrolled and dropped only through the
+    // account's own `account.passkey.*` surface).
+    let existing_passkeys: HashMap<&str, &Vec<ayane_proto::PasskeyCredential>> = keep
+        .accounts
+        .iter()
+        .map(|account| (account.address.as_str(), &account.passkeys))
+        .collect();
+    // The opaque WebAuthn user handle inherits the same way (it is
+    // minted at the first enrollment and stable after).
+    let existing_handles: HashMap<&str, &Option<String>> = keep
+        .accounts
+        .iter()
+        .map(|account| (account.address.as_str(), &account.passkey_user_handle))
+        .collect();
     let existing_shared: HashMap<&str, (Uuid, &Vec<Uuid>)> = keep
         .shared
         .iter()
@@ -322,6 +338,13 @@ pub async fn put_state_impl(app: &AppState, body: PutState) -> Result<PutStateAc
             quota_bytes: account.quota_bytes,
             admin: account.admin,
             totp,
+            passkeys: existing_passkeys
+                .get(account.address.as_str())
+                .map(|list| (*list).clone())
+                .unwrap_or_default(),
+            passkey_user_handle: existing_handles
+                .get(account.address.as_str())
+                .and_then(|handle| (*handle).clone()),
         });
     }
 

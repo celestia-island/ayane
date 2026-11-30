@@ -516,7 +516,9 @@ mod tests {
                     display_name: "Inbox".to_owned(),
                     quota_bytes: 1_073_741_824,
                     totp: None,
+                    passkeys: Vec::new(),
                     admin: false,
+                    passkey_user_handle: None,
                 },
                 Account {
                     id: Uuid::nil(),
@@ -524,7 +526,9 @@ mod tests {
                     display_name: "Stale".to_owned(),
                     quota_bytes: 0,
                     totp: None,
+                    passkeys: Vec::new(),
                     admin: false,
+                    passkey_user_handle: None,
                 },
             ],
             aliases: vec![Alias {
@@ -846,7 +850,9 @@ mod tests {
                 display_name: (*local).to_owned(),
                 quota_bytes: 0,
                 totp: None,
+                passkeys: Vec::new(),
                 admin: false,
+                passkey_user_handle: None,
             });
         }
         state
@@ -1062,7 +1068,9 @@ mod tests {
                 display_name: "Long".to_owned(),
                 quota_bytes: 0,
                 totp: None,
+                passkeys: Vec::new(),
                 admin: false,
+                passkey_user_handle: None,
             }],
             ..variants_state(0b0001)
         };
@@ -1290,7 +1298,9 @@ mod tests {
             display_name: "Sa".to_owned(),
             quota_bytes: 0,
             totp: None,
+            passkeys: Vec::new(),
             admin: false,
+            passkey_user_handle: None,
         });
         state.aliases.push(Alias {
             source: addr("s.a@example.com"),

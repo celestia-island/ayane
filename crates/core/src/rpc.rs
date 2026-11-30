@@ -31,7 +31,7 @@ use kirino::auth::identity::external::ExternalIdentityStore;
 use crate::api::PutState;
 use crate::apply;
 use crate::auth::{self, AttemptPurpose, AuthError, IdentityLinks};
-use crate::session::{LoginError, Session, SessionStore};
+use crate::session::{LoginError, Session, SessionOrigin, SessionStore};
 use crate::state::AppState;
 
 /// How deep into the INBOX the correspondent roster (`mail.contacts`)
@@ -275,6 +275,59 @@ pub async fn dispatch(
             Ok(_) => wrap_result(account_totp_disable(app, sessions, ctx, &params)),
             Err(e) => RpcOutcome::App(e),
         },
+        "account.passkey.list" => match session_for(sessions, ctx, None)
+            .and_then(require_mailbox_unlocked)
+        {
+            // Connection token ONLY (a params token must never enroll or
+            // read another user's credentials), and the mailbox proven:
+            // enrollment is a durable grant, not a drive-by act.
+            Ok(_) => wrap_result(crate::passkey::account_list(app, sessions, ctx, &params).await),
+            Err(e) => RpcOutcome::App(e),
+        },
+        "account.passkey.options" => {
+            match session_for(sessions, ctx, None).and_then(require_mailbox_unlocked) {
+                // Connection token ONLY (a params token must never enroll or
+                // read another user's credentials), and the mailbox proven:
+                // enrollment is a durable grant, not a drive-by act.
+                Ok(_) => {
+                    wrap_result(crate::passkey::account_options(app, sessions, ctx, &params).await)
+                }
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
+        "account.passkey.register" => {
+            match session_for(sessions, ctx, None).and_then(require_mailbox_unlocked) {
+                // Connection token ONLY (a params token must never enroll or
+                // read another user's credentials), and the mailbox proven:
+                // enrollment is a durable grant, not a drive-by act.
+                Ok(_) => {
+                    wrap_result(crate::passkey::account_register(app, sessions, ctx, &params).await)
+                }
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
+        "account.passkey.rename" => match session_for(sessions, ctx, None)
+            .and_then(require_mailbox_unlocked)
+        {
+            // Connection token ONLY (a params token must never enroll or
+            // read another user's credentials), and the mailbox proven:
+            // enrollment is a durable grant, not a drive-by act.
+            Ok(_) => wrap_result(crate::passkey::account_rename(app, sessions, ctx, &params).await),
+            Err(e) => RpcOutcome::App(e),
+        },
+        "account.passkey.remove" => match session_for(sessions, ctx, None)
+            .and_then(require_mailbox_unlocked)
+        {
+            // Connection token ONLY (a params token must never enroll or
+            // read another user's credentials), and the mailbox proven:
+            // enrollment is a durable grant, not a drive-by act.
+            Ok(_) => wrap_result(crate::passkey::account_remove(app, sessions, ctx, &params).await),
+            Err(e) => RpcOutcome::App(e),
+        },
+        "session.passkeyBegin" => wrap_result(crate::passkey::session_begin(app, &params).await),
+        "session.passkeyLogin" => {
+            wrap_result(crate::passkey::session_assert(app, sessions, ctx, &params).await)
+        }
         "admin.policy.get" => match require_admin(app, sessions, ctx, &params) {
             Ok(()) => wrap_result(policy_get(app)),
             Err(e) => RpcOutcome::App(e),
@@ -365,7 +418,14 @@ where
     // session's own address, would be reading whatever that resolved to.
     // The mail methods are the mailbox's, so they are the account's: the
     // admin surface is `admin.*`.
-    if session.password.is_none() {
+    //
+    // `password.is_none()` names exactly two shapes: the admin-token
+    // override (refused here — it is not a mailbox session) and a
+    // passkey-minted session, which is EXEMPT: its credential could only
+    // have been enrolled by a mailbox-proven session, and the assertion
+    // re-proved possession. Reading the ORIGIN keeps the two empty-
+    // password shapes from ever being confused again.
+    if session.password.is_none() && session.origin != SessionOrigin::Passkey {
         return RpcOutcome::App(AppError::new(
             "Session.Required",
             "mailbox session required",
@@ -377,7 +437,9 @@ where
 /// `session.loginPolicy` — the discovery document, the same value
 /// `GET /api/auth/login-methods` serves.
 fn login_policy(app: &AppState) -> Value {
-    serde_json::to_value(app.auth.catalog.login_policy()).unwrap_or(Value::Null)
+    let mut policy = app.auth.catalog.login_policy();
+    crate::passkey::with_passkey_entry(app, &mut policy);
+    serde_json::to_value(policy).unwrap_or(Value::Null)
 }
 
 /// `session.oauthBegin {provider, returnTo?}`: start a provider SIGN-IN
@@ -681,7 +743,7 @@ fn admin_login(
     }
 }
 
-fn session_of(
+pub(crate) fn session_of(
     sessions: &SessionStore,
     ctx: &mut WsContext,
     params: &Value,
@@ -754,7 +816,7 @@ fn str_param(params: &Value, key: &str) -> Option<String> {
     params.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
-fn required(params: &Value, key: &str) -> Result<String, AppError> {
+pub(crate) fn required(params: &Value, key: &str) -> Result<String, AppError> {
     str_param(params, key)
         .ok_or_else(|| AppError::new("Session.MalformedParams", format!("{key} is required")))
 }
@@ -1793,7 +1855,7 @@ async fn mail_templates_delete(
 /// everything it read, which is how a change made meanwhile used to
 /// vanish.) A refusal from `edit` leaves the stored snapshot untouched
 /// and is answered as returned.
-fn update_state(
+pub(crate) fn update_state(
     app: &AppState,
     edit: &mut dyn FnMut(&mut StoredState) -> Result<Value, AppError>,
 ) -> Result<Value, AppError> {
@@ -2616,6 +2678,7 @@ mod tests {
         Session {
             address: address(own),
             display_name: "Tester".to_owned(),
+            origin: SessionOrigin::Password,
             admin: false,
             password: Some("secret".to_owned()),
             needs_mailbox_password: false,
@@ -2641,6 +2704,8 @@ mod tests {
                 display_name: "Tester".to_owned(),
                 quota_bytes: 0,
                 totp: None,
+                passkeys: Vec::new(),
+                passkey_user_handle: None,
                 admin: false,
             }],
             shared: vec![ayane_proto::SharedMailbox {
@@ -2825,7 +2890,9 @@ mod tests {
             display_name: "Postmaster".to_owned(),
             quota_bytes: 0,
             totp: None,
+            passkeys: Vec::new(),
             admin: false,
+            passkey_user_handle: None,
         });
         if let Some(account) = stored
             .desired

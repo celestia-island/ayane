@@ -47,7 +47,9 @@ async fn surface(tag: &str) -> (RpcSurface, PathBuf) {
                 display_name: "Test".to_owned(),
                 quota_bytes: 0,
                 totp: None,
+                passkeys: Vec::new(),
                 admin: false,
+                passkey_user_handle: None,
             }],
             // A shared mailbox the account is a member of, so the send leg
             // that judges the *header* sender has something to judge: the
@@ -64,6 +66,9 @@ async fn surface(tag: &str) -> (RpcSurface, PathBuf) {
     };
     store.save(&stored).expect("seed");
     let config = ayane::config::Config {
+        webauthn_rp_id: None,
+        webauthn_origins: Vec::new(),
+        webauthn_rp_name: None,
         listen: "127.0.0.1:3023".parse().expect("listen"),
         log_filter: String::new(),
         state_dir: root.join("state"),
