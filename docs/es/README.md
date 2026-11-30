@@ -16,13 +16,13 @@ description: "El servicio de correo que opera Celestia — su propio motor SMTP,
 <br />
 
 > **Estado: en producción.** El plano de control, el webmail renderizado y el inicio de
-> sesión con Celestia ID funcionan en el entorno de producción (`mail.acgsyzx.me`). El motor
+> sesión con Celestia ID funcionan en producción. El motor
 > de correo es código propio de este repositorio: `crates/smtpd` habla SMTP de entrada y de
 > envío, verifica SPF/DKIM/ARC/DMARC, entrega en maildirs y envía el correo de otros dominios
 > por MX con firma DKIM. El webmail lee esos mismos maildirs directamente: ya no hay servidor
 > IMAP en la pila ni Dovecot que configurar.
 
-## Por qué existe
+## Lo que añade ayane
 
 El correo autoalojado es un problema resuelto en la capa del *motor* y sin resolver en la
 capa de la *organización*: buzones compartidos, catch-all con política de permitidos y

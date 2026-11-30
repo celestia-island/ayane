@@ -16,13 +16,13 @@ description: "Le service de messagerie que Celestia exploite — son propre mote
 <br />
 
 > **État : en production.** Le plan de contrôle, le webmail rendu côté serveur et la
-> connexion via Celestia ID tournent sur l'environnement de production (`mail.acgsyzx.me`).
-> Le moteur de messagerie est le code propre de ce dépôt : `crates/smtpd` parle SMTP en
+> connexion via Celestia ID tournent en production. Le moteur de messagerie est le
+> code propre de ce dépôt : `crates/smtpd` parle SMTP en
 > entrée et en soumission, vérifie SPF/DKIM/ARC/DMARC, remet dans des maildirs et envoie le
 > courrier des autres domaines par MX avec signature DKIM. Le webmail lit ces mêmes maildirs
 > directement : il n'y a plus de serveur IMAP dans la pile, ni de Dovecot à configurer.
 
-## Pourquoi ce projet existe
+## Ce qu'apporte ayane
 
 La messagerie auto-hébergée est un problème résolu au niveau du *moteur* et non résolu au
 niveau de l'*organisation* : boîtes partagées, catch-all avec politique d'autorisation et

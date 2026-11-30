@@ -16,12 +16,12 @@ description: "Celestia が運用するメールサービス — 自前の SMTP �
 <br />
 
 > **ステータス：稼働中。** コントロールプレーン、描画型 Webmail、Celestia ID による
-> サインインは本番環境（`mail.acgsyzx.me`）で動いています。メールエンジンはこのリポジトリ
+> サインインは本番環境で動いています。メールエンジンはこのリポジトリ
 > 自身のコードです。`crates/smtpd` が受信と submission の SMTP を話し、SPF・DKIM・ARC・
 > DMARC を検証し、maildir へ配送し、他ドメイン宛は DKIM 署名付きで MX へ送ります。
 > Webmail は同じ maildir を直接読みます。IMAP サーバはもう無く、Dovecot の設定もありません。
 
-## なぜこれを作るのか
+## ayane が担う層
 
 セルフホストのメールは、**エンジン**層ではすでに解決済みの問題ですが、**組織**層では
 まだ解決していません。共有メールボックス、許可・拒否ポリシー付きの catch-all、隔離、

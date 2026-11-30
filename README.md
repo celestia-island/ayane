@@ -25,20 +25,22 @@
 </div>
 
 > **Status: live.** The control plane, rendered webmail and the Celestia ID
-> sign-in run on the production rig (`mail.acgsyzx.me`). The mail engine is
-> this repository's own: `crates/smtpd` speaks SMTP inbound and submission,
+> sign-in run in production. The mail engine is this repository's own:
+> `crates/smtpd` speaks SMTP inbound and submission,
 > verifies SPF/DKIM/ARC/DMARC, delivers into maildirs with its own retry
 > horizon, and sends off-host mail over MX with DKIM signing. The webmail reads
 > those same maildirs directly — there is no IMAP server in the stack any
 > more, and no Dovecot to configure.
 
-## Why this exists
+## What ayane adds
 
 Self-hosted mail is a solved problem at the *engine* layer and an unsolved one at
 the *organisation* layer: shared mailboxes, catch-all with allow/deny policy,
 quarantine, safe rendering, a DNS wizard an operator can actually follow, and an
 agent-facing surface. Ayane builds that layer, and speaks SMTP and the maildir
 format itself rather than configuring somebody else's daemon.
+
+## The name
 
 Named after **Ayane Okusora** (奥空 アヤネ) of Blue Archive: secretary and
 communications officer of the Abydos Countermeasures Committee, a principled
