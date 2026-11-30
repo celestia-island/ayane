@@ -266,7 +266,6 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "imap-codec",
- "kirino-config",
  "mail-auth",
  "memchr",
  "reqwest",
