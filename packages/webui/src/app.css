@@ -255,6 +255,31 @@ body {
   flex: none;
 }
 
+/* The sender row: address chip, optional star, date — laid out as a row
+ * (adjacent JSX children carry no whitespace, so without this the two
+ * chips sat flush against each other), and the DATE parks at the row's
+ * trailing edge where a roster's eye expects it. Chips ellipsize like
+ * the subject row's, so a long address cannot push the date out. */
+.ay-mail-card-from {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.ay-mail-card-from .hk-tag {
+  min-width: 0;
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ay-mail-card-from .hk-date-tag {
+  margin-inline-start: auto;
+  flex: none;
+}
+
 /* The ⋯ lane overlays the FIRST row's trailing edge; the title keeps clear
  * of it via the enter region's own end padding. */
 .ay-mail-card-head {

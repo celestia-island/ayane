@@ -210,7 +210,14 @@ export default defineComponent({
           {row.flagged && (
             <span class="ay-mail-star" aria-hidden="true" data-flagged="true" />
           )}
-          <HkDateTag value={row.date ?? ""} time seconds={false} />
+          {/* An unparsable Date header renders the date pill's EMPTY SHELL
+              (the component's contract leaves the empty state to the host) —
+              a bare pill-shaped nothing read as a rendering bug. */}
+          {row.date ? (
+            <HkDateTag value={row.date} time seconds={false} />
+          ) : (
+            <HkTag size="sm">{t("mail.noDate")}</HkTag>
+          )}
         </div>
         {row.preview && (
           <div class="ay-mail-card-preview">
