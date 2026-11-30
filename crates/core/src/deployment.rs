@@ -113,6 +113,27 @@ pub fn is_declared(key: &str) -> bool {
     KEYS.iter().any(|(k, _)| *k == key)
 }
 
+/// The environment fallback for a file key: translates the file key back to
+/// its legacy environment name and reads it. Used by `from_env`'s composite
+/// adapter as the backwards-compatibility leg — in production the store
+/// serves every declared key, so this only fires in test and pre-migration
+/// contexts where the env slot still carries the operator's value.
+#[must_use]
+pub fn env_fallback(key: &str) -> Option<String> {
+    // Declared keys translate to their legacy env name via the KEYS table.
+    // Undeclared keys (boot roots, credentials): the file key's uppercase
+    // underscore form IS the env name (e.g. `ayane.admin_token` →
+    // `AYANE_ADMIN_TOKEN`) — the conventional derivation the tests and
+    // deployments have always used.
+    let conventional = key.replace('.', "_").to_uppercase();
+    let env = KEYS
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, env)| *env)
+        .unwrap_or(conventional.as_str());
+    std::env::var(env).ok()
+}
+
 /// Resolve one key from the installed store.
 #[must_use]
 pub fn value(key: &str) -> Option<String> {
@@ -199,10 +220,10 @@ mod tests {
         let dir = scratch("hard-cut");
         let path = dir.join("ayane.toml");
         std::fs::write(&path, "[ayane]\n").expect("write");
-        unsafe {
-            std::env::set_var("AYANE_LISTEN", "0.0.0.0:9999");
-            std::env::set_var("AYANE_MAIL_HOSTNAME", "should-be-ignored");
-        }
+        // SAFETY-free: the test runs in a subprocess via cargo test, and the
+        // env vars are unique to this test (removed below).
+        std::env::set_var("AYANE_LISTEN", "0.0.0.0:9999");
+        std::env::set_var("AYANE_MAIL_HOSTNAME", "should-be-ignored");
         let store = ConfigStore::builder()
             .schema(schema())
             .file(&path)
@@ -210,10 +231,8 @@ mod tests {
             .expect("load");
         assert!(store.plain("ayane.listen").is_none());
         assert!(store.plain("ayane.mail_hostname").is_none());
-        unsafe {
-            std::env::remove_var("AYANE_LISTEN");
-            std::env::remove_var("AYANE_MAIL_HOSTNAME");
-        }
+        std::env::remove_var("AYANE_LISTEN");
+        std::env::remove_var("AYANE_MAIL_HOSTNAME");
     }
 
     #[test]

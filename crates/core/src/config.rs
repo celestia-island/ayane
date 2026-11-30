@@ -250,10 +250,11 @@ impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
         Self::from_lookup(&|key| match crate::deployment::value(key) {
             Some(found) => Some(found),
-            // Undeclared keys (boot roots and the DB-driven per-provider
-            // DKIM numeric knobs) fall through to the environment — their
-            // only source after the cut.
-            None => std::env::var(key).ok(),
+            // Declared keys: the env fall-through translates the file key to
+            // its legacy env name (the backwards-compatibility leg, used by
+            // tests that pin the parse rules). Undeclared keys: the env IS
+            // their source (boot roots and credentials).
+            None => crate::deployment::env_fallback(key),
         })
     }
 
