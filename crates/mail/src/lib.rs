@@ -185,6 +185,7 @@ mod tests {
                     display_name: "Inbox".to_owned(),
                     quota_bytes: 0,
                     totp: None,
+                    passkeys: Vec::new(),
                     admin: false,
                 },
                 Account {
@@ -193,6 +194,7 @@ mod tests {
                     display_name: "Ops".to_owned(),
                     quota_bytes: 0,
                     totp: None,
+                    passkeys: Vec::new(),
                     admin: false,
                 },
             ],

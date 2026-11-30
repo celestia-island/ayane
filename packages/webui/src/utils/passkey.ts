@@ -1,0 +1,146 @@
+/**
+ * Passkey ceremony transport for the webmail — shittim-chest's util
+ * adapted to the WS RPC. The ceremony helpers are kirino's own
+ * (`@celestia-island/kirino`'s web_ts passkey module: base64url shapes,
+ * `navigator.credentials` plumbing); the endpoints are the account's own
+ * `account.passkey.*` and the public `session.passkey*`. Binary fields
+ * travel base64url unpadded end to end.
+ */
+import {
+  prepareCreationOptions,
+  serializeRegistration,
+  prepareRequestOptions,
+  serializeAssertion,
+} from "@celestia-island/kirino";
+import { rpc } from "../lib/rpc";
+
+/** Shapes the roster renders. The key material never leaves the server. */
+export interface PasskeyEntry {
+  id: string;
+  name: string;
+  created_at: number;
+  transports: string[];
+}
+
+interface CreationOptionsResponse {
+  rp_name?: string;
+  rp_id: string;
+  user_id_b64: string;
+  username: string;
+  display_name?: string;
+  challenge_b64: string;
+  exclude_credentials_b64?: string[];
+  require_user_verification?: boolean;
+}
+
+interface AssertionOptionsResponse {
+  rp_id: string;
+  challenge_b64: string;
+  allow_credentials_b64?: string[];
+  require_user_verification?: boolean;
+}
+
+/** The platform can run the ceremony at all: secure context plus the
+ *  credentials API. A plain HTTP origin (no TLS) can never. */
+export function passkeySupported(): boolean {
+  return typeof window !== "undefined" && window.isSecureContext && !!navigator.credentials;
+}
+
+/** The ceremony lifetime belongs to the browser: when a platform
+ *  provider bounces the user through a system page, the transaction is
+ *  already aborted on return — the same shape chest saw, surfaced as a
+ *  cancelled ceremony rather than an error. */
+export class PasskeyCancelled extends Error {
+  constructor() {
+    super("the passkey ceremony was cancelled");
+  }
+}
+
+async function createCredential(server: CreationOptionsResponse): Promise<ReturnType<typeof serializeRegistration>> {
+  const publicKey = prepareCreationOptions({
+    rp_name: server.rp_name,
+    rp_id: server.rp_id,
+    user_id_b64: server.user_id_b64,
+    username: server.username,
+    display_name: server.display_name,
+    challenge_b64: server.challenge_b64,
+    exclude_credentials_b64: server.exclude_credentials_b64,
+    require_user_verification: server.require_user_verification,
+  });
+  const credential = await navigator.credentials
+    .create({ publicKey })
+    .catch((err: unknown) => {
+      throw err instanceof DOMException && err.name === "NotAllowedError"
+        ? new PasskeyCancelled()
+        : err;
+    }) as PublicKeyCredential;
+  return serializeRegistration(credential);
+}
+
+async function getAssertion(
+  server: AssertionOptionsResponse,
+): Promise<ReturnType<typeof serializeAssertion>> {
+  const publicKey = prepareRequestOptions({
+    rp_id: server.rp_id,
+    challenge_b64: server.challenge_b64,
+    allow_credentials_b64: server.allow_credentials_b64,
+    require_user_verification: server.require_user_verification,
+  });
+  const credential = await navigator.credentials
+    .get({ publicKey })
+    .catch((err: unknown) => {
+      throw err instanceof DOMException && err.name === "NotAllowedError"
+        ? new PasskeyCancelled()
+        : err;
+    }) as PublicKeyCredential;
+  return serializeAssertion(credential);
+}
+
+/** Enroll one credential on the signed-in account. `name` is the
+ *  friendly label the roster shows ("YubiKey", "This laptop"). */
+export async function registerPasskey(name: string): Promise<{ id: string }> {
+  const options = await rpc.call<CreationOptionsResponse>("account.passkey.options");
+  const registration = await createCredential(options);
+  const answer = await rpc.call<{ passkey: { id: string } }>("account.passkey.register", {
+    id: registration.id,
+    raw_id_b64: registration.raw_id_b64,
+    transports: registration.transports,
+    attestation_object_b64: registration.attestation_object_b64,
+    client_data_json_b64: registration.client_data_json_b64,
+    name,
+  });
+  return { id: answer.passkey.id };
+}
+
+export async function listPasskeys(): Promise<PasskeyEntry[]> {
+  const answer = await rpc.call<{ passkeys: PasskeyEntry[] }>("account.passkey.list");
+  return answer.passkeys;
+}
+
+export async function renamePasskey(id: string, name: string): Promise<void> {
+  await rpc.call("account.passkey.rename", { id, name });
+}
+
+export async function deletePasskey(id: string): Promise<void> {
+  await rpc.call("account.passkey.remove", { id });
+}
+
+/** The login ceremony: one assertion, one session. `address` scopes the
+ *  authenticator to one account's credentials; without it the
+ *  authenticator's own picker chooses (discoverable credentials). */
+export async function startPasskeyLogin(
+  address?: string,
+): Promise<{ token: string; address: string }> {
+  const options = await rpc.call<AssertionOptionsResponse>("session.passkeyBegin", {
+    address: address || undefined,
+    token: null,
+  });
+  const assertion = await getAssertion(options);
+  return rpc.call<{ token: string; address: string }>("session.passkeyLogin", {
+    id: assertion.id,
+    authenticator_data_b64: assertion.authenticator_data_b64,
+    client_data_json_b64: assertion.client_data_json_b64,
+    signature_b64: assertion.signature_b64,
+    token: null,
+  });
+}

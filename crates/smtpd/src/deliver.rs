@@ -1857,6 +1857,7 @@ mod tests {
             display_name: raw.to_owned(),
             quota_bytes: 0,
             totp: None,
+            passkeys: Vec::new(),
             admin: false,
         }
     }

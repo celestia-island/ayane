@@ -72,6 +72,7 @@ impl Fixture {
                     display_name: "Inbox".to_owned(),
                     quota_bytes: 0,
                     totp: None,
+                    passkeys: Vec::new(),
                     admin: false,
                 }],
                 ..Default::default()
@@ -122,6 +123,8 @@ impl Fixture {
             log_filter: String::new(),
             state_dir: self.root.join("state"),
             admin_token: None,
+            webauthn_rp_id: None,
+            webauthn_origins: Vec::new(),
             compose_file: self.root.join("docker-compose.yml"),
             cert_file: None,
             mail,
@@ -1512,7 +1515,10 @@ async fn the_webmail_reads_and_mutates_the_maildirs_the_engine_writes() {
         )
         .await;
     assert_eq!(listing["result"]["unread"], 0, "{listing}");
-    assert_eq!(listing["result"]["messages"][0]["uid"], seen_id, "{listing}");
+    assert_eq!(
+        listing["result"]["messages"][0]["uid"], seen_id,
+        "{listing}"
+    );
 
     // 5. `mail.markSeen {seen:false}` puts it back to unread, and `mail.star`
     //    adds `F` — both are renames, both answer the new name.
@@ -1690,7 +1696,10 @@ async fn saving_a_continued_draft_replaces_it_instead_of_adding_a_second() {
         drafts["result"]["total"], 1,
         "the previous copy was retired, not kept: {drafts}"
     );
-    assert_eq!(drafts["result"]["messages"][0]["uid"], second_id, "{drafts}");
+    assert_eq!(
+        drafts["result"]["messages"][0]["uid"], second_id,
+        "{drafts}"
+    );
 
     // The retired id is gone, so a composer holding a stale one is told.
     let stale = fixture
@@ -1840,6 +1849,7 @@ fn snapshot_for(selector: Option<&str>) -> ayane_proto::DesiredState {
             display_name: "Inbox".to_owned(),
             quota_bytes: 0,
             totp: None,
+            passkeys: Vec::new(),
             admin: false,
         }],
         ..Default::default()

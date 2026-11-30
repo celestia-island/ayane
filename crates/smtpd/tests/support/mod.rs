@@ -73,6 +73,7 @@ pub fn fixture_state(catch_all: bool) -> DesiredState {
                 display_name: "Inbox".to_owned(),
                 quota_bytes: 0,
                 totp: None,
+                passkeys: Vec::new(),
                 admin: true,
             },
             Account {
@@ -81,6 +82,7 @@ pub fn fixture_state(catch_all: bool) -> DesiredState {
                 display_name: "Ops".to_owned(),
                 quota_bytes: 0,
                 totp: None,
+                passkeys: Vec::new(),
                 admin: false,
             },
         ],

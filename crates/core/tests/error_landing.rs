@@ -41,6 +41,8 @@ fn fixture(tag: &str) -> Router {
         log_filter: String::new(),
         state_dir: root.join("state"),
         admin_token: Some(TOKEN.to_owned()),
+        webauthn_rp_id: None,
+        webauthn_origins: Vec::new(),
         compose_file: root.join("docker-compose.yml"),
         cert_file: None,
         // The mail section is off in every control-plane test: the default

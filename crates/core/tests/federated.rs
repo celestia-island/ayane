@@ -122,6 +122,7 @@ fn fixture_with(tag: &str, google: bool) -> Fixture {
         display_name: raw.split('@').next().unwrap_or(raw).to_owned(),
         quota_bytes: 0,
         totp: None,
+        passkeys: Vec::new(),
         admin,
     };
     let alice = mk("alice@example.test", true);
@@ -150,6 +151,8 @@ fn fixture_with(tag: &str, google: bool) -> Fixture {
         })
         .expect("seed");
     let config = ayane::config::Config {
+        webauthn_rp_id: None,
+        webauthn_origins: Vec::new(),
         listen: "127.0.0.1:3023".parse().expect("listen"),
         log_filter: String::new(),
         state_dir: root.join("state"),

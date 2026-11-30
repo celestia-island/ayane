@@ -516,6 +516,7 @@ mod tests {
                     display_name: "Inbox".to_owned(),
                     quota_bytes: 1_073_741_824,
                     totp: None,
+                    passkeys: Vec::new(),
                     admin: false,
                 },
                 Account {
@@ -524,6 +525,7 @@ mod tests {
                     display_name: "Stale".to_owned(),
                     quota_bytes: 0,
                     totp: None,
+                    passkeys: Vec::new(),
                     admin: false,
                 },
             ],
@@ -846,6 +848,7 @@ mod tests {
                 display_name: (*local).to_owned(),
                 quota_bytes: 0,
                 totp: None,
+                passkeys: Vec::new(),
                 admin: false,
             });
         }
@@ -1062,6 +1065,7 @@ mod tests {
                 display_name: "Long".to_owned(),
                 quota_bytes: 0,
                 totp: None,
+                passkeys: Vec::new(),
                 admin: false,
             }],
             ..variants_state(0b0001)
@@ -1290,6 +1294,7 @@ mod tests {
             display_name: "Sa".to_owned(),
             quota_bytes: 0,
             totp: None,
+            passkeys: Vec::new(),
             admin: false,
         });
         state.aliases.push(Alias {

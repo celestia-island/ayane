@@ -1,0 +1,579 @@
+//! Passkey (WebAuthn) ceremonies for the webmail, on kirino's
+//! `auth-webauthn` primitives — the shittim-chest wiring adapted to a
+//! state-snapshot store.
+//!
+//! Posture (mirroring chest, user-mandated): passkeys are a
+//! **supplement** to password/OAuth/TOTP sign-in, never an account
+//! creation path. Consequences baked in here:
+//!
+//! * binding a credential requires an established session, and it is
+//!   bound to the SESSION's own account — an admin operating another
+//!   mailbox through `as` never enrolls onto someone else's account;
+//! * sign-in resolves the account **only** through an enrolled
+//!   credential row and its owner; nothing is ever inserted on the
+//!   login path, and every ceremony step maps to one generic error so a
+//!   caller cannot tell unknown credential from bad signature;
+//! * ceremonies run through kirino's shared single-use challenge store
+//!   (the challenge is burned on any attempt), none-policy attestation
+//!   with enforced rpIdHash, and §7.2 assertion verification with the
+//!   cloned-credential counter guard. User verification is MANDATORY at
+//!   registration and at sign-in (chest P94): a credential the
+//!   authenticator did not user-verify is rejected.
+//!
+//! Configuration (no hardcoded domains): `AYANE_WEBAUTHN_RP_ID` plus
+//! `AYANE_WEBAUTHN_ORIGINS` (comma-separated). Unset ⇒ every passkey RPC
+//! answers `Passkey.NotConfigured`; the login page reads the flag from
+//! `session.loginPolicy` and simply offers no passkey entry.
+
+use crate::state::AppState;
+use ayane_proto::Address;
+use serde_json::{json, Value};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use kirino::auth::passport::webauthn as wa;
+
+use crate::rpc::{session_of, update_state, AppError, WsContext};
+use crate::session::SessionStore;
+
+/// The RPC error paths this module answers with.
+pub const ERR_NOT_CONFIGURED: &str = "Passkey.NotConfigured";
+/// The generic ceremony failure: one voice for every failed step.
+pub const ERR_INVALID: &str = "Passkey.Invalid";
+
+/// The ceremony configuration, `None` when this deployment offers no
+/// passkeys at all.
+/// The login-policy discovery document both surfaces serve (`GET
+/// /api/auth/login-methods` and `session.loginPolicy`), with the
+/// deployment's passkey descriptor appended when an RP id is configured
+/// and nothing added otherwise — an unconfigured deployment must not
+/// surface a dead entrance.
+pub fn with_passkey_entry(app: &AppState, policy: &mut kirino::auth::mode::LoginPolicy) {
+    if ceremony_config(app).is_none() {
+        return;
+    }
+    // Do not duplicate: a catalog that already speaks passkeys keeps its
+    // own entry.
+    if policy.methods.iter().any(|method| {
+        matches!(
+            method,
+            kirino::auth::mode::LoginMethodDescriptor::Passkey { .. }
+        )
+    }) {
+        return;
+    }
+    policy
+        .methods
+        .push(kirino::auth::mode::LoginMethodDescriptor::Passkey {
+            id: "passkey".to_owned(),
+            label: "passkey".to_owned(),
+            href: "/api/auth/passkey/login".to_owned(),
+            icon: None,
+        });
+}
+
+fn ceremony_config(app: &AppState) -> Option<(String, Vec<String>)> {
+    let rp_id = app.config.webauthn_rp_id.clone()?;
+    let origins = if app.config.webauthn_origins.is_empty() {
+        vec![format!("https://{rp_id}")]
+    } else {
+        app.config.webauthn_origins.clone()
+    };
+    Some((rp_id, origins))
+}
+
+fn not_configured() -> AppError {
+    AppError::new(
+        ERR_NOT_CONFIGURED,
+        "passkey sign-in is not configured on this deployment",
+    )
+}
+
+/// Generic ceremony failure — never reveals which step failed.
+fn invalid() -> AppError {
+    AppError::new(ERR_INVALID, "invalid credentials or credential not found")
+}
+
+fn decode_b64url(value: &str, field: &str) -> Result<Vec<u8>, AppError> {
+    wa::base64url_decode(value).map_err(|_| {
+        AppError::new(
+            "Mail.MalformedParams",
+            format!("{field} is not valid base64url"),
+        )
+    })
+}
+
+fn unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+/// The account the SESSION owns — passkey enrollment is never performed
+/// through the `as` identity switch (an admin operating another mailbox
+/// does not enroll onto it).
+fn own_account(
+    app: &AppState,
+    session: &crate::session::Session,
+) -> Result<ayane_proto::Account, AppError> {
+    let stored = app
+        .store
+        .load()
+        .map_err(|e| AppError::new("Admin.StoreFailed", e.to_string()))?;
+    stored
+        .desired
+        .accounts
+        .iter()
+        .find(|account| account.address == session.address)
+        .cloned()
+        .ok_or_else(|| AppError::new("Account.NotFound", "no such account"))
+}
+
+// ── account surface (session owner only) ─────────────────────────────────
+
+/// `account.passkey.list` — the enrolled credentials of the session's own
+/// account, without their key material.
+pub async fn account_list(
+    app: &AppState,
+    sessions: &SessionStore,
+    ctx: &mut WsContext,
+    params: &Value,
+) -> Result<Value, AppError> {
+    let _ = params;
+    let session = session_of(sessions, ctx, params)?;
+    if ceremony_config(app).is_none() {
+        return Err(not_configured());
+    }
+    let account = own_account(app, &session)?;
+    Ok(json!({
+        "passkeys": account.passkeys.iter().map(|passkey| json!({
+            "id": passkey.id,
+            "name": passkey.name,
+            "created_at": passkey.created_at,
+            "transports": passkey.transports,
+        })).collect::<Vec<_>>(),
+    }))
+}
+
+/// `account.passkey.options` — issue a user-bound registration challenge
+/// and the creation options the browser ceremony consumes.
+pub async fn account_options(
+    app: &AppState,
+    sessions: &SessionStore,
+    ctx: &mut WsContext,
+    params: &Value,
+) -> Result<Value, AppError> {
+    let _ = params;
+    let session = session_of(sessions, ctx, params)?;
+    let Some((rp_id, _origins)) = ceremony_config(app) else {
+        return Err(not_configured());
+    };
+    let account = own_account(app, &session)?;
+    let store = wa::WebAuthnChallengeStore::shared().await;
+    let challenge = store
+        .issue(
+            wa::ChallengePurpose::Register,
+            Some(session.address.as_str()),
+        )
+        .await
+        .map_err(|_| not_configured())?;
+    Ok(json!({
+        "rp_name": "ayane",
+        "rp_id": rp_id,
+        // The stable user handle: the account's own id, so a passkey
+        // survives address spelling changes and re-issues.
+        "user_id_b64": wa::base64url_encode(account.id.as_bytes()),
+        "username": account.address.as_str(),
+        "display_name": account.display_name,
+        "challenge_b64": challenge,
+        "exclude_credentials_b64": account
+            .passkeys
+            .iter()
+            .map(|passkey| passkey.id.clone())
+            .collect::<Vec<_>>(),
+        "require_user_verification": true,
+    }))
+}
+
+/// `account.passkey.register {id, raw_id_b64, transports,
+/// attestation_object_b64, client_data_json_b64, name}` — burn the
+/// challenge, verify the none-policy attestation, bind the credential to
+/// the session's own account.
+pub async fn account_register(
+    app: &AppState,
+    sessions: &SessionStore,
+    ctx: &mut WsContext,
+    params: &Value,
+) -> Result<Value, AppError> {
+    let session = session_of(sessions, ctx, params)?;
+    let Some((rp_id, origins)) = ceremony_config(app) else {
+        return Err(not_configured());
+    };
+    let name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "passkey".to_owned());
+    let client_data = decode_b64url(
+        params
+            .get("client_data_json_b64")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        "client_data_json",
+    )
+    .map_err(|_| invalid())?;
+    let attestation = decode_b64url(
+        params
+            .get("attestation_object_b64")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        "attestation_object",
+    )
+    .map_err(|_| invalid())?;
+    let transports = params
+        .get("transports")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    // Burn the challenge FIRST — any later failure still consumed it.
+    let cd = wa::ClientData::parse(&client_data).map_err(|_| invalid())?;
+    let store = wa::WebAuthnChallengeStore::shared().await;
+    store
+        .verify(
+            cd.challenge.as_str(),
+            wa::ChallengePurpose::Register,
+            Some(session.address.as_str()),
+        )
+        .await
+        .map_err(|_| invalid())?;
+
+    let outputs = wa::verify_attestation_none_with_policy(
+        &attestation,
+        &cd,
+        rp_id.as_str(),
+        wa::AttestationPolicy {
+            require_user_verification: true,
+            allowed_origins: &origins,
+        },
+    )
+    .map_err(|_| invalid())?;
+
+    let credential_id = wa::base64url_encode(&outputs.credential.credential_id);
+    let public_key_cose = wa::base64url_encode(&outputs.credential.public_key_cose);
+    let record = ayane_proto::PasskeyCredential {
+        id: credential_id.clone(),
+        public_key_cose,
+        sign_counter: outputs.sign_count,
+        name: name.clone(),
+        created_at: unix_secs(),
+        transports,
+    };
+    let mut enrolled = None;
+    update_state(app, &mut |stored| {
+        let account = stored
+            .desired
+            .accounts
+            .iter_mut()
+            .find(|account| account.address == session.address)
+            .ok_or_else(|| AppError::new("Account.NotFound", "no such account"))?;
+        if account
+            .passkeys
+            .iter()
+            .any(|passkey| passkey.id == credential_id)
+        {
+            return Err(AppError::new(
+                ERR_INVALID,
+                "this credential is already enrolled on the account",
+            ));
+        }
+        enrolled = Some(json!({
+            "id": record.id,
+            "name": record.name,
+            "created_at": record.created_at,
+            "transports": record.transports,
+        }));
+        account.passkeys.push(record.clone());
+        stored
+            .desired
+            .validate()
+            .map_err(|e| AppError::new("Admin.StateRejected", e.to_string()))?;
+        Ok(json!({ "enrolled": true, "passkey": enrolled.clone().expect("just built") }))
+    })?;
+    Ok(json!({ "enrolled": true, "passkey": enrolled.expect("state updated") }))
+}
+
+/// `account.passkey.rename {id, name}` — the label only; the credential
+/// itself is untouched.
+pub async fn account_rename(
+    app: &AppState,
+    sessions: &SessionStore,
+    ctx: &mut WsContext,
+    params: &Value,
+) -> Result<Value, AppError> {
+    let session = session_of(sessions, ctx, params)?;
+    if ceremony_config(app).is_none() {
+        return Err(not_configured());
+    }
+    let id = params
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| AppError::new("Mail.MalformedParams", "name is required"))?
+        .to_owned();
+    let renamed = update_state(app, &mut |stored| {
+        let account = stored
+            .desired
+            .accounts
+            .iter_mut()
+            .find(|account| account.address == session.address)
+            .ok_or_else(|| AppError::new("Account.NotFound", "no such account"))?;
+        let passkey = account
+            .passkeys
+            .iter_mut()
+            .find(|passkey| passkey.id == id)
+            .ok_or_else(invalid)?;
+        passkey.name = name.clone();
+        stored
+            .desired
+            .validate()
+            .map_err(|e| AppError::new("Admin.StateRejected", e.to_string()))?;
+        Ok(json!({ "renamed": true }))
+    })?;
+    Ok(renamed)
+}
+
+/// `account.passkey.remove {id}` — drop the credential. Removing the last
+/// one is allowed: an account without passkeys signs in the way it did
+/// before enrolling any.
+pub async fn account_remove(
+    app: &AppState,
+    sessions: &SessionStore,
+    ctx: &mut WsContext,
+    params: &Value,
+) -> Result<Value, AppError> {
+    let session = session_of(sessions, ctx, params)?;
+    if ceremony_config(app).is_none() {
+        return Err(not_configured());
+    }
+    let id = params
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let removed = update_state(app, &mut |stored| {
+        let account = stored
+            .desired
+            .accounts
+            .iter_mut()
+            .find(|account| account.address == session.address)
+            .ok_or_else(|| AppError::new("Account.NotFound", "no such account"))?;
+        let before = account.passkeys.len();
+        account.passkeys.retain(|passkey| passkey.id != id);
+        if account.passkeys.len() == before {
+            return Err(invalid());
+        }
+        stored
+            .desired
+            .validate()
+            .map_err(|e| AppError::new("Admin.StateRejected", e.to_string()))?;
+        Ok(json!({ "removed": true }))
+    })?;
+    Ok(removed)
+}
+
+// ── session surface (public: the login path) ─────────────────────────────
+
+/// `session.passkeyBegin {address?}` — issue the assertion challenge. An
+/// address scopes the ceremony to that account's credentials; without
+/// one the ceremony is discoverable (the authenticator picks, the
+/// account is resolved by the credential row alone).
+pub async fn session_begin(app: &AppState, params: &Value) -> Result<Value, AppError> {
+    let Some((rp_id, _origins)) = ceremony_config(app) else {
+        return Err(not_configured());
+    };
+    let requested = params
+        .get("address")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|raw| !raw.is_empty());
+    let stored = app
+        .store
+        .load()
+        .map_err(|e| AppError::new("Admin.StoreFailed", e.to_string()))?;
+    let scoped = match requested {
+        // A bare local part resolves the way `session.login` does — the
+        // common single-domain case users type.
+        Some(raw) => Some(Address::parse(raw).map_err(|_| invalid())?),
+        None => None,
+    };
+    let allow = scoped
+        .as_ref()
+        .map(|address| {
+            stored
+                .desired
+                .accounts
+                .iter()
+                .filter(|account| &account.address == address)
+                .flat_map(|account| account.passkeys.iter().map(|passkey| passkey.id.clone()))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if let Some(address) = scoped.as_ref() {
+        // Do not leak whether the address exists: an unknown account
+        // still gets a challenge, and its assertion can only fail.
+        let _ = address;
+    }
+    let store = wa::WebAuthnChallengeStore::shared().await;
+    let challenge = store
+        .issue(wa::ChallengePurpose::Authenticate, None)
+        .await
+        .map_err(|_| not_configured())?;
+    Ok(json!({
+        "rp_id": rp_id,
+        "challenge_b64": challenge,
+        "allow_credentials_b64": allow,
+        "require_user_verification": true,
+    }))
+}
+
+/// `session.passkeyLogin {id, authenticator_data_b64, client_data_json_b64,
+/// signature_b64}` — resolve the credential's owner, verify the §7.2
+/// assertion, persist the counter, mint the session. The mint mirrors the
+/// password login's answer exactly.
+pub async fn session_assert(
+    app: &AppState,
+    sessions: &SessionStore,
+    ctx: &mut WsContext,
+    params: &Value,
+) -> Result<Value, AppError> {
+    let Some((rp_id, origins)) = ceremony_config(app) else {
+        return Err(not_configured());
+    };
+    let response_id = params
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let authenticator = decode_b64url(
+        params
+            .get("authenticator_data_b64")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        "authenticator_data",
+    )
+    .map_err(|_| invalid())?;
+    let client_data = decode_b64url(
+        params
+            .get("client_data_json_b64")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        "client_data_json",
+    )
+    .map_err(|_| invalid())?;
+    let signature = decode_b64url(
+        params
+            .get("signature_b64")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+        "signature",
+    )
+    .map_err(|_| invalid())?;
+
+    let cd = wa::ClientData::parse(&client_data).map_err(|_| invalid())?;
+    let store = wa::WebAuthnChallengeStore::shared().await;
+    // Burn the challenge FIRST — any later failure still consumed it.
+    store
+        .verify(
+            cd.challenge.as_str(),
+            wa::ChallengePurpose::Authenticate,
+            None,
+        )
+        .await
+        .map_err(|_| invalid())?;
+
+    let stored = app
+        .store
+        .load()
+        .map_err(|e| AppError::new("Admin.StoreFailed", e.to_string()))?;
+    // The owner is resolved ONLY through an enrolled credential row; the
+    // assertion is then verified against THAT row's values, never against
+    // a userHandle-supplied record.
+    let enrolled = stored
+        .desired
+        .accounts
+        .iter()
+        .find_map(|account| {
+            account
+                .passkeys
+                .iter()
+                .find(|passkey| passkey.id == response_id)
+                .map(|passkey| (account, passkey))
+        })
+        .ok_or_else(invalid)?;
+    let (owner, passkey) = enrolled;
+    let stored_cose = wa::base64url_decode(&passkey.public_key_cose).map_err(|_| invalid())?;
+    let stored_id = wa::base64url_decode(&passkey.id).map_err(|_| invalid())?;
+    let response_id_bytes = wa::base64url_decode(&response_id).map_err(|_| invalid())?;
+    let outcome = wa::verify_assertion(
+        &stored_id,
+        &stored_cose,
+        passkey.sign_counter,
+        &response_id_bytes,
+        &authenticator,
+        &signature,
+        &client_data,
+        &wa::AssertionExpectations {
+            rp_id,
+            challenge_b64: cd.challenge.clone(),
+            allowed_origins: origins,
+            require_user_verification: true,
+        },
+    )
+    .map_err(|_| invalid())?;
+
+    let new_counter = outcome.sign_count;
+    let address = owner.address.clone();
+    update_state(app, &mut |stored| {
+        let account = stored
+            .desired
+            .accounts
+            .iter_mut()
+            .find(|account| account.address == address)
+            .ok_or_else(invalid)?;
+        let passkey = account
+            .passkeys
+            .iter_mut()
+            .find(|passkey| passkey.id == response_id)
+            .ok_or_else(invalid)?;
+        passkey.sign_counter = new_counter;
+        stored
+            .desired
+            .validate()
+            .map_err(|e| AppError::new("Admin.StateRejected", e.to_string()))?;
+        Ok(json!({ "counter": true }))
+    })?;
+
+    let (token, session) = sessions
+        .login_passkey(app.store.as_ref(), owner.address.clone())
+        .map_err(|_| invalid())?;
+    ctx.token = Some(token.clone());
+    Ok(json!({
+        "token": token,
+        "address": session.address.as_str(),
+        "display_name": session.display_name,
+        "admin": session.admin,
+    }))
+}

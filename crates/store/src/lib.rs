@@ -501,6 +501,7 @@ mod tests {
                     display_name: "Alice".to_owned(),
                     quota_bytes: 0,
                     totp: None,
+                    passkeys: Vec::new(),
                     admin: false,
                 }],
                 aliases: Vec::new(),

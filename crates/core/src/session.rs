@@ -391,6 +391,34 @@ impl SessionStore {
         Ok(unlocked)
     }
 
+    /// Mint a session after a passkey assertion proved possession of a
+    /// credential enrolled on the account. No password and no TOTP code
+    /// cross this path: the assertion IS the factor (credential
+    /// possession plus user verification at the authenticator), which is
+    /// what makes a passkey a full sign-in rather than a second factor —
+    /// an account with both a TOTP and a passkey may sign in either way.
+    ///
+    /// # Errors
+    ///
+    /// [`LoginError::UnknownAccount`] when the credential's owner is not a
+    /// hosted account, or the token entropy fails.
+    pub fn login_passkey(
+        &self,
+        store: &dyn StateStore,
+        address: Address,
+    ) -> Result<(String, Session), LoginError> {
+        let stored = store.load().map_err(|_| LoginError::UnknownAccount)?;
+        let account = stored
+            .desired
+            .accounts
+            .iter()
+            .find(|account| account.address == address)
+            .ok_or(LoginError::UnknownAccount)?;
+        let display_name = account.display_name.clone();
+        let admin = account.admin;
+        self.mint(address, display_name, admin, None, false)
+    }
+
     /// Mint an admin session after the admin token matched.
     ///
     /// # Errors
@@ -541,6 +569,29 @@ mod tests {
     use ayane_store::{RedbStateStore, StoredState};
     use std::collections::HashMap;
 
+    /// A passkey sign-in mints the session for the credential's owner —
+    /// display name and admin flag ride the account, no password is
+    /// involved — and an unknown owner is refused.
+    #[test]
+    fn passkey_login_mints_for_the_credential_owner() {
+        let store = store_with(&["ops@example.test"]);
+        let sessions = SessionStore::new();
+        let address = Address::parse("ops@example.test").expect("addr");
+        let minted = sessions.login_passkey(&store, address.clone());
+        let (token, session) = minted.expect("minted");
+        assert_eq!(session.address, address);
+        assert_eq!(session.display_name, "T");
+        assert!(!session.admin);
+        // The token is a live session, resolvable through the store.
+        assert!(sessions.resolve(&token).is_ok());
+
+        let stranger = Address::parse("ghost@example.test").expect("addr");
+        assert!(matches!(
+            sessions.login_passkey(&store, stranger),
+            Err(LoginError::UnknownAccount)
+        ));
+    }
+
     fn store_with(addresses: &[&str]) -> RedbStateStore {
         let dir = std::env::temp_dir().join(format!("ayane-session-{}", uuid::Uuid::new_v4()));
         let store = RedbStateStore::open(dir.join("state.redb")).expect("open");
@@ -556,6 +607,7 @@ mod tests {
                     display_name: "T".to_owned(),
                     quota_bytes: 0,
                     totp: None,
+                    passkeys: Vec::new(),
                     admin: false,
                 }
             })
@@ -597,6 +649,7 @@ mod tests {
                     display_name: "Test".to_owned(),
                     quota_bytes: 0,
                     totp: None,
+                    passkeys: Vec::new(),
                     admin: false,
                 }],
                 ..Default::default()
@@ -634,6 +687,7 @@ mod tests {
             display_name: "T".to_owned(),
             quota_bytes: 0,
             totp: None,
+            passkeys: Vec::new(),
             admin: false,
         };
         let stored = StoredState {
@@ -833,6 +887,7 @@ mod tests {
                         last_step: 0,
                     }),
                     admin: false,
+                    passkeys: Vec::new(),
                 }],
                 ..Default::default()
             },

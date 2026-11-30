@@ -1022,6 +1022,7 @@ mod tests {
                     display_name: "Inbox".to_owned(),
                     quota_bytes: 0,
                     totp: None,
+                    passkeys: Vec::new(),
                     admin: false,
                 }],
                 shared: vec![ayane_proto::SharedMailbox {
@@ -1243,6 +1244,8 @@ mod tests {
             log_filter: String::new(),
             state_dir: root.join("state"),
             admin_token: None,
+            webauthn_rp_id: None,
+            webauthn_origins: Vec::new(),
             compose_file: root.join("docker-compose.yml"),
             cert_file: None,
             mail: mail.clone(),

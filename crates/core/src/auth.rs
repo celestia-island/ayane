@@ -1442,7 +1442,9 @@ pub fn router() -> Router<AppState> {
 
 /// `GET /api/auth/login-methods` — the discovery document.
 async fn login_methods(State(app): State<AppState>) -> Json<LoginPolicy> {
-    Json(app.auth.catalog.login_policy())
+    let mut policy = app.auth.catalog.login_policy();
+    crate::passkey::with_passkey_entry(&app, &mut policy);
+    Json(policy)
 }
 
 /// The query pairs of a raw query string, decoded. A malformed query is
@@ -2175,6 +2177,7 @@ mod tests {
                 display_name: format!("Owner {index}"),
                 quota_bytes: 0,
                 totp: None,
+                passkeys: Vec::new(),
                 admin: index == 0,
             });
         }
