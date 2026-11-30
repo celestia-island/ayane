@@ -43,6 +43,7 @@ interface EnvelopeRow {
   subject: string | null;
   seen: boolean;
   flagged: boolean;
+  size: number;
   preview: string | null;
   date: string | null;
 }
