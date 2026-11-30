@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ArrowLeft, ShieldAlert, FileLock2, SquarePen } from "lucide-vue-next";
 
-import { HkButton, HkDateTag, HkSectionCard, HkTag } from "@celestia-island/hikari";
+import { HkButton, HkDateTag, HkSectionCard, HkSkeleton, HkSpinner, HkTag } from "@celestia-island/hikari";
 
 import { rpc } from "../lib/rpc";
 import { t } from "../lib/i18n";
@@ -84,7 +84,27 @@ onMounted(async () => {
         <SquarePen :size="14" /> {{ t("read.continueDraft") }}
       </HkButton>
     </div>
-    <p v-if="loading" class="muted">{{ t("inbox.loading") }}</p>
+    <!-- The wait is a SHAPE, not a sentence: a skeleton of the reader
+        itself (subject, two header rows, one body paragraph's worth of
+        lines) while the house spinner centres in the space below. The
+        localized "loading" survives as the status announcement only —
+        a bare text line was the whole bug. -->
+    <div v-if="loading" class="read-loading" role="status" aria-busy="true">
+      <span class="read-loading-label">{{ t("inbox.loading") }}</span>
+      <div class="read-loading-skeleton" aria-hidden="true">
+        <HkSkeleton width="56%" height="24px" radius="6px" />
+        <HkSkeleton width="10rem" height="13px" tone="muted" />
+        <HkSkeleton width="16rem" height="13px" tone="muted" />
+        <HkSkeleton width="100%" height="1px" radius="0" tone="muted" />
+        <HkSkeleton width="100%" height="12px" tone="muted" />
+        <HkSkeleton width="94%" height="12px" tone="muted" />
+        <HkSkeleton width="88%" height="12px" tone="muted" />
+        <HkSkeleton width="62%" height="12px" tone="muted" />
+      </div>
+      <div class="read-loading-spin" aria-hidden="true">
+        <HkSpinner size="lg" />
+      </div>
+    </div>
     <template v-else-if="message">
       <h2>{{ message.subject || t("mail.noSubject") }}</h2>
       <div class="read-headers">
@@ -168,6 +188,45 @@ onMounted(async () => {
 
 <style scoped>
 .read { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 860px; margin: 0 auto; }
+
+/* The wait state: skeleton at the top (the reader's own shape), the
+ * spinner centred in the space below — centred, not parked under the
+ * skeleton, so a slow read doesn't look like a broken empty pane. The
+ * localized label is visually hidden: it is the live-region
+ * announcement, never the picture. */
+.read-loading {
+  display: flex;
+  flex-direction: column;
+  /* The box claims a reasonable slice of the pane itself: the hosts
+     differ (the embed's detail body is a scroll box, the route page
+     scrolls too), so rather than depend on a definite ancestor height
+     the wait declares the floor and centres within it. */
+  min-height: clamp(16rem, 55vh, 30rem);
+}
+
+.read-loading-label {
+  position: absolute;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.read-loading-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: none;
+  padding: 2px 0 18px;
+}
+
+.read-loading-spin {
+  margin-block: auto;
+  display: flex;
+  justify-content: center;
+}
 .read-embedded { max-width: none; }
 .read-top { display: flex; gap: 8px; align-items: center; }
 .read h2 { margin: 0; font-size: 1.3rem; }

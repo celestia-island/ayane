@@ -394,6 +394,7 @@ export default defineComponent({
           detail: () =>
             selected.value ? (
               <ReadView
+                key={selected.value.uid}
                 uid={selected.value.uid}
                 mailbox={selected.value.mailbox || props.mailbox}
                 embedded
