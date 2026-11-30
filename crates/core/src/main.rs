@@ -18,6 +18,7 @@ use kirino::auth::passport::oauth::HttpFetcher;
 
 use ayane::auth::{AuthState, NoFetcher, ProviderCatalog, ReqwestFetcher};
 use ayane::config::Config;
+use ayane::deployment;
 use ayane::driver::{EngineDriver, NativeDriver, RecordingDriver};
 use ayane::state::AppState;
 use ayane::transport::RpcSurface;
@@ -66,9 +67,22 @@ fn print_version_if_asked() -> bool {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // The configuration file (CELESTIA_CONFIG) feeds the deployment knobs; a
+    // malformed file aborts startup instead of degrading to defaults.
+    match deployment::load() {
+        Ok(store) => {
+            let _ = deployment::install(store);
+        }
+        Err(error) => {
+            eprintln!("ayane: configuration refused: {error}");
+            std::process::exit(78); // EX_CONFIG
+        }
+    }
+
     if print_version_if_asked() {
         return Ok(());
     }
+
     let config = Config::from_env()?;
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::new(&config.log_filter))

@@ -11,6 +11,7 @@ publish = true
 readme = "../../README.md"
 
 [dependencies]
+kirino-config = "^0.9"
 axum = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

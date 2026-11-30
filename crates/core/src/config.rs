@@ -248,23 +248,40 @@ impl Config {
     ///
     /// Returns [`ConfigError`] when a variable is set but cannot be parsed.
     pub fn from_env() -> Result<Self, ConfigError> {
-        let listen = match std::env::var("AYANE_LISTEN") {
-            Ok(raw) => raw
+        Self::from_lookup(&|key| match crate::deployment::value(key) {
+            Some(found) => Some(found),
+            // Declared keys: the env fall-through translates the file key to
+            // its legacy env name (the backwards-compatibility leg, used by
+            // tests that pin the parse rules). Undeclared keys: the env IS
+            // their source (boot roots and credentials).
+            None => crate::deployment::env_fallback(key),
+        })
+    }
+
+    /// The same knobs over an injected lookup — the seam that keeps the
+    /// hard-cut rules testable without installing the process-global store.
+    /// `RUST_LOG` stays a direct environment read (the tracing subscriber's
+    /// own convention). Note: this lookup answers ONLY declared keys; boot
+    /// roots and the dynamic per-provider DKIM numeric knobs need the
+    /// composite adapter `from_env` builds.
+    pub fn from_lookup(lookup: &dyn Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let listen = match lookup("ayane.listen") {
+            Some(raw) => raw
                 .parse()
                 .map_err(|source| ConfigError::Listen { value: raw, source })?,
-            Err(_) => DEFAULT_LISTEN,
+            None => DEFAULT_LISTEN,
         };
         let log_filter =
-            std::env::var("AYANE_LOG").unwrap_or_else(|_| "ayane=info,tower_http=warn".to_owned());
+            lookup("ayane.log").unwrap_or_else(|| "ayane=info,tower_http=warn".to_owned());
         let state_dir = PathBuf::from(
-            std::env::var("AYANE_STATE_DIR").unwrap_or_else(|_| DEFAULT_STATE_DIR.to_owned()),
+            lookup("ayane.state_dir").unwrap_or_else(|| DEFAULT_STATE_DIR.to_owned()),
         );
-        let admin_token = std::env::var("AYANE_ADMIN_TOKEN").ok();
+        let admin_token = lookup("ayane.admin_token");
         let compose_file = PathBuf::from(
-            std::env::var("AYANE_COMPOSE_FILE").unwrap_or_else(|_| DEFAULT_COMPOSE_FILE.to_owned()),
+            lookup("ayane.compose_file").unwrap_or_else(|| DEFAULT_COMPOSE_FILE.to_owned()),
         );
-        let cert_file = std::env::var("AYANE_CERT_FILE").ok().map(PathBuf::from);
-        let mail = mail_from_env(&state_dir)?;
+        let cert_file = lookup("ayane.cert_file").map(PathBuf::from);
+        let mail = mail_from_env(&state_dir, lookup)?;
         Ok(Self {
             listen,
             log_filter,
@@ -289,32 +306,27 @@ impl Config {
 /// turns the mail service on and says nothing else gets a coherent
 /// single-host layout — spool and mail root apart, snapshot where the apply
 /// loop writes it.
-fn mail_from_env(state_dir: &Path) -> Result<MailConfig, ConfigError> {
+fn mail_from_env(
+    state_dir: &Path,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> Result<MailConfig, ConfigError> {
     let mut mail = MailConfig::default();
-    if let Ok(raw) = std::env::var("AYANE_MAIL_ENABLED") {
+    if let Some(raw) = lookup("ayane.mail_enabled") {
         mail.enabled = match raw.trim().to_ascii_lowercase().as_str() {
             "1" | "true" | "yes" | "on" => true,
             "0" | "false" | "no" | "off" | "" => false,
             _ => return Err(ConfigError::MailEnabled { value: raw }),
         };
     }
-    mail.hostname = std::env::var("AYANE_MAIL_HOSTNAME").unwrap_or(mail.hostname);
+    mail.hostname = lookup("ayane.mail_hostname").unwrap_or(mail.hostname);
     mail.spool_root = path_or(
-        std::env::var("AYANE_MAIL_SPOOL_ROOT").ok(),
+        lookup("ayane.mail_spool_root"),
         state_dir,
         DEFAULT_SPOOL_DIR,
     );
-    mail.mail_root = path_or(
-        std::env::var("AYANE_MAIL_ROOT").ok(),
-        state_dir,
-        DEFAULT_MAIL_ROOT,
-    );
-    mail.state_path = path_or(
-        std::env::var("AYANE_MAIL_STATE").ok(),
-        state_dir,
-        "desired-state.json",
-    );
-    if let Ok(raw) = std::env::var("AYANE_MAIL_LISTENERS") {
+    mail.mail_root = path_or(lookup("ayane.mail_root"), state_dir, DEFAULT_MAIL_ROOT);
+    mail.state_path = path_or(lookup("ayane.mail_state"), state_dir, "desired-state.json");
+    if let Some(raw) = lookup("ayane.mail_listeners") {
         // `;` separates listeners; `,` separates a listener's own options
         // (`cert=…,key=…`). The two are different punctuation because they are
         // different things: with one of them, `inbound@:25,cert=…,key=…` parses
@@ -333,21 +345,18 @@ fn mail_from_env(state_dir: &Path) -> Result<MailConfig, ConfigError> {
     mail.delivery_interval_seconds =
         number("DELIVERY_INTERVAL_SECONDS", mail.delivery_interval_seconds)?;
     mail.smtp_port = number("SMTP_PORT", mail.smtp_port)?;
-    if let Ok(raw) = std::env::var("AYANE_MAIL_OUTBOUND") {
+    if let Some(raw) = lookup("ayane.mail_outbound") {
         mail.outbound = matches!(
             raw.trim().to_ascii_lowercase().as_str(),
             "1" | "true" | "yes" | "on"
         );
     }
-    mail.dkim_key_env = std::env::var("AYANE_MAIL_DKIM_KEY_ENV").ok();
+    mail.dkim_key_env = lookup("ayane.mail_dkim_key_env");
     mail.rspamd_timeout_ms = number("RSPAMD_TIMEOUT_MS", mail.rspamd_timeout_ms)?;
-    mail.rspamd_url = std::env::var("AYANE_MAIL_RSPAMD_URL")
-        .ok()
+    mail.rspamd_url = lookup("ayane.mail_rspamd_url")
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
-    mail.rspamd_password = std::env::var("AYANE_MAIL_RSPAMD_PASSWORD")
-        .ok()
-        .filter(|value| !value.is_empty());
+    mail.rspamd_password = lookup("ayane.mail_rspamd_password").filter(|value| !value.is_empty());
     if let Some(url) = &mail.rspamd_url {
         // The syntax is refused here (start-up failure, not degraded:
         // this is a configuration error, the same class as `MailListen`),
@@ -357,7 +366,7 @@ fn mail_from_env(state_dir: &Path) -> Result<MailConfig, ConfigError> {
         ayane_smtpd::rspamd::parse_endpoint(url)
             .map_err(|_| ConfigError::MailRspamd { value: url.clone() })?;
     }
-    if let Ok(raw) = std::env::var("AYANE_MAIL_REQUIRE_START") {
+    if let Some(raw) = lookup("ayane.mail_require_start") {
         mail.require_start = matches!(
             raw.trim().to_ascii_lowercase().as_str(),
             "1" | "true" | "yes" | "on"
@@ -376,6 +385,10 @@ fn path_or(value: Option<String>, state_dir: &Path, leaf: &str) -> PathBuf {
 
 /// A numeric knob, or its default when unset.
 fn number<T: std::str::FromStr>(name: &'static str, default: T) -> Result<T, ConfigError> {
+    // The per-provider DKIM numeric knob is a DB-driven DYNAMIC name
+    // (`AYANE_MAIL_<PROVIDER>`): the key table can never enumerate
+    // operator-invented names, so this knob keeps the environment as its
+    // source (documented in `crate::deployment`).
     match std::env::var(format!("AYANE_MAIL_{name}")) {
         Ok(raw) if !raw.trim().is_empty() => raw
             .trim()
@@ -471,13 +484,29 @@ mod tests {
     /// touches is the DKIM template, which this test never asserts on.
     #[test]
     fn a_malformed_scan_url_refuses_to_start_rather_than_scanning_nothing() {
+        // This test pins the env-parsing rules of the mail section, so its
+        // lookup reads the process environment — the pre-migration source
+        // these rules were written for. MUT:mail-env-parse-rules.
+        // The lookup translates the new key namespace back to the retired
+        // env names (`ayane.mail_rspamd_url` → `AYANE_MAIL_RSPAMD_URL`) —
+        // this is the pre-migration behaviour the parse rules were written
+        // for, and MUT:mail-env-parse-rules reds if the translation is lost.
+        let env_lookup = |key: &str| -> Option<String> {
+            let env_name = if let Some(suffix) = key.strip_prefix("ayane.") {
+                format!("AYANE_{}", suffix.to_uppercase())
+            } else {
+                key.to_string()
+            };
+            std::env::var(env_name).ok()
+        };
+
         std::env::set_var("AYANE_MAIL_RSPAMD_URL", "https://127.0.0.1:11333");
-        let err = mail_from_env(Path::new("state")).expect_err("https is refused");
+        let err = mail_from_env(Path::new("state"), &env_lookup).expect_err("https is refused");
         assert!(matches!(err, ConfigError::MailRspamd { .. }), "{err:?}");
         assert!(err.to_string().contains("AYANE_MAIL_RSPAMD_URL"), "{err}");
 
         std::env::set_var("AYANE_MAIL_RSPAMD_URL", "http://127.0.0.1:11333/scan");
-        let mail = mail_from_env(Path::new("state")).expect("a plain http URL parses");
+        let mail = mail_from_env(Path::new("state"), &env_lookup).expect("a plain http URL parses");
         assert_eq!(
             mail.rspamd_url.as_deref(),
             Some("http://127.0.0.1:11333/scan")
@@ -485,16 +514,18 @@ mod tests {
         assert_eq!(mail.rspamd_timeout_ms, 5_000, "the default total timeout");
 
         std::env::set_var("AYANE_MAIL_RSPAMD_URL", "   ");
-        let mail = mail_from_env(Path::new("state")).expect("blank is a value, not an error");
+        let mail =
+            mail_from_env(Path::new("state"), &env_lookup).expect("blank is a value, not an error");
         assert_eq!(mail.rspamd_url, None, "blank means the scan is off");
 
         std::env::set_var("AYANE_MAIL_RSPAMD_TIMEOUT_MS", "soon");
-        let err = mail_from_env(Path::new("state")).expect_err("a bad number is refused");
+        let err =
+            mail_from_env(Path::new("state"), &env_lookup).expect_err("a bad number is refused");
         assert!(matches!(err, ConfigError::MailNumber { .. }), "{err:?}");
 
         std::env::remove_var("AYANE_MAIL_RSPAMD_URL");
         std::env::remove_var("AYANE_MAIL_RSPAMD_TIMEOUT_MS");
-        let mail = mail_from_env(Path::new("state")).expect("unset is the off state");
+        let mail = mail_from_env(Path::new("state"), &|_| None).expect("unset is the off state");
         assert_eq!(mail.rspamd_url, None);
         assert_eq!(mail.rspamd_password, None);
     }

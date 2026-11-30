@@ -17,6 +17,7 @@ pub mod api;
 pub mod apply;
 pub mod auth;
 pub mod config;
+pub mod deployment;
 pub mod dns;
 pub mod driver;
 pub mod engine;
@@ -126,8 +127,8 @@ impl Default for Health {
 /// the variable picks it up on the next restart, no rebuild.
 #[must_use]
 fn network_region() -> String {
-    std::env::var("AYANE_NETWORK_REGION")
-        .ok()
+    crate::deployment::value("ayane.network_region")
+        .or_else(|| std::env::var("AYANE_NETWORK_REGION").ok())
         .map(|region| region.trim().to_owned())
         .filter(|region| !region.is_empty())
         .unwrap_or_else(|| "XX".to_owned())

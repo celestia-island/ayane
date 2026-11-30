@@ -1,0 +1,21 @@
+# ayane deployment configuration.
+# Mount read-only and point CELESTIA_CONFIG at it. Boot roots (database URL,
+# admin token, TLS cert path, RUST_LOG) stay in the environment — they are
+# credentials and process conventions, not file keys. Values may be `kx:v1:`
+# ciphertext (the family envelope, kirino-config ≥0.9.1).
+
+[ayane]
+listen = "127.0.0.1:3023"
+log = "ayane=info,tower_http=warn"
+state_dir = "/var/lib/ayane"
+# compose_file = "/etc/ayane/docker-compose.yml"
+# network_region = "cn"
+
+# Mail section — all FLAT keys (not a [ayane.mail] subsection):
+mail_enabled = "true"
+mail_hostname = "mail.example.test"
+mail_spool_root = "/var/lib/ayane/spool"
+mail_root = "/var/lib/ayane/mail"
+# mail_listeners = "inbound@0.0.0.0:25;submission@0.0.0.0:587"
+# mail_outbound = "true"
+# rspamd_url = "http://rspamd:11333/scan"
