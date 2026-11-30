@@ -317,7 +317,7 @@ async fn the_webmail_read_path_works_on_a_live_maildir() {
     assert!(
         templates["result"]["templates"]
             .as_array()
-            .is_some_and(|rows| rows.iter().any(|row| row["uid"] == template_id)),
+            .is_some_and(|rows| rows.iter().any(|row| row["id"] == template_id)),
         "the template lists: {templates}"
     );
     rpc(
