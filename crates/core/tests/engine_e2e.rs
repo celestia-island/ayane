@@ -1464,7 +1464,7 @@ async fn the_webmail_reads_and_mutates_the_maildirs_the_engine_writes() {
     assert_eq!(row["subject"], "read path hello", "{row}");
     assert_eq!(row["from"], "someone@remote.test", "{row}");
     assert_eq!(row["seen"], false, "{row}");
-    let id = row["id"].as_str().expect("the file name").to_owned();
+    let id = row["uid"].as_str().expect("the file name").to_owned();
     // A delivery lands in `new/` with the maildir unique the deliverer built
     // and no info suffix yet; the id is that name, and it is a plain file
     // name.
@@ -1512,7 +1512,7 @@ async fn the_webmail_reads_and_mutates_the_maildirs_the_engine_writes() {
         )
         .await;
     assert_eq!(listing["result"]["unread"], 0, "{listing}");
-    assert_eq!(listing["result"]["messages"][0]["id"], seen_id, "{listing}");
+    assert_eq!(listing["result"]["messages"][0]["uid"], seen_id, "{listing}");
 
     // 5. `mail.markSeen {seen:false}` puts it back to unread, and `mail.star`
     //    adds `F` — both are renames, both answer the new name.
@@ -1554,7 +1554,7 @@ async fn the_webmail_reads_and_mutates_the_maildirs_the_engine_writes() {
         .await;
     assert_eq!(roster["result"]["total"], 1, "{roster}");
     assert_eq!(
-        roster["result"]["messages"][0]["id"], starred_id,
+        roster["result"]["messages"][0]["uid"], starred_id,
         "{roster}"
     );
 
@@ -1590,7 +1590,7 @@ async fn the_webmail_reads_and_mutates_the_maildirs_the_engine_writes() {
         )
         .await;
     assert_eq!(trash["result"]["total"], 1, "{trash}");
-    assert_eq!(trash["result"]["messages"][0]["id"], in_trash, "{trash}");
+    assert_eq!(trash["result"]["messages"][0]["uid"], in_trash, "{trash}");
     assert!(
         fixture
             .fixture
@@ -1690,7 +1690,7 @@ async fn saving_a_continued_draft_replaces_it_instead_of_adding_a_second() {
         drafts["result"]["total"], 1,
         "the previous copy was retired, not kept: {drafts}"
     );
-    assert_eq!(drafts["result"]["messages"][0]["id"], second_id, "{drafts}");
+    assert_eq!(drafts["result"]["messages"][0]["uid"], second_id, "{drafts}");
 
     // The retired id is gone, so a composer holding a stale one is told.
     let stale = fixture

@@ -151,7 +151,7 @@ async fn wait_for(
         }) {
             println!(
                 "PASS {marker}: {mailbox} holds it as {} ({} messages)",
-                row["id"], reply["result"]["total"]
+                row["uid"], reply["result"]["total"]
             );
             return row.clone();
         }
@@ -214,7 +214,7 @@ async fn the_webmail_read_path_works_on_a_live_maildir() {
         .expect("the saved draft's id")
         .to_owned();
     let row = wait_for(&client, &token, "Drafts", "t1-draft").await;
-    assert_eq!(row["id"], draft_id, "the id mail.saveDraft answered with");
+    assert_eq!(row["uid"], draft_id, "the id mail.saveDraft answered with");
 
     let opened = rpc(
         &client,
@@ -252,7 +252,7 @@ async fn the_webmail_read_path_works_on_a_live_maildir() {
     assert!(
         roster["result"]["messages"]
             .as_array()
-            .is_some_and(|rows| rows.iter().any(|row| row["id"] == starred_id)),
+            .is_some_and(|rows| rows.iter().any(|row| row["uid"] == starred_id)),
         "the starred roster holds the flagged message: {roster}"
     );
     println!("PASS star: the file name carries `F` and 已加星标 lists it");
@@ -271,7 +271,7 @@ async fn the_webmail_read_path_works_on_a_live_maildir() {
         &client,
         &token,
         "mail.purge",
-        serde_json::json!({ "uid": in_trash["id"], "mailbox": "Trash" }),
+        serde_json::json!({ "uid": in_trash["uid"], "mailbox": "Trash" }),
     )
     .await;
     // A second purge of the same id is answered as "not there", not as a
@@ -280,7 +280,7 @@ async fn the_webmail_read_path_works_on_a_live_maildir() {
         &client,
         &token,
         "mail.purge",
-        serde_json::json!({ "uid": in_trash["id"], "mailbox": "Trash" }),
+        serde_json::json!({ "uid": in_trash["uid"], "mailbox": "Trash" }),
     )
     .await;
     assert!(

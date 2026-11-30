@@ -339,7 +339,14 @@ impl serde::Serialize for MessageId {
 /// One row of a listing — what the roster shows without opening anything.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ListingRow {
-    /// The file name (see [`MessageId`]).
+    /// The file name (see [`MessageId`]). The wire name is the RPC
+    /// CONTRACT's — every `mail.*` call names a message `uid`, and the
+    /// listing that hands those ids back must spell it the same way or
+    /// the reader's next `mail.read` cannot name a message at all (the
+    /// webui sent `uid: undefined` and every open died in
+    /// `Mail.MalformedParams` while this field still serialized as
+    /// `id`).
+    #[serde(rename = "uid")]
     pub id: String,
     /// The folder it was found in, as the caller spells it.
     pub mailbox: String,
@@ -1780,6 +1787,22 @@ mod tests {
             Some("alice@example.test")
         );
         assert_eq!(listing.messages[0].preview.as_deref(), Some("Hello there."));
+
+        // The row's WIRE shape is the `mail.*` contract: a listing hands
+        // back the ids the very next `mail.read` must name, and that call
+        // spells them `uid`. Serialized under the Rust field name (`id`)
+        // the webui read `uid: undefined` out of every row and died in
+        // `Mail.MalformedParams` opening anything — so the JSON key is
+        // pinned by name, positively and negatively.
+        let row = serde_json::to_value(&listing.messages[0]).expect("row json");
+        assert!(
+            row.get("uid").is_some(),
+            "a listing row must carry the contract key `uid`: {row}"
+        );
+        assert!(
+            row.get("id").is_none(),
+            "the Rust field name must not leak into the wire shape: {row}"
+        );
 
         let opened = reader.read(&who, INBOX, &id).expect("read");
         assert_eq!(opened.flags, Flags::default());
