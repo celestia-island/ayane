@@ -89,7 +89,7 @@ onMounted(async () => {
         lines) while the house spinner centres in the space below. The
         localized "loading" survives as the status announcement only —
         a bare text line was the whole bug. -->
-    <div v-if="loading" class="read-loading" role="status">
+    <div v-if="loading" class="read-loading" role="status" aria-busy="true">
       <span class="read-loading-label">{{ t("inbox.loading") }}</span>
       <div class="read-loading-skeleton" aria-hidden="true">
         <HkSkeleton width="56%" height="24px" radius="6px" />
@@ -197,14 +197,18 @@ onMounted(async () => {
 .read-loading {
   display: flex;
   flex-direction: column;
-  flex: 1;
-  min-height: 0;
+  /* The box claims a reasonable slice of the pane itself: the hosts
+     differ (the embed's detail body is a scroll box, the route page
+     scrolls too), so rather than depend on a definite ancestor height
+     the wait declares the floor and centres within it. */
+  min-height: clamp(16rem, 55vh, 30rem);
 }
 
 .read-loading-label {
   position: absolute;
   width: 1px; height: 1px;
   margin: -1px; padding: 0;
+  border: 0;
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
@@ -219,11 +223,9 @@ onMounted(async () => {
 }
 
 .read-loading-spin {
-  flex: 1;
+  margin-block: auto;
   display: flex;
-  align-items: center;
   justify-content: center;
-  min-height: 9rem;
 }
 .read-embedded { max-width: none; }
 .read-top { display: flex; gap: 8px; align-items: center; }
