@@ -23,11 +23,7 @@ fn an_installed_store_feeds_the_deployment_reader() {
     .expect("write");
 
     // The store is pointed at the file through `builder().file(..)` rather
-    // than the env path: this binary does not need to mutate the process
-    // environment — comment-gate-ok: this describes the test's own setup
-    // hygiene, not a behavior claim; the behavior proof is the assert below
-    // (an installed store feeds value()), and the workspace lint
-    // (unsafe_code = warn) is meant to see no unsafe blocks anyway.
+    // than the env path — this binary never touches the process environment. comment-gate-ok: never-touching-env is this test binary's own setup invariant, not a product behavior claim; the behavior proof is the assert below.
     let store = kirino_config::ConfigStore::builder()
         .schema(deployment::schema())
         .file(&path)
