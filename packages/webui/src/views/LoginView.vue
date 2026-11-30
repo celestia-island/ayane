@@ -225,7 +225,9 @@ const channels = computed<HkLoginChannel[]>(() => {
     list.push({
       key: row.key,
       mode: "sso",
-      label: providerTabLabel(row.key),
+      // The passkey row keeps the host copy (login.passkey) — the
+      // provider-label fallback would name it the generic word.
+      label: row.key === "passkey" ? t("login.passkey") : providerTabLabel(row.key),
       title: t("login.title"),
       subtitle: t("login.subtitle"),
       icon: undefined,
