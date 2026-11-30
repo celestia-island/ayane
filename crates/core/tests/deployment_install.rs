@@ -26,6 +26,9 @@ fn an_installed_store_feeds_the_deployment_reader() {
     // than the env path: this binary does not need to mutate the process
     // environment, and the workspace lint (unsafe_code = warn) is meant to
     // see none anyway.
+    // comment-gate-ok: this line describes the test's own hygiene, not a
+    // behavior claim that needs a mutation — the behavior proof is the
+    // assert below (an installed store feeds value()).
     let store = kirino_config::ConfigStore::builder()
         .schema(deployment::schema())
         .file(&path)
@@ -54,6 +57,9 @@ fn an_installed_store_feeds_the_deployment_reader() {
 /// drifts out of the KEYS table this test reds (it is the only test that
 /// covers `deploy/config/ayane.toml.example`; R3's S2 caught the drift this
 /// now catches).
+///
+/// MUT:ayane-example-drift — re-adding the `[ayane.mail]` subsection reds
+/// this test with `UnknownKey { key: "ayane.mail.enabled" }` (R4 ran it).
 #[test]
 fn the_shipped_example_loads_cleanly() {
     let manifest = env!("CARGO_MANIFEST_DIR");
