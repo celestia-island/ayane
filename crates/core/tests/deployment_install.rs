@@ -24,11 +24,10 @@ fn an_installed_store_feeds_the_deployment_reader() {
 
     // The store is pointed at the file through `builder().file(..)` rather
     // than the env path: this binary does not need to mutate the process
-    // environment, and the workspace lint (unsafe_code = warn) is meant to
-    // see none anyway.
-    // comment-gate-ok: this line describes the test's own hygiene, not a
-    // behavior claim that needs a mutation — the behavior proof is the
-    // assert below (an installed store feeds value()).
+    // environment — comment-gate-ok: this describes the test's own setup
+    // hygiene, not a behavior claim; the behavior proof is the assert below
+    // (an installed store feeds value()), and the workspace lint
+    // (unsafe_code = warn) is meant to see no unsafe blocks anyway.
     let store = kirino_config::ConfigStore::builder()
         .schema(deployment::schema())
         .file(&path)
