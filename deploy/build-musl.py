@@ -108,6 +108,16 @@ def main() -> int:
     # mandatory for this lane — a build whose stamp is not the rev it was built
     # from would reintroduce the 2026-11-29 audit's finding (a banner that
     # predates the code the panel ships), so the check below pins it.
+    #
+    # The branch half must name the TRUNK the commit lives on, not whichever
+    # worktree branch happens to have it checked out: `--abbrev-ref HEAD`
+    # answers the WORKTREE's head (`hk520-release`), and the lane is routinely
+    # run inside a `wt_new.py` worktree even when the checked-out commit IS
+    # master's tip — baking `hk520-release:01545ab` into a binary whose commit
+    # is trunk (the 2026-11-30 rollout needed a manual checkout-master detour
+    # to avoid exactly that). A commit that is an ancestor of origin/master is
+    # trunk code and is stamped `master`; anything else keeps the worktree
+    # branch name — still an honest stamp for a genuinely non-trunk build.
     try:
         branch = subprocess.run(
             ["git", "rev-parse", "--abbrev-ref", "HEAD"],
@@ -117,6 +127,13 @@ def main() -> int:
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         branch = "unknown"
+    on_trunk = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", rev, "origin/master"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if on_trunk.returncode == 0:
+        branch = "master"
     # The stamp is the lane's whole point — a build from a tree where git
     # is broken (a container, an exported tarball) would bake
     # "unknown:unknown" and then pass its own assertion, shipping a binary
