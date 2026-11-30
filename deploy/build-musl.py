@@ -118,6 +118,12 @@ def main() -> int:
     # to avoid exactly that). A commit that is an ancestor of origin/master is
     # trunk code and is stamped `master`; anything else keeps the worktree
     # branch name — still an honest stamp for a genuinely non-trunk build.
+    # Trunk-claim resolution is HARD: rc 1 is git's "not an ancestor" (keep
+    # the branch name), but any other rc — no origin/master, no remote, a
+    # stale fetch — means the trunk claim could not be CHECKED, and this is
+    # the deploy lane: it refuses rather than guess (a clean clone of master
+    # with no fetch would otherwise stamp its own branch name into what is
+    # visibly trunk code).
     try:
         branch = subprocess.run(
             ["git", "rev-parse", "--abbrev-ref", "HEAD"],
@@ -134,6 +140,13 @@ def main() -> int:
     )
     if on_trunk.returncode == 0:
         branch = "master"
+    elif on_trunk.returncode not in (1,):
+        fail(
+            f"`git merge-base --is-ancestor {rev[:7]} origin/master` exited "
+            f"{on_trunk.returncode}: the trunk claim cannot be checked here. "
+            "Run `git fetch origin master` and retry — this lane stamps "
+            "trunk, it does not guess."
+        )
     # The stamp is the lane's whole point — a build from a tree where git
     # is broken (a container, an exported tarball) would bake
     # "unknown:unknown" and then pass its own assertion, shipping a binary
