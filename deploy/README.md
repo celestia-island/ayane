@@ -109,6 +109,11 @@ apply 之后要**重启一次**才会开始签名（日志里那条 warn 就是�
 **该形态没有计数器**：`admin.net.traffic` 显示为空（「没有对端」与「没有计数表」是同一张空表），
 所以同进程未开启邮件段时它同样是空的——这是计数的所在，不是故障。
 
+**分进程形态的日志过滤仍读 `AYANE_LOG`**（不回落到配置文件）：`ayane-smtpd` 不装配置 store，所以
+`ayane.toml` 里的 `[ayane] log = …` 只作用于 `ayane serve` 进程；要让分进程也换过滤，就同时设
+`AYANE_LOG`。这是该形态的固有边界（它不该被要求存在 `CELESTIA_CONFIG`），二进制自身的文档字符串
+也这么写。
+
 分进程形态的 submission 监听器要真校验凭据，需带 `--password-hashes <apply 渲染的 dovecot passwd>`：
 `ayane-smtpd` 已**没有**「放行所有登录」的开关（`--submission-authenticates` 已删除）。不带 hash 文件时，
 该监听器**收不进任何邮件**：没有可校验的口令，`AUTH` 一律 `535`，未认证的 `RCPT` 按 RFC 4954 §4 回
