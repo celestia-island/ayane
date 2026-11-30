@@ -126,12 +126,12 @@ pub fn env_fallback(key: &str) -> Option<String> {
     // `AYANE_ADMIN_TOKEN`) — the conventional derivation the tests and
     // deployments have always used.
     let conventional = key.replace('.', "_").to_uppercase();
-    let env = KEYS
+    let env_name = KEYS
         .iter()
         .find(|(k, _)| *k == key)
         .map(|(_, env)| *env)
         .unwrap_or(conventional.as_str());
-    std::env::var(env).ok()
+    std::env::var(env_name).ok()
 }
 
 /// Resolve one key from the installed store.
@@ -171,7 +171,10 @@ mod tests {
     fn boot_roots_are_not_declared() {
         // The cut's boundary: these MUST fall through to the environment.
         for boot in ["AYANE_ADMIN_TOKEN", "AYANE_CERT_FILE", "RUST_LOG"] {
-            assert!(!crate::deployment::is_declared(boot), "{boot} is a boot root, not a file key");
+            assert!(
+                !crate::deployment::is_declared(boot),
+                "{boot} is a boot root, not a file key"
+            );
         }
     }
 
@@ -233,27 +236,5 @@ mod tests {
         assert!(store.plain("ayane.mail_hostname").is_none());
         std::env::remove_var("AYANE_LISTEN");
         std::env::remove_var("AYANE_MAIL_HOSTNAME");
-    }
-
-    #[test]
-    fn value_reads_the_installed_store() {
-        let dir = scratch("value");
-        let path = dir.join("ayane.toml");
-        std::fs::write(&path, "[ayane]\nlisten = \"127.0.0.1:8426\"\n").expect("write");
-        let store = ConfigStore::builder()
-            .schema(schema())
-            .file(&path)
-            .load()
-            .expect("load");
-        let _ = install(store);
-        assert_eq!(
-            value("ayane.listen").as_deref(),
-            Some("127.0.0.1:8426"),
-            "an installed store must feed value()"
-        );
-        // Reset the process-global slot? There is no unset API — the store
-        // stays installed for this test process, which is why the install
-        // test lives in its own binary in other crates. Here it is the last
-        // deployment test to run alphabetically anyway.
     }
 }

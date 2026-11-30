@@ -35,13 +35,16 @@ python3 deploy/build-musl.py --install-to /opt/ayane/ayane-bin
 
 ## 1. 参数表
 
-所有参数经环境变量 / `.env`（0600）注入，真实值不进仓库。示例一律占位符。
+**部署参数已迁配置文件**（2026-11-30 家族裁决）：`ayane.listen` / `ayane.log` / `ayane.state_dir` /
+`ayane.compose_file` / `ayane.network_region` / `ayane.mail_*` 出自 `CELESTIA_CONFIG` 指向的 TOML
+（示例见 `deploy/config/ayane.toml.example`），下表的**对应环境变量名已退役**。凭据、TLS 路径与
+`RUST_LOG` 仍走环境变量 / `.env`（0600），真实值不进仓库，示例一律占位符。
 
 | 参数 | 示例 | 说明 |
 |---|---|---|
 | `AYANE_DOMAIN` | `example.com` | 主邮件域；多域用逗号分隔 |
 | `AYANE_HOSTNAME` | `mail.example.com` | 公网主机名，证书与 MX 指向它 |
-| `AYANE_LISTEN` | `127.0.0.1:3023` | 控制面 HTTP 监听（仅回环，前门由反向代理终结） |
+| config `ayane.listen` | `127.0.0.1:3023` | 控制面 HTTP 监听（仅回环，前门由反向代理终结） |
 | `AYANE_DATABASE_URL` | `postgres://ayane:<password>@db:5432/ayane` | 控制面唯一权威库 |
 | `AYANE_DB_PASSWORD` | `<password>` | 首次初始化用；之后只从 `.env` 读 |
 | `AYANE_CERT_MODE` | `volume` / `upload` / `acme` | `volume`：挂载既有证书；`upload`：手工上传；`acme`：内置申请 |
@@ -52,7 +55,7 @@ python3 deploy/build-musl.py --install-to /opt/ayane/ayane-bin
 | `AYANE_RELAY_USER` / `AYANE_RELAY_PASSWORD` | `<user>` / `<password>` | 中继凭据 |
 | `AYANE_BOOTSTRAP_ADMIN` | `admin@example.com` | 空实例首登账号（注册默认关闭，首登即管理员） |
 | `AYANE_QUARANTINE_ADDRESS` | `quarantine@example.com` | 隔离区收件地址 |
-| `AYANE_LOG` | `ayane=info` | `tracing` 过滤串 |
+| config `ayane.log` | `ayane=info` | `tracing` 过滤串 |
 
 ### 1.1 邮件面（同进程，默认关闭）
 

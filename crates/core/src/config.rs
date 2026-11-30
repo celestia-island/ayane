@@ -325,11 +325,7 @@ fn mail_from_env(
         DEFAULT_SPOOL_DIR,
     );
     mail.mail_root = path_or(lookup("ayane.mail_root"), state_dir, DEFAULT_MAIL_ROOT);
-    mail.state_path = path_or(
-        lookup("ayane.mail_state"),
-        state_dir,
-        "desired-state.json",
-    );
+    mail.state_path = path_or(lookup("ayane.mail_state"), state_dir, "desired-state.json");
     if let Some(raw) = lookup("ayane.mail_listeners") {
         // `;` separates listeners; `,` separates a listener's own options
         // (`cert=…,key=…`). The two are different punctuation because they are
@@ -360,8 +356,7 @@ fn mail_from_env(
     mail.rspamd_url = lookup("ayane.mail_rspamd_url")
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
-    mail.rspamd_password = lookup("ayane.mail_rspamd_password")
-        .filter(|value| !value.is_empty());
+    mail.rspamd_password = lookup("ayane.mail_rspamd_password").filter(|value| !value.is_empty());
     if let Some(url) = &mail.rspamd_url {
         // The syntax is refused here (start-up failure, not degraded:
         // this is a configuration error, the same class as `MailListen`),
@@ -519,11 +514,13 @@ mod tests {
         assert_eq!(mail.rspamd_timeout_ms, 5_000, "the default total timeout");
 
         std::env::set_var("AYANE_MAIL_RSPAMD_URL", "   ");
-        let mail = mail_from_env(Path::new("state"), &env_lookup).expect("blank is a value, not an error");
+        let mail =
+            mail_from_env(Path::new("state"), &env_lookup).expect("blank is a value, not an error");
         assert_eq!(mail.rspamd_url, None, "blank means the scan is off");
 
         std::env::set_var("AYANE_MAIL_RSPAMD_TIMEOUT_MS", "soon");
-        let err = mail_from_env(Path::new("state"), &env_lookup).expect_err("a bad number is refused");
+        let err =
+            mail_from_env(Path::new("state"), &env_lookup).expect_err("a bad number is refused");
         assert!(matches!(err, ConfigError::MailNumber { .. }), "{err:?}");
 
         std::env::remove_var("AYANE_MAIL_RSPAMD_URL");

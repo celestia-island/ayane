@@ -11,6 +11,7 @@ publish = true
 readme = "../../README.md"
 
 [dependencies]
+kirino-config = "^0.9"
 ayane-mail = { workspace = true }
 ayane-store = { workspace = true }
 ayane-proto = { workspace = true }
