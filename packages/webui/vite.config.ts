@@ -19,6 +19,22 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
  *  the revision it was made FROM explicitly. An unpinned build (a
  *  developer's local run) keeps stamping HEAD, which is right for output
  *  that is never committed. */
+/** True when HEAD is an ancestor of origin/master — i.e. the commit being
+ *  built IS trunk code. `git rev-parse --abbrev-ref HEAD` answers the
+ *  WORKTREE's branch name, so a build from a `wt_new.py` worktree checked
+ *  out on master would stamp the worktree branch (`hk520-release:`) into
+ *  output whose commit is master's tip. Trunk commits always stamp
+ *  `master`; a feature-branch tip is not on trunk yet and keeps its own
+ *  (honest) branch name. False when git is unavailable or refuses. */
+function onTrunk(): boolean {
+  try {
+    execSync("git merge-base --is-ancestor HEAD origin/master", { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function buildVersion(): string {
   const version = pkg.version ?? "0.0.0";
   const pinned = process.env.AYANE_BUILD_COMMIT?.trim();
@@ -26,7 +42,7 @@ function buildVersion(): string {
     return `${version} ${process.env.AYANE_BUILD_BRANCH?.trim() ?? "master"}:${pinned}`;
   }
   try {
-    const branch = execSync("git rev-parse --abbrev-ref HEAD", { encoding: "utf8" }).trim();
+    const branch = onTrunk() ? "master" : execSync("git rev-parse --abbrev-ref HEAD", { encoding: "utf8" }).trim();
     const hash = execSync("git rev-parse --short=7 HEAD", { encoding: "utf8" }).trim();
     return `${version} ${branch}:${hash}`;
   } catch {
