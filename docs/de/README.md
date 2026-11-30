@@ -16,13 +16,13 @@ description: "Der Maildienst von Celestia — eigener SMTP-Engine, ein Maildir-L
 <br />
 
 > **Status: im Betrieb.** Die Control Plane, das gerenderte Webmail und die Anmeldung über
-> Celestia ID laufen auf der Produktivumgebung (`mail.acgsyzx.me`). Die Mail-Engine ist
+> Celestia ID laufen in der Produktivumgebung. Die Mail-Engine ist
 > eigener Code dieses Repositories: `crates/smtpd` spricht SMTP ein- und ausgehend, prüft
 > SPF/DKIM/ARC/DMARC, stellt in Maildirs zu und verschickt Fremddomänen-Mail über MX mit
 > DKIM-Signatur. Das Webmail liest dieselben Maildirs direkt — es gibt keinen IMAP-Server
 > mehr im Stack und kein Dovecot zu konfigurieren.
 
-## Warum es das gibt
+## Was ayane ergänzt
 
 Selbst gehostete Mail ist auf der Ebene der *Engine* ein gelöstes Problem und auf der
 Ebene der *Organisation* ein ungelöstes: geteilte Postfächer, Catch-all mit Allow-/Deny-

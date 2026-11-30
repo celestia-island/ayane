@@ -15,12 +15,11 @@ description: "Celestia 自建的郵件服務——自寫 SMTP 引擎、maildir �
 
 <br />
 
-> **狀態：已上線。** 控制平面、渲染式 Webmail 與 Celestia ID 登入都已跑在生產
-> rig（`mail.acgsyzx.me`）上。郵件引擎是本倉自己的程式碼：`crates/smtpd` 收發 SMTP、
+> **狀態：已上線。** 控制平面、渲染式 Webmail 與 Celestia ID 登入都已跑在生產環境。郵件引擎是本倉自己的程式碼：`crates/smtpd` 收發 SMTP、
 > 驗證 SPF/DKIM/ARC/DMARC、投遞進 maildir，域外信件經 MX 帶 DKIM 簽章送出。
 > Webmail 直接讀同一棵 maildir——堆疊裡已經沒有 IMAP 伺服器，也沒有 Dovecot 要設定。
 
-## 為什麼要有這個專案
+## ayane 補的一層
 
 自架郵件在**引擎**層是已解決的問題，在**組織**層卻還沒：共用信箱、帶允許／拒絕
 策略的 catch-all、隔離區、安全渲染、一份營運者真的跟得下去的 DNS 精靈，以及一層

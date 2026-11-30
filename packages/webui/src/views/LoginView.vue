@@ -231,7 +231,7 @@ const channels = computed<HkLoginChannel[]>(() => {
       title: t("login.title"),
       subtitle: t("login.subtitle"),
       icon: undefined,
-      buttonLabel: providerLabel(row.key),
+      buttonLabel: row.key === "passkey" ? t("login.passkey") : providerLabel(row.key),
       // While a provider sign-in is starting, every provider tab rests.
       disabled: starting.value !== null,
     });
