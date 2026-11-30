@@ -359,7 +359,7 @@ async function saveDraft(): Promise<void> {
           v-for="(att, i) in attachments"
           :key="att.filename + i"
           closable
-          :close-label="t('compose.removeAttachment')"
+          :close-label="`${t('compose.removeAttachment')} — ${att.filename}`"
           @close="removeAttachment(i)"
         >
           <template #icon><Paperclip :size="12" /></template>
@@ -441,15 +441,21 @@ async function saveDraft(): Promise<void> {
    chain, the editor grows past the stage, and the card (an
    `overflow: hidden` box) scrolls silently to the caret with no bar and
    no way back. With the chain closed, the editor gets exactly the space
-   left over and both its panes scroll inside themselves. Its floor is
-   the editor's own body floor plus the toolbar, so the strip is the one
-   thing a short viewport gives up first. */
+   left over and both its panes scroll inside themselves. The floor below
+   is the editor's own body floor plus its toolbar; a stage too short for
+   fields + floor + actions would push the actions row under the card's
+   clip, so short viewports get a smaller floor instead. */
 .compose :deep(.hk-section-card),
 .compose :deep(.hk-card) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .compose :deep(.hk-card-body) { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .compose-fields { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }
 .compose-editor { display: flex; flex-direction: column; gap: 4px; flex: 1; min-height: 0; }
 .compose-editor :deep(.hk-md-editor) { flex: 1; min-height: 16rem; }
+/* Short stages (landscape phones, squashed windows): a smaller editor
+   floor keeps Send and its row inside the card instead of clipped. */
+@media (max-height: 700px) {
+  .compose-editor :deep(.hk-md-editor) { min-height: 7rem; }
+}
 .compose-editor-label { font-size: 0.8125rem; opacity: 0.85; }
 .compose-variant-hint { margin: -4px 0 0; font-size: 0.8125rem; }
 .compose-attachments { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }

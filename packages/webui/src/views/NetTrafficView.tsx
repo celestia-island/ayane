@@ -25,7 +25,7 @@ interface TrafficReport {
   outbound: OutboundPeer[];
 }
 
-/** The report window, newest first — the single-choice pill strip's
+/** The report windows, narrowest first — the single-choice pill strip's
  *  options. HkPillToggleGroup is multi-select by contract: this host
  *  keeps exactly ONE window in the set and a toggle replaces it. */
 const WINDOWS = [
@@ -93,7 +93,6 @@ export default defineComponent({
           {{
             actions: () => (
               <HkPillToggleGroup
-                class="ay-traffic-windows"
                 label={t("net.traffic.window")}
                 options={[...WINDOWS]}
                 selected={sinceSelected.value}
