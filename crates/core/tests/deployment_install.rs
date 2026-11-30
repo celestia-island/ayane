@@ -55,8 +55,7 @@ fn an_installed_store_feeds_the_deployment_reader() {
 #[test]
 fn the_shipped_example_loads_cleanly() {
     let manifest = env!("CARGO_MANIFEST_DIR");
-    let example = std::path::Path::new(manifest)
-        .join("../../deploy/config/ayane.toml.example");
+    let example = std::path::Path::new(manifest).join("../../deploy/config/ayane.toml.example");
     let store = kirino_config::ConfigStore::builder()
         .schema(deployment::schema())
         .file(&example)
@@ -66,8 +65,5 @@ fn the_shipped_example_loads_cleanly() {
         store.plain("ayane.listen").as_deref(),
         Some("127.0.0.1:3023")
     );
-    assert_eq!(
-        store.plain("ayane.mail_enabled").as_deref(),
-        Some("true")
-    );
+    assert_eq!(store.plain("ayane.mail_enabled").as_deref(), Some("true"));
 }
