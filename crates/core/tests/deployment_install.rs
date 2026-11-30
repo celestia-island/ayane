@@ -1,9 +1,10 @@
-//! The positive path: an installed store really feeds `value()`.
+//! Verifies the positive path: an installed store feeds `value()`.
 //!
 //! Separate binary on purpose — `deployment::install` writes a
-//! process-global `OnceLock`, so installing inside the unit-test process would
-//! occupy it permanently and make the "nothing installed" assumptions of the
-//! deployment unit tests depend on test ordering.
+//! process-global `OnceLock`, so it must only ever run where nothing else in
+//! the process depends on an empty store; installing inside the unit-test
+//! process would occupy it permanently and make the "nothing installed"
+//! assumptions of the deployment unit tests depend on test ordering.
 
 use ayane::deployment;
 
@@ -22,7 +23,7 @@ fn an_installed_store_feeds_the_deployment_reader() {
     .expect("write");
 
     // The store is pointed at the file through `builder().file(..)` rather
-    // than the env path: this binary has no reason to mutate the process
+    // than the env path: this binary does not need to mutate the process
     // environment, and the workspace lint (unsafe_code = warn) is meant to
     // see none anyway.
     let store = kirino_config::ConfigStore::builder()
@@ -48,9 +49,11 @@ fn an_installed_store_feeds_the_deployment_reader() {
     assert!(deployment::value("ayane.state_dir").is_none());
 }
 
-/// The shipped example must load cleanly — an operator who copies it
-/// verbatim gets a working server, not an exit 78. This is the only test
-/// that covers `deploy/config/ayane.toml.example` (R3's S2).
+/// The shipped example always loads cleanly — an operator who copies it
+/// verbatim always gets a working server, never an exit 78. When the file
+/// drifts out of the KEYS table this test reds (it is the only test that
+/// covers `deploy/config/ayane.toml.example`; R3's S2 caught the drift this
+/// now catches).
 #[test]
 fn the_shipped_example_loads_cleanly() {
     let manifest = env!("CARGO_MANIFEST_DIR");
@@ -59,7 +62,9 @@ fn the_shipped_example_loads_cleanly() {
         .schema(deployment::schema())
         .file(&example)
         .load()
-        .expect("the shipped example must be loadable by the deployment schema");
+        .expect(
+            "the shipped example always loads; a red here catches an example the schema refuses",
+        );
     assert_eq!(
         store.plain("ayane.listen").as_deref(),
         Some("127.0.0.1:3023")
