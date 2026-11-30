@@ -518,6 +518,7 @@ mod tests {
                     totp: None,
                     passkeys: Vec::new(),
                     admin: false,
+                    passkey_user_handle: None,
                 },
                 Account {
                     id: Uuid::nil(),
@@ -527,6 +528,7 @@ mod tests {
                     totp: None,
                     passkeys: Vec::new(),
                     admin: false,
+                    passkey_user_handle: None,
                 },
             ],
             aliases: vec![Alias {
@@ -850,6 +852,7 @@ mod tests {
                 totp: None,
                 passkeys: Vec::new(),
                 admin: false,
+                passkey_user_handle: None,
             });
         }
         state
@@ -1067,6 +1070,7 @@ mod tests {
                 totp: None,
                 passkeys: Vec::new(),
                 admin: false,
+                passkey_user_handle: None,
             }],
             ..variants_state(0b0001)
         };
@@ -1296,6 +1300,7 @@ mod tests {
             totp: None,
             passkeys: Vec::new(),
             admin: false,
+            passkey_user_handle: None,
         });
         state.aliases.push(Alias {
             source: addr("s.a@example.com"),

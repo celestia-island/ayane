@@ -43,7 +43,20 @@ interface AssertionOptionsResponse {
 /** The platform can run the ceremony at all: secure context plus the
  *  credentials API. A plain HTTP origin (no TLS) can never. */
 export function passkeySupported(): boolean {
-  return typeof window !== "undefined" && window.isSecureContext && !!navigator.credentials;
+  return typeof window !== "undefined" && window.isSecureContext === true && !!navigator.credentials;
+}
+
+/** The browser-side DOM categories, separated for the hosts' copy:
+ *  cancel (NotAllowed/Abort — the visitor backed out), unsupported
+ *  (Security/NotSupported — the platform refuses), and anything else. */
+export type PasskeyFailureKind = "cancelled" | "unsupported" | "error";
+
+export function classifyPasskeyFailure(err: unknown): PasskeyFailureKind {
+  if (err instanceof DOMException) {
+    if (err.name === "NotAllowedError" || err.name === "AbortError") return "cancelled";
+    if (err.name === "SecurityError" || err.name === "NotSupportedError") return "unsupported";
+  }
+  return "error";
 }
 
 /** The ceremony lifetime belongs to the browser: when a platform
@@ -70,9 +83,7 @@ async function createCredential(server: CreationOptionsResponse): Promise<Return
   const credential = await navigator.credentials
     .create({ publicKey })
     .catch((err: unknown) => {
-      throw err instanceof DOMException && err.name === "NotAllowedError"
-        ? new PasskeyCancelled()
-        : err;
+      throw classifyPasskeyFailure(err) === "cancelled" ? new PasskeyCancelled() : err;
     }) as PublicKeyCredential;
   return serializeRegistration(credential);
 }
@@ -89,9 +100,7 @@ async function getAssertion(
   const credential = await navigator.credentials
     .get({ publicKey })
     .catch((err: unknown) => {
-      throw err instanceof DOMException && err.name === "NotAllowedError"
-        ? new PasskeyCancelled()
-        : err;
+      throw classifyPasskeyFailure(err) === "cancelled" ? new PasskeyCancelled() : err;
     }) as PublicKeyCredential;
   return serializeAssertion(credential);
 }

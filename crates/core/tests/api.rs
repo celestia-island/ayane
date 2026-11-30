@@ -44,6 +44,7 @@ fn fixture(tag: &str, token: Option<&str>) -> Fixture {
         admin_token: token.map(str::to_owned),
         webauthn_rp_id: None,
         webauthn_origins: Vec::new(),
+        webauthn_rp_name: None,
         compose_file: root.join("docker-compose.yml"),
         cert_file: None,
         // The mail section is off in every control-plane test: the default

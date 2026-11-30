@@ -527,6 +527,12 @@ pub struct Account {
     /// Defaults empty for states stored before the field existed.
     #[serde(default)]
     pub passkeys: Vec<PasskeyCredential>,
+    /// The opaque WebAuthn user handle, base64url — minted once at the
+    /// first enrollment and stable after. Deliberately NOT the account
+    /// id: the handle ships to remote authenticators and sync vendors,
+    /// and the id is the key the state's identity graph hangs from.
+    #[serde(default)]
+    pub passkey_user_handle: Option<String>,
 }
 
 /// One enrolled WebAuthn credential (a passkey) — the PUBLIC half only:
@@ -776,6 +782,52 @@ impl DesiredState {
             }
         }
         for account in &self.accounts {
+            // A credential id is RP-WIDE: the same id under two accounts
+            // would make assertion resolution ambiguous.
+            {
+                let mut owners: std::collections::HashMap<&str, &Address> =
+                    std::collections::HashMap::new();
+                for account in &self.accounts {
+                    for passkey in &account.passkeys {
+                        if let Some(first) = owners.get(passkey.id.as_str()) {
+                            return Err(StateError::DuplicateAddress(format!(
+                                "passkey credential {} is enrolled on {} and {}",
+                                passkey.id, first, account.address
+                            )));
+                        }
+                        owners.insert(passkey.id.as_str(), &account.address);
+                    }
+                }
+            }
+            // Passkey halves are public but not free-form: a malformed
+            // id or COSE payload here would silently break every later
+            // ceremony, and a credential bound to two accounts would make
+            // sign-in resolution ambiguous.
+            if account.passkeys.len() > 1 {
+                let mut seen_credentials = std::collections::HashSet::new();
+                for passkey in &account.passkeys {
+                    if !seen_credentials.insert(passkey.id.as_str()) {
+                        return Err(StateError::DuplicateAddress(format!(
+                            "duplicate passkey credential id on {}: {}",
+                            account.address, passkey.id
+                        )));
+                    }
+                }
+            }
+            for passkey in &account.passkeys {
+                if passkey.id.is_empty() {
+                    return Err(StateError::DuplicateAddress(format!(
+                        "passkey credential id must not be empty on {}",
+                        account.address
+                    )));
+                }
+                if passkey.public_key_cose.is_empty() {
+                    return Err(StateError::DuplicateAddress(format!(
+                        "passkey COSE key must not be empty on {}: {}",
+                        account.address, passkey.id
+                    )));
+                }
+            }
             if !seen.contains(&format!("@{}", account.address.domain())) {
                 return Err(StateError::UnknownDomain(
                     account.address.domain().to_owned(),
@@ -999,6 +1051,7 @@ mod tests {
                 quota_bytes: 0,
                 totp: None,
                 passkeys: Vec::new(),
+                passkey_user_handle: None,
                 admin: false,
             }],
             aliases: vec![Alias {
@@ -1032,6 +1085,7 @@ mod tests {
             quota_bytes: 0,
             totp: None,
             passkeys: Vec::new(),
+            passkey_user_handle: None,
             admin: false,
         });
         assert!(matches!(

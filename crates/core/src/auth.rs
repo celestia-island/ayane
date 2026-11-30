@@ -2179,6 +2179,7 @@ mod tests {
                 totp: None,
                 passkeys: Vec::new(),
                 admin: index == 0,
+                passkey_user_handle: None,
             });
         }
         state.desired.validate().expect("valid state");

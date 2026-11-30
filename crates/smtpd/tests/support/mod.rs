@@ -75,6 +75,7 @@ pub fn fixture_state(catch_all: bool) -> DesiredState {
                 totp: None,
                 passkeys: Vec::new(),
                 admin: true,
+                passkey_user_handle: None,
             },
             Account {
                 id: Uuid::new_v4(),
@@ -84,6 +85,7 @@ pub fn fixture_state(catch_all: bool) -> DesiredState {
                 totp: None,
                 passkeys: Vec::new(),
                 admin: false,
+                passkey_user_handle: None,
             },
         ],
         aliases: vec![Alias {

@@ -186,6 +186,7 @@ mod tests {
                     quota_bytes: 0,
                     totp: None,
                     passkeys: Vec::new(),
+                    passkey_user_handle: None,
                     admin: false,
                 },
                 Account {
@@ -195,6 +196,7 @@ mod tests {
                     quota_bytes: 0,
                     totp: None,
                     passkeys: Vec::new(),
+                    passkey_user_handle: None,
                     admin: false,
                 },
             ],

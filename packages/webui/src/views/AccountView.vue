@@ -22,6 +22,7 @@ import {
   deletePasskey,
   listPasskeys,
   PasskeyCancelled,
+  passkeySupported as passkeySupportedCheck,
   registerPasskey,
   renamePasskey,
 } from "../utils/passkey";
@@ -218,11 +219,13 @@ async function disableTotp(): Promise<void> {
 
 const passkeys = ref<PasskeyEntry[]>([]);
 const passkeyReady = ref(false);
+/** The platform can run the ceremony: secure context + credentials API. */
+const passkeyPlatformOk = passkeySupportedCheck();
 const passkeyBusy = ref(false);
 const passkeyError = ref("");
 /** The enrolment editor: a device label, then the browser ceremony. */
 const passkeyEnrolling = ref(false);
-const passkeyName = ref("");
+const passkeyAddName = ref("");
 /** The rename editor's key: which credential is being relabelled. */
 const passkeyRenaming = ref<string | null>(null);
 const passkeyNewName = ref("");
@@ -252,12 +255,12 @@ async function loadPasskeys(): Promise<void> {
 
 async function enrollPasskey(): Promise<void> {
   passkeyError.value = "";
-  const name = passkeyName.value.trim() || t("account.passkeyDefaultName");
+  const name = passkeyAddName.value.trim() || t("account.passkeyDefaultName");
   passkeyBusy.value = true;
   try {
     await registerPasskey(name);
     passkeyEnrolling.value = false;
-    passkeyName.value = "";
+    passkeyAddName.value = "";
     toastSuccess(t("account.passkeyEnrolled"));
     await loadPasskeys();
   } catch (err) {
@@ -504,7 +507,7 @@ onMounted(async () => {
             variant="ghost"
             size="sm"
             :disabled="!canChange"
-            @click="passwordOpen = !passwordOpen"
+            @click="passwordOpen ? ((passwordOpen = false), (currentPassword = ''), (newPassword = ''), (confirmPassword = ''), (passwordError = '')) : openPasswordModal()"
           >
             {{ passwordOpen ? t("account.editorCollapse") : t("account.change") }}
           </HkButton>
@@ -522,6 +525,7 @@ onMounted(async () => {
             v-model="newPassword"
             type="password"
             :label="t('account.newPassword')"
+            :hint="t('account.passwordShort')"
             autocomplete="new-password"
           />
           <HkInput
@@ -567,10 +571,19 @@ onMounted(async () => {
             <span class="ay-security-hint">{{ t("account.totpSecretLabel") }}</span>
             <code class="ay-totp-secret-code">{{ totpSecret }}</code>
           </div>
-          <HkInput v-model="totpCode" inputmode="numeric" :label="t('account.totpCode')" />
+          <HkInput
+            v-model="totpCode"
+            inputmode="numeric"
+            :label="t('account.totpCodeLabel')"
+          />
           <div v-if="totpError" class="ay-security-editor-error">{{ totpError }}</div>
           <div class="ay-security-editor-actions">
-            <HkButton variant="primary" :loading="totpBusy" @click="enableTotp">
+            <HkButton
+              variant="primary"
+              :loading="totpBusy"
+              :disabled="!totpSecret || totpCode.trim().length !== 6"
+              @click="enableTotp"
+            >
               {{ t("account.totpEnable") }}
             </HkButton>
           </div>
@@ -597,7 +610,7 @@ onMounted(async () => {
          Offered only where the deployment configured a relying party:
          the card hides entirely otherwise, the same posture the login
          page takes. -->
-    <HkSectionCard v-if="passkeyReady" :title="t('account.passkeyTitle')" :icon="Usb" padded>
+    <HkSectionCard v-if="passkeyReady && passkeyPlatformOk" :title="t('account.passkeyTitle')" :icon="Usb" padded>
       <p class="muted ay-linked-hint">{{ t("account.passkeyHint") }}</p>
       <div v-if="passkeyError" class="ay-security-editor-error">{{ passkeyError }}</div>
       <ul class="ay-passkey-list">
@@ -639,7 +652,7 @@ onMounted(async () => {
       <!-- Enrolment: the ceremony is the browser's; the label is typed
            here, the authenticator does the rest. -->
       <div class="ay-security-editor">
-        <HkInput v-model="passkeyName" :label="t('account.passkeyName')" :hint="t('account.passkeyNameHint')" />
+        <HkInput v-model="passkeyAddName" :label="t('account.passkeyName')" :hint="t('account.passkeyNameHint')" />
         <div class="ay-security-editor-actions">
           <HkButton variant="primary" :loading="passkeyBusy" :disabled="!canChange" @click="enrollPasskey">
             {{ t("account.passkeyAdd") }}

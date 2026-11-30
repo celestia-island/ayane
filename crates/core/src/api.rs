@@ -284,6 +284,13 @@ pub async fn put_state_impl(app: &AppState, body: PutState) -> Result<PutStateAc
         .iter()
         .map(|account| (account.address.as_str(), &account.passkeys))
         .collect();
+    // The opaque WebAuthn user handle inherits the same way (it is
+    // minted at the first enrollment and stable after).
+    let existing_handles: HashMap<&str, &Option<String>> = keep
+        .accounts
+        .iter()
+        .map(|account| (account.address.as_str(), &account.passkey_user_handle))
+        .collect();
     let existing_shared: HashMap<&str, (Uuid, &Vec<Uuid>)> = keep
         .shared
         .iter()
@@ -335,6 +342,9 @@ pub async fn put_state_impl(app: &AppState, body: PutState) -> Result<PutStateAc
                 .get(account.address.as_str())
                 .map(|list| (*list).clone())
                 .unwrap_or_default(),
+            passkey_user_handle: existing_handles
+                .get(account.address.as_str())
+                .and_then(|handle| (*handle).clone()),
         });
     }
 

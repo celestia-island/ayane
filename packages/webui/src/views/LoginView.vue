@@ -18,7 +18,7 @@ import { oauthErrorKey, t } from "../lib/i18n";
 import { toastError, toastSuccess } from "../lib/toast";
 
 import { RpcError, rpc, setSessionToken } from "../lib/rpc";
-import { startPasskeyLogin } from "../utils/passkey";
+import { PasskeyCancelled, passkeySupported, startPasskeyLogin } from "../utils/passkey";
 
 import logoUrl from "../res/ayane.webp";
 
@@ -173,7 +173,7 @@ const channels = computed<HkLoginChannel[]>(() => {
   // The passkey channel is host-offered first, then hidden after three
   // failed ceremonies on this visit: a broken platform provider must not
   // wedge the visitor out of the password tab.
-  const passkey = !passkeyDisabled.value && plan.channels.some((entry) => entry.key === "passkey")
+  const passkey = !passkeyDisabled.value && passkeySupported() && plan.channels.some((entry) => entry.key === "passkey")
     ? [{
         key: "passkey",
         mode: "sso" as const,
@@ -314,15 +314,21 @@ async function startPasskey(): Promise<void> {
   try {
     const result = await startPasskeyLogin();
     setSessionToken(result.token);
+    // The identity the shell shows must be THIS account's, not whatever
+    // a previous login left in localStorage.
+    remember(result.address, "");
     toastSuccess(t("login.passkeyWelcome"));
-    await router.push(returnTo.value || "/inbox");
+    await router.push(landingPath());
   } catch (err) {
     passkeyFailures.value += 1;
-    // The ceremony's failures share one voice (chest's policy): never
-    // tell the visitor WHICH step failed.
+    if (err instanceof PasskeyCancelled) {
+      // A cancel is the visitor's own choice: no strike, no toast.
+      return;
+    }
+    // A cancel is the visitor's own choice (handled above); everything
+    // else shares one voice — never WHICH step failed.
     toastError(t("login.passkeyFailed"));
     if (passkeyFailures.value >= 3) {
-      // Three strikes on this visit: the channel hides, password stays.
       passkeyDisabled.value = true;
     }
   } finally {

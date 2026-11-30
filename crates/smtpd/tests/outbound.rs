@@ -68,6 +68,7 @@ fn listener_state() -> DesiredState {
         totp: None,
         passkeys: Vec::new(),
         admin: false,
+        passkey_user_handle: None,
     });
     state
 }
@@ -237,6 +238,7 @@ async fn a_message_for_a_remote_domain_lands_in_that_hosts_maildir() {
             totp: None,
             passkeys: Vec::new(),
             admin: false,
+            passkey_user_handle: None,
         }];
         state.aliases.clear();
         state.shared.clear();

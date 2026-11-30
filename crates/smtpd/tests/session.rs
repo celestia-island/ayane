@@ -44,6 +44,7 @@ fn state() -> DesiredState {
             totp: None,
             passkeys: Vec::new(),
             admin: false,
+            passkey_user_handle: None,
         }],
         aliases: vec![Alias {
             source: addr("sales@example.com"),

@@ -123,6 +123,7 @@ fn fixture_with(tag: &str, google: bool) -> Fixture {
         quota_bytes: 0,
         totp: None,
         passkeys: Vec::new(),
+        passkey_user_handle: None,
         admin,
     };
     let alice = mk("alice@example.test", true);
@@ -153,6 +154,7 @@ fn fixture_with(tag: &str, google: bool) -> Fixture {
     let config = ayane::config::Config {
         webauthn_rp_id: None,
         webauthn_origins: Vec::new(),
+        webauthn_rp_name: None,
         listen: "127.0.0.1:3023".parse().expect("listen"),
         log_filter: String::new(),
         state_dir: root.join("state"),

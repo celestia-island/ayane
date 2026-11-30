@@ -20,8 +20,9 @@
 //!   registration and at sign-in (chest P94): a credential the
 //!   authenticator did not user-verify is rejected.
 //!
-//! Configuration (no hardcoded domains): `AYANE_WEBAUTHN_RP_ID` plus
-//! `AYANE_WEBAUTHN_ORIGINS` (comma-separated). Unset ⇒ every passkey RPC
+//! Configuration (no hardcoded domains): config keys `ayane.webauthn_rp_id`
+//! and `ayane.webauthn_origins` (env fallbacks `AYANE_WEBAUTHN_RP_ID` /
+//! `AYANE_WEBAUTHN_ORIGINS`). Unset ⇒ every passkey RPC
 //! answers `Passkey.NotConfigured`; the login page reads the flag from
 //! `session.loginPolicy` and simply offers no passkey entry.
 
@@ -66,6 +67,10 @@ pub fn with_passkey_entry(app: &AppState, policy: &mut kirino::auth::mode::Login
         .push(kirino::auth::mode::LoginMethodDescriptor::Passkey {
             id: "passkey".to_owned(),
             label: "passkey".to_owned(),
+            // The descriptor REQUIRES an href (kirino's shape): this
+            // names where a hypothetical HTTP ceremony would start. The
+            // webui intercepts the channel and runs the WS RPC instead —
+            // nothing navigates here.
             href: "/api/auth/passkey/login".to_owned(),
             icon: None,
         });
@@ -73,12 +78,33 @@ pub fn with_passkey_entry(app: &AppState, policy: &mut kirino::auth::mode::Login
 
 fn ceremony_config(app: &AppState) -> Option<(String, Vec<String>)> {
     let rp_id = app.config.webauthn_rp_id.clone()?;
-    let origins = if app.config.webauthn_origins.is_empty() {
+    let mut origins = if app.config.webauthn_origins.is_empty() {
         vec![format!("https://{rp_id}")]
     } else {
         app.config.webauthn_origins.clone()
     };
+    // An origin whose HOST is not the RP id (or a subdomain of it) can
+    // never pass a real ceremony anyway — its clientData fails the origin
+    // allowlist while authData carries the RP id hash — so drop it here
+    // and keep the configuration self-consistent. No surviving origin
+    // means the RP id cannot anchor anything: not offered.
+    origins.retain(|origin| {
+        origin_host(origin)
+            .is_some_and(|host| host == rp_id || host.ends_with(&format!(".{rp_id}")))
+    });
+    if origins.is_empty() {
+        return None;
+    }
     Some((rp_id, origins))
+}
+
+/// The host of a `scheme://host[:port][/…]` string, lowercased. `None`
+/// when the string is not that shape.
+fn origin_host(origin: &str) -> Option<String> {
+    let rest = origin.split_once("://")?.1;
+    let authority = rest.split('/').next()?;
+    let host = authority.split(':').next()?.trim().to_ascii_lowercase();
+    (!host.is_empty()).then_some(host)
 }
 
 fn not_configured() -> AppError {
@@ -169,6 +195,38 @@ pub async fn account_options(
         return Err(not_configured());
     };
     let account = own_account(app, &session)?;
+    // The stable user handle, minted once per account and opaque: it
+    // ships to remote authenticators (and their sync vendors), so it is
+    // NOT the account id — that id keys the state's identity graph and
+    // must not become guessable from browser data.
+    let handle = match &account.passkey_user_handle {
+        Some(existing) => existing.clone(),
+        None => {
+            let minted = wa::base64url_encode(&{
+                let mut raw = [0u8; 16];
+                getrandom::fill(&mut raw).map_err(|_| invalid())?;
+                raw
+            });
+            let mut winner = minted.clone();
+            update_state(app, &mut |stored| {
+                let account = stored
+                    .desired
+                    .accounts
+                    .iter_mut()
+                    .find(|account| account.address == session.address)
+                    .ok_or_else(|| AppError::new("Account.NotFound", "no such account"))?;
+                // A concurrent ceremony may have won the mint: whatever
+                // the state now carries is THE handle — this request
+                // adopts it (its own candidate is dropped, never stored).
+                match &account.passkey_user_handle {
+                    Some(won) => winner = won.clone(),
+                    None => account.passkey_user_handle = Some(minted.clone()),
+                }
+                Ok(json!({ "handle": true }))
+            })?;
+            winner
+        }
+    };
     let store = wa::WebAuthnChallengeStore::shared().await;
     let challenge = store
         .issue(
@@ -178,11 +236,9 @@ pub async fn account_options(
         .await
         .map_err(|_| not_configured())?;
     Ok(json!({
-        "rp_name": "ayane",
+        "rp_name": app.config.webauthn_rp_name.clone().unwrap_or_else(|| "ayane".to_owned()),
         "rp_id": rp_id,
-        // The stable user handle: the account's own id, so a passkey
-        // survives address spelling changes and re-issues.
-        "user_id_b64": wa::base64url_encode(account.id.as_bytes()),
+        "user_id_b64": handle,
         "username": account.address.as_str(),
         "display_name": account.display_name,
         "challenge_b64": challenge,
@@ -510,20 +566,25 @@ pub async fn session_assert(
         .map_err(|e| AppError::new("Admin.StoreFailed", e.to_string()))?;
     // The owner is resolved ONLY through an enrolled credential row; the
     // assertion is then verified against THAT row's values, never against
-    // a userHandle-supplied record.
-    let enrolled = stored
+    // a userHandle-supplied record. A credential id bound to two accounts
+    // makes resolution ambiguous and is refused outright (validate()
+    // guards the write path; the assertion defends it too).
+    let candidates: Vec<_> = stored
         .desired
         .accounts
         .iter()
-        .find_map(|account| {
+        .filter_map(|account| {
             account
                 .passkeys
                 .iter()
                 .find(|passkey| passkey.id == response_id)
                 .map(|passkey| (account, passkey))
         })
-        .ok_or_else(invalid)?;
-    let (owner, passkey) = enrolled;
+        .collect();
+    if candidates.len() != 1 {
+        return Err(invalid());
+    }
+    let (owner, passkey) = candidates[0];
     let stored_cose = wa::base64url_decode(&passkey.public_key_cose).map_err(|_| invalid())?;
     let stored_id = wa::base64url_decode(&passkey.id).map_err(|_| invalid())?;
     let response_id_bytes = wa::base64url_decode(&response_id).map_err(|_| invalid())?;
@@ -558,6 +619,13 @@ pub async fn session_assert(
             .iter_mut()
             .find(|passkey| passkey.id == response_id)
             .ok_or_else(invalid)?;
+        // Compare-and-set against the row as it is NOW: a concurrent
+        // login for the same credential may have already advanced the
+        // counter past this assertion's — writing ours back would LOWER
+        // it and reopen replay until the count caught up again.
+        if new_counter <= passkey.sign_counter {
+            return Err(invalid());
+        }
         passkey.sign_counter = new_counter;
         stored
             .desired

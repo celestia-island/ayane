@@ -74,6 +74,7 @@ impl Fixture {
                     totp: None,
                     passkeys: Vec::new(),
                     admin: false,
+                    passkey_user_handle: None,
                 }],
                 ..Default::default()
             },
@@ -125,6 +126,7 @@ impl Fixture {
             admin_token: None,
             webauthn_rp_id: None,
             webauthn_origins: Vec::new(),
+            webauthn_rp_name: None,
             compose_file: self.root.join("docker-compose.yml"),
             cert_file: None,
             mail,
@@ -1851,6 +1853,7 @@ fn snapshot_for(selector: Option<&str>) -> ayane_proto::DesiredState {
             totp: None,
             passkeys: Vec::new(),
             admin: false,
+            passkey_user_handle: None,
         }],
         ..Default::default()
     }
