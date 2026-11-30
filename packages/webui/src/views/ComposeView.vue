@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { FileDown, Files, Paperclip, Send, X } from "lucide-vue-next";
+import { FileDown, Files, Paperclip, Send } from "lucide-vue-next";
 import { useRoute, useRouter } from "vue-router";
 
 import {
@@ -10,7 +10,9 @@ import {
   HkMenu,
   HkModal,
   HkSectionCard,
+  HkTag,
   HkTagInput,
+  type HkMarkdownEditorView,
   type HkMenuItem,
   type HkTagOption,
 } from "@celestia-island/hikari";
@@ -85,8 +87,10 @@ const to = ref<string[]>([]);
 const contacts = ref<{ address: string; name?: string }[]>([]);
 const subject = ref("");
 const body = ref("");
-/** markdown | plain — the editor's own segmented control flips this. */
-const bodyMode = ref<"markdown" | "plain">("markdown");
+/** Which panes the editor shows — the editor's own segmented control
+ *  flips this. The mail itself is always sent rendered: the raw text is
+ *  the plain alternative, its rendering the HTML part. */
+const bodyView = ref<HkMarkdownEditorView>("both");
 const busy = ref(false);
 const savingDraft = ref(false);
 /** The draft being edited (send retires it; a plain send passes nothing). */
@@ -253,7 +257,7 @@ async function send(): Promise<void> {
       to: to.value,
       subject: subject.value,
       body: body.value,
-      format: bodyMode.value === "markdown" ? "markdown" : "text",
+      format: "markdown",
       ...(from.value ? { from: from.value } : {}),
       ...identityParams(),
       ...(draftUid.value ? { draftUid: draftUid.value } : {}),
@@ -343,9 +347,7 @@ async function saveDraft(): Promise<void> {
           <span class="compose-editor-label">{{ t("compose.body") }}</span>
           <HkMarkdownEditor
             v-model="body"
-            v-model:mode="bodyMode"
-            :label="t('compose.body')"
-            view="split"
+            v-model:view="bodyView"
             @image-drop="onEditorImage"
           />
         </div>
@@ -353,13 +355,16 @@ async function saveDraft(): Promise<void> {
 
       <div v-if="attachments.length" class="compose-attachments">
         <span class="muted">{{ t("compose.attachments") }}:</span>
-        <span v-for="(att, i) in attachments" :key="att.filename + i" class="compose-attachment">
-          <Paperclip :size="12" />
+        <HkTag
+          v-for="(att, i) in attachments"
+          :key="att.filename + i"
+          closable
+          :close-label="t('compose.removeAttachment')"
+          @close="removeAttachment(i)"
+        >
+          <template #icon><Paperclip :size="12" /></template>
           {{ att.filename }}
-          <button class="compose-attachment-x" type="button" @click="removeAttachment(i)">
-            <X :size="12" />
-          </button>
-        </span>
+        </HkTag>
       </div>
 
       <div class="compose-actions">
@@ -428,23 +433,26 @@ async function saveDraft(): Promise<void> {
   overflow: hidden;
 }
 /* The composer owns the page: a shipped sheet fills the viewport rather
-   than floating as a centred card with dead space under it. */
+   than floating as a centred card with dead space under it — and EVERY
+   column-flex link in the chain carries `min-height: 0`. A flex item's
+   automatic minimum is its content height, and the one content that
+   grows without bound is the editor's rendered preview: left automatic
+   anywhere from the section down, that height propagates up the whole
+   chain, the editor grows past the stage, and the card (an
+   `overflow: hidden` box) scrolls silently to the caret with no bar and
+   no way back. With the chain closed, the editor gets exactly the space
+   left over and both its panes scroll inside themselves. Its floor is
+   the editor's own body floor plus the toolbar, so the strip is the one
+   thing a short viewport gives up first. */
 .compose :deep(.hk-section-card),
-.compose :deep(.hk-card) { flex: 1; display: flex; flex-direction: column; }
-.compose :deep(.hk-card-body), .compose :deep(.hk-section-card-body) { flex: 1; display: flex; flex-direction: column; }
-.compose-fields { display: flex; flex-direction: column; gap: 10px; flex: 1; }
+.compose :deep(.hk-card) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.compose :deep(.hk-card-body) { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.compose-fields { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }
 .compose-editor { display: flex; flex-direction: column; gap: 4px; flex: 1; min-height: 0; }
-.compose-editor :deep(.hk-md-editor) { flex: 1; min-height: 18rem; }
+.compose-editor :deep(.hk-md-editor) { flex: 1; min-height: 16rem; }
 .compose-editor-label { font-size: 0.8125rem; opacity: 0.85; }
 .compose-variant-hint { margin: -4px 0 0; font-size: 0.8125rem; }
 .compose-attachments { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
-.compose-attachment {
-  display: inline-flex; align-items: center; gap: 4px;
-  font-size: 0.8rem; padding: 2px 8px; border-radius: 999px;
-  background: rgb(var(--color-surface)); border: 1px solid rgb(var(--color-border) / 60%);
-}
-.compose-attachment-x { border: 0; background: none; cursor: pointer; display: inline-flex; padding: 0; color: inherit; opacity: 0.6; }
-.compose-attachment-x:hover { opacity: 1; }
 .compose-actions { display: flex; gap: 10px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
 .compose-attach input { display: none; }
 .compose-tpl-form { display: flex; flex-direction: column; gap: 12px; }

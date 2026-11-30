@@ -1,7 +1,7 @@
 import { computed, defineComponent, onMounted, ref } from "vue";
 import { ArrowDownLeft, ArrowUpRight } from "lucide-vue-next";
 
-import { HkAdminTablePage } from "@celestia-island/hikari";
+import { HkAdminTablePage, HkPillToggleGroup } from "@celestia-island/hikari";
 
 import { rpc } from "../lib/rpc";
 import { t } from "../lib/i18n";
@@ -25,11 +25,15 @@ interface TrafficReport {
   outbound: OutboundPeer[];
 }
 
+/** The report window, newest first — the single-choice pill strip's
+ *  options. HkPillToggleGroup is multi-select by contract: this host
+ *  keeps exactly ONE window in the set and a toggle replaces it. */
 const WINDOWS = [
-  { key: "24h", label: "24h" },
-  { key: "72h", label: "72h" },
-  { key: "168h", label: "7d" },
+  { value: "24h", label: "24h" },
+  { value: "72h", label: "72h" },
+  { value: "168h", label: "7d" },
 ] as const;
+const DEFAULT_WINDOW = "72h";
 
 /** 流量统计：谁来访问过我们（inbound connect），我们往谁发（outbound relay）。 */
 export default defineComponent({
@@ -38,7 +42,13 @@ export default defineComponent({
     const report = ref<TrafficReport>({ inbound: [], outbound: [] });
     const loading = ref(true);
     const error = ref<string | undefined>(undefined);
-    const since = ref<string>("72h");
+    const since = ref<string>(DEFAULT_WINDOW);
+    const sinceSelected = computed(() => new Set<string>([since.value]));
+    function onWindowToggle(value: string): void {
+      if (since.value === value) return;
+      since.value = value;
+      void load();
+    }
 
     async function load(): Promise<void> {
       loading.value = true;
@@ -82,23 +92,13 @@ export default defineComponent({
         >
           {{
             actions: () => (
-              <div class="ay-traffic-windows">
-                {WINDOWS.map((w) => (
-                  <button
-                    key={w.key}
-                    class={{
-                      "ay-traffic-window": true,
-                      "ay-traffic-window-active": since.value === w.key,
-                    }}
-                    onClick={() => {
-                      since.value = w.key;
-                      void load();
-                    }}
-                  >
-                    {w.label}
-                  </button>
-                ))}
-              </div>
+              <HkPillToggleGroup
+                class="ay-traffic-windows"
+                label={t("net.traffic.window")}
+                options={[...WINDOWS]}
+                selected={sinceSelected.value}
+                onToggle={onWindowToggle}
+              />
             ),
           }}
         </HkAdminTablePage>

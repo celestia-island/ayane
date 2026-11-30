@@ -9,6 +9,7 @@ import {
   HkButton,
   HkConfirmDialog,
   HkIconChip,
+  HkIconButton,
   HkInput,
   HkModal,
   HkPageHeader,
@@ -335,15 +336,21 @@ onMounted(async () => {
       <div class="ay-identity">
         <div class="ay-identity-avatar">
           <HkAvatar :src="avatarUrl || undefined" :name="who?.display_name || '?'" size="lg" />
-          <button
-            type="button"
-            class="ay-identity-camera"
-            :aria-label="t('account.uploadAvatar')"
-            :disabled="avatarBusy"
-            @click="avatarInput?.click()"
-          >
-            <Camera :size="13" />
-          </button>
+          <!-- The family's icon button (secondary: the solid surface
+               step, legible over any avatar) riding the avatar's corner
+               through the wrapper's absolute slot — the same control the
+               actions column names the upload with, in chrome form. -->
+          <span class="ay-identity-camera">
+            <HkIconButton
+              :size="24"
+              variant="secondary"
+              :aria-label="t('account.uploadAvatar')"
+              :disabled="avatarBusy"
+              @click="avatarInput?.click()"
+            >
+              <Camera :size="13" />
+            </HkIconButton>
+          </span>
           <input
             ref="avatarInput"
             type="file"
@@ -563,14 +570,12 @@ onMounted(async () => {
 
 .ay-identity { display: flex; align-items: center; gap: 16px; }
 .ay-identity-avatar { position: relative; flex-shrink: 0; }
-.ay-identity-camera {
-  position: absolute; bottom: -4px; right: -4px;
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 28px; height: 28px; border-radius: 50%;
-  border: 1px solid rgb(var(--color-border));
-  background: rgb(var(--color-surface));
-  cursor: pointer;
-}
+/* The corner slot only positions: the look is HkIconButton's (its
+   secondary variant is the solid surface that keeps the glyph legible
+   over any avatar); the round shape is the one avatar-affordance
+   tweak, read off the theme's own radius token. */
+.ay-identity-camera { position: absolute; bottom: -6px; right: -6px; display: inline-flex; }
+.ay-identity-camera :deep(.hk-icon-button) { border-radius: var(--radius-full, 999px); }
 .ay-identity-meta { min-width: 0; flex: 1; }
 .ay-identity-name { display: flex; align-items: center; gap: 8px; }
 .ay-identity-display { font-weight: 600; }
