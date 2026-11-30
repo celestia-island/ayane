@@ -48,3 +48,26 @@ fn an_installed_store_feeds_the_deployment_reader() {
     // An unset declared key stays None (the Config default applies).
     assert!(deployment::value("ayane.state_dir").is_none());
 }
+
+/// The shipped example must load cleanly — an operator who copies it
+/// verbatim gets a working server, not an exit 78. This is the only test
+/// that covers `deploy/config/ayane.toml.example` (R3's S2).
+#[test]
+fn the_shipped_example_loads_cleanly() {
+    let manifest = env!("CARGO_MANIFEST_DIR");
+    let example = std::path::Path::new(manifest)
+        .join("../../deploy/config/ayane.toml.example");
+    let store = kirino_config::ConfigStore::builder()
+        .schema(deployment::schema())
+        .file(&example)
+        .load()
+        .expect("the shipped example must be loadable by the deployment schema");
+    assert_eq!(
+        store.plain("ayane.listen").as_deref(),
+        Some("127.0.0.1:3023")
+    );
+    assert_eq!(
+        store.plain("ayane.mail_enabled").as_deref(),
+        Some("true")
+    );
+}

@@ -11,11 +11,11 @@ state_dir = "/var/lib/ayane"
 # compose_file = "/etc/ayane/docker-compose.yml"
 # network_region = "cn"
 
-[ayane.mail]
-enabled = "true"
-hostname = "mail.example.test"
-spool_root = "/var/lib/ayane/spool"
+# Mail section — all FLAT keys (not a [ayane.mail] subsection):
+mail_enabled = "true"
+mail_hostname = "mail.example.test"
+mail_spool_root = "/var/lib/ayane/spool"
 mail_root = "/var/lib/ayane/mail"
-# listeners = "inbound@0.0.0.0:25;submission@0.0.0.0:587"
-# outbound = "true"
+# mail_listeners = "inbound@0.0.0.0:25;submission@0.0.0.0:587"
+# mail_outbound = "true"
 # rspamd_url = "http://rspamd:11333/scan"
