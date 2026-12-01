@@ -269,6 +269,22 @@ pub async fn dispatch(
             Ok(()) => wrap_result(set_account_admin(app, &params)),
             Err(e) => RpcOutcome::App(e),
         },
+        "admin.accounts.create" => match require_admin(app, sessions, ctx, &params) {
+            Ok(()) => wrap_result(account_create(app, &params).await),
+            Err(e) => RpcOutcome::App(e),
+        },
+        "admin.accounts.setPassword" => match require_admin(app, sessions, ctx, &params) {
+            Ok(()) => wrap_result(account_set_password(app, &params).await),
+            Err(e) => RpcOutcome::App(e),
+        },
+        "admin.domains.put" => match require_admin(app, sessions, ctx, &params) {
+            Ok(()) => wrap_result(domain_put(app, &params).await),
+            Err(e) => RpcOutcome::App(e),
+        },
+        "admin.domains.delete" => match require_admin(app, sessions, ctx, &params) {
+            Ok(()) => wrap_result(domain_delete(app, &params).await),
+            Err(e) => RpcOutcome::App(e),
+        },
         // The signed-in account's own security surfaces. All four are
         // gated on the mailbox being unlocked (a provider-minted session
         // owes its password before it can change any way in) — the same
@@ -1932,6 +1948,231 @@ fn set_account_admin(app: &AppState, params: &Value) -> Result<Value, AppError> 
             .map_err(|e| AppError::new("Admin.StateRejected", e.to_string()))?;
         Ok(json!({ "saved": true, "address": address.as_str(), "admin": admin }))
     })
+}
+
+// ── the accounts/domains slice writes the 用户管理 page's windows submit ──
+//
+// Four narrow channels, one shape each (`update_state` + apply in the same
+// handler): the panel's create/edit windows write one entity and hand the
+// engine its reload in the SAME round trip, so "提交即生效" is the contract
+// rather than a hope. Nothing here replaces a whole state snapshot — that
+// channel (and its mandatory per-account passwords) is exactly what these
+// windows retire. The DKIM signing config is deliberately unreachable from
+// every one of them: it is a credential-bearing field the JSON era could
+// silently destroy, and key management is not a table row's business.
+
+/// The password rule the self-service change enforces (`next.len() < 8`),
+/// applied to everything an admin mints too.
+fn admin_password_of(params: &Value) -> Result<String, AppError> {
+    let password = required(params, "password")?;
+    if password.len() < 8 {
+        return Err(AppError::new(
+            "Account.WeakPassword",
+            "the password must be at least 8 characters",
+        ));
+    }
+    ayane_store::password::hash_password(&password)
+        .map_err(|e| AppError::new("Admin.StoreFailed", e.to_string()))
+}
+
+/// `admin.accounts.create {address, display_name?, password, quota_bytes?,
+/// admin?}` — mints one mailbox account (fresh id, no factors) and its
+/// password hash, then applies. A duplicate address (or an orphan hash for
+/// it) is refused; the display name defaults to the local part.
+async fn account_create(app: &AppState, params: &Value) -> Result<Value, AppError> {
+    let address = required(params, "address")?;
+    let address = ayane_proto::Address::parse(&address)
+        .map_err(|e| AppError::new("Admin.MalformedState", e.to_string()))?;
+    let hash = admin_password_of(params)?;
+    let display_name = params
+        .get("display_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map_or_else(
+            || {
+                address
+                    .as_str()
+                    .split('@')
+                    .next()
+                    .unwrap_or("user")
+                    .to_owned()
+            },
+            str::to_owned,
+        );
+    let quota_bytes = params
+        .get("quota_bytes")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let admin = params.get("admin").and_then(Value::as_bool) == Some(true);
+    update_state(app, &mut |stored| {
+        let display_name = display_name.clone();
+        let hash = hash.clone();
+        if stored
+            .desired
+            .accounts
+            .iter()
+            .any(|account| account.address == address)
+        {
+            return Err(AppError::new(
+                "Admin.StateRejected",
+                format!("account already exists: {}", address.as_str()),
+            ));
+        }
+        if stored.password_hashes.contains_key(address.as_str()) {
+            return Err(AppError::new(
+                "Admin.StateRejected",
+                format!(
+                    "an orphan password hash already exists for {}",
+                    address.as_str()
+                ),
+            ));
+        }
+        stored.desired.accounts.push(ayane_proto::Account {
+            id: uuid::Uuid::new_v4(),
+            address: address.clone(),
+            display_name,
+            quota_bytes,
+            admin,
+            totp: None,
+            passkeys: Vec::new(),
+            passkey_user_handle: None,
+        });
+        stored
+            .password_hashes
+            .insert(address.as_str().to_owned(), hash);
+        stored
+            .desired
+            .validate()
+            .map_err(|e| AppError::new("Admin.StateRejected", e.to_string()))?;
+        Ok(json!({ "created": address.as_str() }))
+    })?;
+    let applied = do_apply(app).await?;
+    Ok(json!({ "applied": applied, "created": address.as_str() }))
+}
+
+/// `admin.accounts.setPassword {address, password}` — an admin resets one
+/// mailbox's password (the hash swaps under the lock), then applies. The
+/// account's sessions stay (sign-in happens on the next password use).
+async fn account_set_password(app: &AppState, params: &Value) -> Result<Value, AppError> {
+    let address = required(params, "address")?;
+    let address = ayane_proto::Address::parse(&address)
+        .map_err(|e| AppError::new("Admin.MalformedState", e.to_string()))?;
+    let hash = admin_password_of(params)?;
+    update_state(app, &mut |stored| {
+        let hash = hash.clone();
+        if !stored
+            .desired
+            .accounts
+            .iter()
+            .any(|account| account.address == address)
+        {
+            return Err(AppError::new(
+                "Admin.MalformedState",
+                format!("no such account: {}", address.as_str()),
+            ));
+        }
+        stored
+            .password_hashes
+            .insert(address.as_str().to_owned(), hash);
+        Ok(json!({ "saved": true, "address": address.as_str() }))
+    })?;
+    let applied = do_apply(app).await?;
+    Ok(json!({ "applied": applied, "saved": json!(true), "address": address.as_str() }))
+}
+
+/// The hosted-domain fields a panel window may write. `name` is the key;
+/// an update preserves what the window does not carry — most importantly
+/// the domain's DKIM signing config, which no panel window can touch.
+///
+/// The catch-all reads as the mailbox's OWN address (full, on this
+/// domain); a bare local part (`postmaster`) is completed against the
+/// domain being written, which is how the panel's field renders it.
+fn domain_fields(params: &Value) -> Result<(String, Option<ayane_proto::Address>, bool), AppError> {
+    let name = required(params, "name")?;
+    let name = name.trim().to_ascii_lowercase();
+    if name.is_empty() || !name.contains('.') {
+        return Err(AppError::new(
+            "Admin.MalformedState",
+            "domain must be a dotted name",
+        ));
+    }
+    let catch_all = match params.get("catch_all").and_then(Value::as_str) {
+        None | Some("") => None,
+        Some(raw) => {
+            let raw = raw.trim();
+            let full = if raw.contains('@') {
+                raw.to_owned()
+            } else {
+                format!("{raw}@{name}")
+            };
+            Some(ayane_proto::Address::parse(&full).map_err(|e| {
+                AppError::new("Admin.MalformedState", format!("catch-all address: {e}"))
+            })?)
+        }
+    };
+    let enabled = params
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    Ok((name, catch_all, enabled))
+}
+
+/// `admin.domains.put {name, catch_all?, enabled?}` — adds or updates one
+/// hosted domain and applies. The canonical `@` catch-all form is built
+/// here so the window sends the bare mailbox (`postmaster`).
+async fn domain_put(app: &AppState, params: &Value) -> Result<Value, AppError> {
+    let (name, catch_all, enabled) = domain_fields(params)?;
+    update_state(app, &mut |stored| {
+        let catch_all = catch_all.clone();
+        match stored
+            .desired
+            .domains
+            .iter_mut()
+            .find(|domain| domain.name == name)
+        {
+            Some(domain) => {
+                domain.catch_all = catch_all;
+                domain.enabled = enabled;
+            }
+            None => stored.desired.domains.push(ayane_proto::MailDomain {
+                name: name.clone(),
+                catch_all,
+                enabled,
+                dkim: None,
+            }),
+        }
+        stored
+            .desired
+            .validate()
+            .map_err(|e| AppError::new("Admin.StateRejected", e.to_string()))?;
+        Ok(json!({ "saved": true, "domain": name }))
+    })?;
+    let applied = do_apply(app).await?;
+    Ok(json!({ "applied": applied, "saved": json!(true), "domain": name }))
+}
+
+/// `admin.domains.delete {name}` — removes one hosted domain and applies.
+async fn domain_delete(app: &AppState, params: &Value) -> Result<Value, AppError> {
+    let name = required(params, "name")?;
+    let name = name.trim().to_ascii_lowercase();
+    update_state(app, &mut |stored| {
+        let before = stored.desired.domains.len();
+        stored.desired.domains.retain(|domain| domain.name != name);
+        if stored.desired.domains.len() == before {
+            return Err(AppError::new(
+                "Admin.MalformedState",
+                format!("no such domain: {name}"),
+            ));
+        }
+        stored
+            .desired
+            .validate()
+            .map_err(|e| AppError::new("Admin.StateRejected", e.to_string()))?;
+        Ok(json!({ "deleted": name }))
+    })?;
+    let applied = do_apply(app).await?;
+    Ok(json!({ "applied": applied, "deleted": name }))
 }
 
 // ── the account's own security surfaces ──────────────────────────────────

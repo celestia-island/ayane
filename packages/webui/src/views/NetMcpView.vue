@@ -3,6 +3,7 @@ import { onMounted, ref } from "vue";
 import { KeyRound, Plug } from "lucide-vue-next";
 
 import {
+  HkAdaptiveDialog,
   HkButton,
   HkCardList,
   HkConfirmDialog,
@@ -17,6 +18,7 @@ import {
 import { rpc } from "../lib/rpc";
 import { t } from "../lib/i18n";
 import { toastError, toastSuccess } from "../lib/toast";
+import { usePageWindowAction } from "../lib/pageChrome";
 
 interface McpGet {
   tools: string[];
@@ -35,12 +37,26 @@ const enabled = ref<string[]>([]);
 const hasToken = ref(false);
 const busy = ref(false);
 const loading = ref(true);
-const minted = ref<string | null>(null);
 /** The slice never loaded: saving here would overwrite the server's tool
  *  list with THIS page's (empty) default, so save and rotate rest until a
  *  successful read. */
 const loadFailed = ref(false);
 const rotateConfirm = ref(false);
+/** The rotation's answer lives in its own window (the token shows once —
+ *  a window the operator closes on purpose, not a section that appears
+ *  on the page). */
+const mintedOpen = ref(false);
+const minted = ref<string | null>(null);
+
+/** The rotate/mint action is header chrome (the Window slot): it opens
+ *  the named confirm, and the answer lands in its own window. */
+usePageWindowAction({
+  label: () => (hasToken.value ? t("net.mcp.rotate") : t("net.mcp.mint")),
+  icon: KeyRound,
+  onOpen: () => (rotateConfirm.value = true),
+  disabled: busy,
+  visible: () => !loadFailed.value && !loading.value,
+});
 
 async function load(): Promise<void> {
   loadFailed.value = false;
@@ -57,18 +73,15 @@ async function load(): Promise<void> {
 }
 onMounted(load);
 
-function toggle(name: string, on: boolean): void {
-  enabled.value = on
-    ? [...enabled.value, name]
-    : enabled.value.filter((n) => n !== name);
-}
-
-async function save(): Promise<void> {
+/** A toggle writes immediately — what the row shows is what the server
+ *  holds; there is no page-level Save any more. */
+async function toggle(name: string, on: boolean): Promise<void> {
+  const next = on ? [...enabled.value, name] : enabled.value.filter((n) => n !== name);
   busy.value = true;
   try {
-    await rpc.call("admin.mcp.put", { tools: enabled.value });
+    await rpc.call("admin.mcp.put", { tools: next });
+    enabled.value = next;
     toastSuccess(t("admin.saved"));
-    await load();
   } catch (e) {
     toastError(e);
   } finally {
@@ -78,10 +91,6 @@ async function save(): Promise<void> {
 
 async function confirmRotate(): Promise<void> {
   rotateConfirm.value = false;
-  await rotate();
-}
-
-async function rotate(): Promise<void> {
   busy.value = true;
   try {
     const result = await rpc.call<{ token: string | null }>("admin.mcp.put", {
@@ -90,6 +99,8 @@ async function rotate(): Promise<void> {
     });
     minted.value = result.token;
     await load();
+    // The token shows ONCE — in a window, not as a new page section.
+    mintedOpen.value = true;
   } catch (e) {
     toastError(e);
   } finally {
@@ -100,21 +111,7 @@ async function rotate(): Promise<void> {
 
 <template>
   <HkScrollContainer class="ay-page" dock-mode="pin" :keyboard-scroll="false">
-    <HkPageHeader :title="t('sidebar.net.mcp')" :subtitle="t('net.mcp.note')">
-      <template #actions>
-        <!-- Both actions rest until the slice has READ successfully:
-             saving the page's own empty list over the server's would
-             retire every enabled tool, and rotation needs the same
-             ground truth. -->
-        <HkButton :disabled="busy || loadFailed" @click="save">{{ t("admin.save") }}</HkButton>
-        <!-- A labelled ghost, not an icon button: rotating retires the
-             token every MCP caller holds, so the action names itself —
-             and confirms, for the same reach. -->
-        <HkButton variant="ghost" :disabled="busy || loadFailed" @click="rotateConfirm = true">
-          <KeyRound :size="14" /> {{ hasToken ? t("net.mcp.rotate") : t("net.mcp.mint") }}
-        </HkButton>
-      </template>
-    </HkPageHeader>
+    <HkPageHeader :title="t('sidebar.net.mcp')" :subtitle="t('net.mcp.note')" />
 
     <section class="ay-section">
       <HkCardList>
@@ -131,34 +128,20 @@ async function rotate(): Promise<void> {
               <HkSwitch
                 :model-value="enabled.includes(tool.name)"
                 :aria-label="tool.name"
+                :disabled="busy"
                 @update:model-value="(v: boolean) => toggle(tool.name, v)"
               />
             </template>
           </HkListRow>
         </template>
         <template #empty>
-          <div class="ay-row-editor">
-            <HkSkeletonList :count="CATALOG.length" />
-          </div>
+          <HkSkeletonList :count="CATALOG.length" />
         </template>
       </HkCardList>
     </section>
 
-    <!-- The minted token stays on the page until it is left — the server
-         answers it once, on the rotation reply. -->
-    <section v-if="minted" class="ay-section">
-      <HkCardList>
-        <HkListRow :icon="KeyRound" icon-tone="muted" :title="t('net.mcp.tokenTitle')" :subtitle="t('net.mcp.tokenOnce')">
-          <code class="ay-mcp-token">{{ minted }}</code>
-          <template #trailing>
-            <HkCopyBadge :value="minted ?? undefined">{{ t("net.mcp.copy") }}</HkCopyBadge>
-          </template>
-        </HkListRow>
-      </HkCardList>
-    </section>
-
-    <!-- Rotation retires the token every MCP caller holds: named, not
-         silent (the family's destructive-action principle). -->
+    <!-- The rotation confirm: named, not silent (the family's
+         destructive-action principle). -->
     <HkConfirmDialog
       :open="rotateConfirm"
       :title="t('net.mcp.rotateConfirmTitle')"
@@ -169,6 +152,20 @@ async function rotate(): Promise<void> {
       @cancel="rotateConfirm = false"
       @update:open="(v: boolean) => { if (!v) rotateConfirm = false; }"
     />
+
+    <!-- The minted token's own window: shown once, dismissed on purpose. -->
+    <HkAdaptiveDialog v-model="mintedOpen" :title="t('net.mcp.tokenTitle')" width="30rem">
+      <div class="ay-mcp-minted">
+        <code class="ay-mcp-token">{{ minted }}</code>
+        <p class="muted">{{ t("net.mcp.tokenOnce") }}</p>
+        <HkCopyBadge :value="minted ?? undefined">{{ t("net.mcp.copy") }}</HkCopyBadge>
+      </div>
+      <template #footerActions>
+        <HkButton variant="primary" @click="mintedOpen = false">
+          {{ t("admin.cancel") }}
+        </HkButton>
+      </template>
+    </HkAdaptiveDialog>
   </HkScrollContainer>
 </template>
 
@@ -186,5 +183,13 @@ async function rotate(): Promise<void> {
   border-radius: 8px;
   background: rgb(var(--color-surface));
   border: 1px solid rgb(var(--color-border) / 60%);
+}
+
+/* The mint window's stack: token, the once-note, the copy affordance. */
+.ay-mcp-minted {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-12, 0.75rem);
 }
 </style>
