@@ -6,3 +6,5 @@ node_modules
 deploy/.env
 /state/__pycache__/
 *.pyc
+# mimosa security-scan state
+.mimosa/
