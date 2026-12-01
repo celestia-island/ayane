@@ -1790,9 +1790,16 @@ async fn the_account_and_domain_windows_refuse_a_non_admin() {
         let mut body = params;
         body["token"] = json!(token);
         let reply = call(&surface, rpc_request(method, body, json!(2))).await;
-        assert!(
-            reply.to_string().contains("Admin.Forbidden"),
+        assert_eq!(
+            reply["error"]["code"], json!(-32000),
             "{method} must refuse a non-admin: {reply}"
+        );
+        assert!(
+            reply["error"]["message"]
+                .as_str()
+                .expect("error message")
+                .starts_with("Admin.Forbidden"),
+            "{method} must refuse at the GATE (before any write or apply): {reply}"
         );
     }
 }

@@ -23,16 +23,24 @@ import { localizeError, t } from "../lib/i18n";
 import { toastError, toastSuccess } from "../lib/toast";
 import { usePageCreateAction } from "../lib/pageChrome";
 
+/** The window-visible form of a rejection (the same extraction and
+ *  localization the toast uses). */
+function errText(e: unknown): string {
+  return localizeError(e instanceof Error ? e.message : String(e));
+}
+
+/** A dead session is already redirecting to the login page — a window
+ *  error line over that redirect is noise; callers close their window
+ *  instead of filling it. */
+function isSessionDeath(e: unknown): boolean {
+  return (e instanceof Error ? e.message : String(e)).startsWith("Session.Required:");
+}
+
 /** The apply report's honest toast: partial reloads say so. */
 function toastApplied(reply: unknown): void {
   const reloaded = (reply as { applied?: { reloaded?: { ok: boolean }[] } })?.applied?.reloaded;
   const allOk = !reloaded || reloaded.every((r) => r.ok);
   toastSuccess(allOk ? t("admin.applied") : t("admin.applyPartial"));
-}
-
-/** The window-visible form of a rejection (the toast's own extraction). */
-function errText(e: unknown): string {
-  return localizeError(e instanceof Error ? e.message : String(e));
 }
 
 interface DnsCheck {
@@ -165,6 +173,10 @@ const createError = ref("");
 const accountDraft = ref({ address: "", display_name: "", password: "", confirm: "", quota_mib: "", admin: false });
 const domainDraft = ref({ name: "", catch_all: "", enabled: true });
 
+/** The window-visible form of a rejection (the toast's own extraction,
+ *  INCLUDING its Session.Required silence — a dead session is already
+ *  redirecting to the login page; an error line over that redirect is
+ *  noise. The window closes instead: the redirect owns the surface). */
 usePageCreateAction({
   label: () => (activeModule.value === "domains" ? t("users.addDomain") : t("users.addAccount")),
   onCreate: () => {
@@ -211,7 +223,11 @@ async function submitCreate(): Promise<void> {
     toastApplied(result);
     await loadAll();
   } catch (e) {
-    createError.value = errText(e);
+    if (isSessionDeath(e)) {
+      createOpen.value = false;
+    } else {
+      createError.value = errText(e);
+    }
   } finally {
     createBusy.value = false;
   }
@@ -258,7 +274,7 @@ function openReset(): void {
 
 async function submitReset(): Promise<void> {
   const target = accountManage.row.value;
-  if (!target) return;
+  if (!target || busy.value) return;
   if (resetDraft.value.password !== resetDraft.value.confirm) {
     resetError.value = t("account.passwordMismatch");
     return;
@@ -270,7 +286,12 @@ async function submitReset(): Promise<void> {
     accountManage.close();
     toastApplied(result);
   } catch (e) {
-    resetError.value = errText(e);
+    if (isSessionDeath(e)) {
+      resetOpen.value = false;
+      accountManage.close();
+    } else {
+      resetError.value = errText(e);
+    }
   } finally {
     busy.value = false;
   }
@@ -307,8 +328,12 @@ async function submitDomainDelete(): Promise<void> {
     toastSuccess(t("users.domainDeleted"));
     await loadAll();
   } catch (e) {
-    domainEditError.value = errText(e);
-    domainManage.open.value = true;
+    if (isSessionDeath(e)) {
+      domainManage.close();
+    } else {
+      domainEditError.value = errText(e);
+      domainManage.open.value = true;
+    }
   } finally {
     busy.value = false;
   }
