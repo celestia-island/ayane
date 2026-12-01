@@ -23,6 +23,14 @@ document.documentElement.setAttribute("data-mode", bootMode);
 // hikari's own strings (Sign in / Password / …) follow the locale.
 void setLocale(appLocale());
 
+/** Each module page's modules, first one first: an unknown segment in the
+ *  address falls back to the first (the page's landing module). */
+const MODULE_FALLBACK: Record<string, readonly string[]> = {
+  "/net-cert/:module": ["tls", "dns"],
+  "/net-traffic/:module": ["inbound", "outbound"],
+  "/admin/:module": ["accounts", "domains", "dns", "advanced"],
+};
+
 const router = createRouter({
   history: createWebHistory(),
   routes: [
@@ -108,13 +116,27 @@ router.beforeEach((to) => {
   // trimming the typed path, whose segment may be percent-encoded).
   const module = to.params.module;
   const pattern = to.matched[to.matched.length - 1]?.path ?? "";
-  if (typeof module === "string" && module !== module.toLowerCase() && pattern.includes(":module")) {
-    return {
-      path: pattern.replace(/:module(\([^)]*\))?[+*?]?/, module.toLowerCase()),
-      query: to.query,
-      hash: to.hash,
-      replace: true,
-    };
+  if (typeof module === "string" && pattern.includes(":module")) {
+    // Two normalisations, both rebuilding the address from the matched
+    // record's PATTERN (never by trimming the typed path, whose segment
+    // may be percent-encoded):
+    //  - an unknown segment falls back to the page's first module, so a
+    //    dead address never stays in the bar showing a page it does not
+    //    name (and the dock's already-selected pill is never a dead press);
+    //  - a known segment lands lower-cased (route matching ignores case,
+    //    the views compare strings).
+    const known = MODULE_FALLBACK[pattern] ?? [];
+    const wanted = known.length > 0 && !known.includes(module.toLowerCase())
+      ? known[0]
+      : module.toLowerCase();
+    if (wanted !== module) {
+      return {
+        path: pattern.replace(/:module(\([^)]*\))?[+*?]?/, wanted),
+        query: to.query,
+        hash: to.hash,
+        replace: true,
+      };
+    }
   }
   if (to.path !== "/login" && !localStorage.getItem("ayane.session")) {
     return "/login";

@@ -124,6 +124,7 @@ function openPasswordModal(): void {
   newPassword.value = "";
   confirmPassword.value = "";
   passwordError.value = "";
+  closeEditors();
   passwordOpen.value = true;
 }
 
@@ -169,6 +170,7 @@ function openTotpSetup(): void {
   totpUri.value = "";
   totpCode.value = "";
   totpError.value = "";
+  closeEditors();
   totpOpen.value = true;
   void startTotpSetup();
 }
@@ -204,6 +206,7 @@ async function enableTotp(): Promise<void> {
 
 function openTotpDisable(): void {
   totpDisablePassword.value = "";
+  closeEditors();
   totpDisableOpen.value = true;
 }
 
@@ -235,6 +238,24 @@ const passkeyEnrolling = ref(false);
 const passkeyAddName = ref("");
 /** The rename editor's key: which credential is being relabelled. */
 const passkeyRenaming = ref<string | null>(null);
+
+/** One inline editor at a time (constitution §4): every row action closes
+ *  whatever was open before it opens its own, so two editors can never be
+ *  unfolded at once — and an editor is always reachable again from its
+ *  own ⋯ (the state that had no close path when two were open). */
+/** The enrolment editor's single entry point (the ⋯ menu). */
+function openPasskeyEnroll(): void {
+  closeEditors();
+  passkeyEnrolling.value = true;
+}
+
+function closeEditors(): void {
+  passwordOpen.value = false;
+  totpOpen.value = false;
+  totpDisableOpen.value = false;
+  passkeyEnrolling.value = false;
+  passkeyRenaming.value = null;
+}
 const passkeyNewName = ref("");
 /** The drop confirm is armed on this credential. */
 const passkeyRemoving = ref<PasskeyEntry | null>(null);
@@ -320,6 +341,7 @@ const renamingEntry = computed(
 );
 
 function startRename(entry: PasskeyEntry): void {
+  closeEditors();
   passkeyRenaming.value = entry.id;
   passkeyNewName.value = entry.name;
 }
@@ -666,7 +688,7 @@ onMounted(async () => {
               <HkRowActions
                 :items="[{ key: 'manage', label: t('account.passkeyManage') }]"
                 :disabled="!canChange"
-                @select="passkeyEnrolling = true"
+                @select="openPasskeyEnroll()"
               />
             </template>
           </HkListRow>

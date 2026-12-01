@@ -1,5 +1,5 @@
 import { computed, defineComponent, onMounted, ref, type CSSProperties } from "vue";
-import { Pencil, ScanSearch, Sparkles, Tags } from "lucide-vue-next";
+import { ScanSearch, Sparkles, Tags } from "lucide-vue-next";
 
 import {
   HkAdminTablePage,
@@ -8,6 +8,7 @@ import {
   HkCardList,
   HkInput,
   HkListRow,
+  HkRowActions,
   HkPageHeader,
   HkScrollContainer,
   HkSectionHeader,
@@ -225,14 +226,22 @@ export default defineComponent({
                           icon={Tags} iconTone="muted"
                           title={t("net.audit.keywords")}
                           subtitle={keywordsSubtitle.value}
-                          actions={[
-                            {
-                              name: editor.value === "keywords" ? t("account.editorCollapse") : t("admin.edit"),
-                              icon: Pencil,
-                              onSelect: () => toggleEditor("keywords"),
-                            },
-                          ]}
-                        />
+                        >
+                          {{
+                            trailing: () => (
+                              <HkRowActions
+                                size={28}
+                                items={[
+                                  {
+                                    key: "edit",
+                                    label: editor.value === "keywords" ? t("account.editorCollapse") : t("admin.edit"),
+                                  },
+                                ]}
+                                onSelect={() => toggleEditor("keywords")}
+                              />
+                            ),
+                          }}
+                        </HkListRow>
                         {/* The editor unfolds under ITS row (constitution
                             §4), one at a time. */}
                         {editor.value === "keywords" && (
@@ -258,14 +267,22 @@ export default defineComponent({
                           icon={Sparkles} iconTone="muted"
                           title={t("net.audit.ai")}
                           subtitle={aiSubtitle.value}
-                          actions={[
-                            {
-                              name: editor.value === "ai" ? t("account.editorCollapse") : t("admin.edit"),
-                              icon: Pencil,
-                              onSelect: () => toggleEditor("ai"),
-                            },
-                          ]}
-                        />
+                        >
+                          {{
+                            trailing: () => (
+                              <HkRowActions
+                                size={28}
+                                items={[
+                                  {
+                                    key: "edit",
+                                    label: editor.value === "ai" ? t("account.editorCollapse") : t("admin.edit"),
+                                  },
+                                ]}
+                                onSelect={() => toggleEditor("ai")}
+                              />
+                            ),
+                          }}
+                        </HkListRow>
                         {editor.value === "ai" && (
                           <div class="ay-row-editor">
                             <HkSwitch
