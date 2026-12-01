@@ -27,7 +27,7 @@ ayane-smtpd = { workspace = true }
 arc-swap = { workspace = true }
 rustls = { workspace = true }
 tokio-rustls = { workspace = true }
-rustls-pemfile = { workspace = true }
+rustls-pki-types = { workspace = true }
 subtle = { workspace = true }
 getrandom = { workspace = true }
 hickory-resolver = { workspace = true }

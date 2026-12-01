@@ -25,6 +25,7 @@
 
 #![warn(missing_docs)]
 
+use rustls_pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -463,16 +464,14 @@ fn read_passwd_file(path: &PathBuf) -> Result<BTreeMap<String, String>, String> 
 }
 
 fn load_tls(cert: &PathBuf, key: &PathBuf) -> Result<TlsAcceptor, String> {
-    let certs: Vec<_> = rustls_pemfile::certs(&mut std::io::BufReader::new(
-        std::fs::File::open(cert).map_err(|err| format!("{}: {err}", cert.display()))?,
-    ))
-    .collect::<Result<_, _>>()
-    .map_err(|err| format!("{}: {err}", cert.display()))?;
-    let key = rustls_pemfile::private_key(&mut std::io::BufReader::new(
-        std::fs::File::open(key).map_err(|err| format!("{}: {err}", key.display()))?,
-    ))
-    .map_err(|err| format!("{}: {err}", key.display()))?
-    .ok_or_else(|| format!("{}: no private key", key.display()))?;
+    // rustls-pemfile is unmaintained (RUSTSEC-2025-0134); the PEM
+    // decoding lives in pki-types itself now, against the same files.
+    let certs: Vec<_> = CertificateDer::pem_file_iter(cert)
+        .map_err(|err| format!("{}: {err}", cert.display()))?
+        .collect::<Result<_, _>>()
+        .map_err(|err| format!("{}: {err}", cert.display()))?;
+    let key: PrivateKeyDer =
+        PrivateKeyDer::from_pem_file(key).map_err(|err| format!("{}: {err}", key.display()))?;
     let config = rustls::ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(certs, key)
