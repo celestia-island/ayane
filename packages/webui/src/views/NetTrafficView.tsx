@@ -158,10 +158,19 @@ export default defineComponent({
       chartBars_.value.reduce((sum, bar) => sum + bar.value, 0),
     );
     /** The dim-pair head + the readout line: the bar under the pointer
-     *  (or keyboard focus) is the one that stays lit. */
-    const chartHot = ref<number | null>(null);
+     *  (or keyboard focus) is the one that stays lit. The hot bar is
+     *  remembered by its LABEL (the bucket's time), not by index: the
+     *  bar set slides with the render-time anchor, so an index held
+     *  across a reload would silently re-resolve to a different minute
+     *  and announce it — a label that no longer exists simply unlights. */
+    const chartHotLabel = ref<string | null>(null);
+    const chartHotIndex = computed<number | null>(() => {
+      if (chartHotLabel.value === null) return null;
+      const index = chartBars_.value.findIndex((bar) => bar.label === chartHotLabel.value);
+      return index === -1 ? null : index;
+    });
     const chartReadout = computed(() => {
-      const hot = chartHot.value;
+      const hot = chartHotIndex.value;
       if (hot !== null && chartBars_.value[hot]) return chartBars_.value[hot].hint;
       return t("net.dash.chart.total", { n: chartTotal.value.toLocaleString() });
     });
@@ -261,7 +270,7 @@ export default defineComponent({
                   onToggle={(value: string) => {
                     if (value === chartWindow.value) return;
                     chartWindow.value = value as ChartWindow;
-                    chartHot.value = null;
+                    chartHotLabel.value = null;
                   }}
                 />
               </header>
@@ -272,9 +281,9 @@ export default defineComponent({
                 height={200}
                 ariaLabel={`${t("net.dash.chart.title")} · ${chartReadout.value}`}
                 emptyText={t("net.dash.chart.empty")}
-                activeIndex={chartHot.value}
+                activeIndex={chartHotIndex.value}
                 onHover={(index: number | null) => {
-                  chartHot.value = index;
+                  chartHotLabel.value = index === null ? null : chartBars_.value[index]?.label ?? null;
                 }}
               />
               <p class="ay-dash-readout" aria-live="polite">

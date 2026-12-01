@@ -307,7 +307,10 @@ export default defineComponent({
       engine.value = null;
     });
 
-    /** The flat fallback list: the same clusters without WebGL. */
+    /** The flat fallback list (no WebGL): every cluster with visitors —
+     *  the anchored regions in globe order, then the unanchored ones
+     *  (private/unknown never vanish from the degraded view; the globe
+     *  only declines to INVENT coordinates for them on the canvas). */
     const fallbackList = () => (
       <div class="ay-globe-fallback" role="list">
         {ANCHORED_REGIONS.map((key) => {
@@ -334,6 +337,26 @@ export default defineComponent({
             </div>
           );
         })}
+        {props.unanchored.map((region) => (
+          <div class="ay-globe-fallback-region" role="listitem" key={region.region}>
+            <span class="ay-globe-fallback-name">{t(REGION_LABEL_KEYS[region.region])}</span>
+            <span class="ay-globe-fallback-count">{region.connects.toLocaleString()}</span>
+            <div class="ay-globe-fallback-tags">
+              {region.segments.map((segment) => (
+                <span key={segment.segment} title={tagTitle(segment)}>
+                  <HkTag variant="default" size="sm">
+                    {tagLabel(segment.segment, segment.connects)}
+                  </HkTag>
+                </span>
+              ))}
+              {region.overflow > 0 && (
+                <span class="ay-globe-cluster-more">
+                  {t("net.dash.tag.more", { n: region.overflow.toLocaleString() })}
+                </span>
+              )}
+            </div>
+          </div>
+        ))}
       </div>
     );
 

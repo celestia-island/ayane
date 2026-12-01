@@ -130,7 +130,11 @@ export interface SegmentVisitors {
 export const SEGMENT_TAG_CAP = 8;
 
 /** Groups the inbound rows per region and per masked segment, busiest
- *  first. Pure: the globe and the fallback list both render from this. */
+ *  first. Pure: the globe and the fallback list both render from this.
+ *  The segment map keys on the (region, segment) PAIR — today a segment
+ *  string cannot straddle two regions (the region is decided by bits the
+ *  mask keeps), and keying by the pair keeps that invariant local instead
+ *  of trusting it. */
 export function groupVisitors(
   inbound: InboundPeer[],
   cap: number = SEGMENT_TAG_CAP,
@@ -153,7 +157,8 @@ export function groupVisitors(
     region.connects += row.connects;
     region.messages += row.messages;
     region.refused += row.refused;
-    let seg = perSegment.get(row.segment);
+    const segmentKey = `${row.region}\u0000${row.segment}`;
+    let seg = perSegment.get(segmentKey);
     if (!seg) {
       seg = {
         segment: row.segment,
@@ -162,7 +167,7 @@ export function groupVisitors(
         recipients: 0,
         refused: 0,
       };
-      perSegment.set(row.segment, seg);
+      perSegment.set(segmentKey, seg);
       region.segments.push(seg);
     }
     seg.connects += row.connects;
