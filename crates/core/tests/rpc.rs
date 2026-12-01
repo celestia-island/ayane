@@ -1296,13 +1296,15 @@ mod passkey_ceremony {
                 );
             }
         }
-        // The sixth attempt lands on the cap: refused with the generic
-        // ceremony failure, never a token.
-        assert!(
-            last["error"].is_object(),
-            "the sixth attempt must refuse: {last}"
+        // The sixth attempt lands on the cap. Every ingredient of this
+        // ceremony is valid on its own — the challenge is fresh and the
+        // signature real — so the only possible refusal is the throttle,
+        // and it names itself.
+        assert_eq!(
+            last["error"]["message"],
+            json!("Passkey.Invalid: too many attempts for this credential"),
+            "{last}"
         );
-        assert!(last["error"]["message"].is_string());
     }
 
     #[tokio::test]
@@ -1337,9 +1339,12 @@ mod passkey_ceremony {
         second.passkeys[0].id = first.passkeys[0].id.clone();
         let (surface, _root) = surface_with("passkey-multi-owner", vec![first, second]).await;
         let reply = sign_in(&surface, &id, &key2, 4).await;
-        assert!(
-            reply["error"].is_object(),
-            "ambiguous ownership must refuse: {reply}"
+        // The generic ceremony failure — ambiguous resolution is refused
+        // before any bucket, counter, or session work happens.
+        assert_eq!(
+            reply["error"]["message"],
+            json!("Passkey.Invalid: invalid credentials or credential not found"),
+            "{reply}"
         );
         assert!(
             reply["result"].is_null(),

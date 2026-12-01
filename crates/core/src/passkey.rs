@@ -121,21 +121,26 @@ fn invalid() -> AppError {
 
 /// Sliding-window rate limiting for the ceremony surfaces, keyed by a
 /// caller-supplied bucket (the client address for challenge issuance,
-/// the credential id for assertion attempts). Process-local by design:
-/// it throttles a flood within one daemon lifetime, and a restart clears
-/// it without weakening any cryptographic check.
+/// the store-resolved credential id for assertion attempts). Process-local
+/// by design and by deployment: ayane serves as one process, and the
+/// window bounds any lockout a bucket-full state can produce — over-cap
+/// events are simply refused without being recorded, so the bucket drains
+/// one window after the last admitted attempt no matter how hard the
+/// cap is hammered.
 ///
 /// Windows and caps:
 /// - challenge issuance — 20 per 10 minutes per address. The shared
 ///   challenge store caps at 10k with oldest-eviction, so an unthrottled
 ///   begin loop could evict legitimate in-flight challenges; the cap
 ///   makes that impossible at any realistic proxy width.
-/// - assertion attempts — 5 per 10 minutes per credential id, counting
-///   failures and successes alike. An authenticator that never advances
-///   its sign counter is indistinguishable from a cloned one on the wire
-///   (the single-use challenge already blocks literal replays), so the
-///   throttle is the remaining guard against an attacker who can mint
-///   fresh valid signatures at will.
+/// - assertion attempts — 5 per 10 minutes per registered credential id,
+///   counting failures and successes alike (accounted only after the
+///   challenge has burned and the store resolved the id — the presented
+///   string alone never picks a bucket). An authenticator that never
+///   advances its sign counter is indistinguishable from a cloned one on
+///   the wire (the single-use challenge already blocks literal replays),
+///   so the throttle is the remaining guard against an attacker who can
+///   mint fresh valid signatures at will.
 struct Throttle {
     window: std::time::Duration,
     cap: usize,
@@ -630,13 +635,6 @@ pub async fn session_assert(
     .map_err(|_| invalid())?;
 
     let cd = wa::ClientData::parse(&client_data).map_err(|_| invalid())?;
-    // Throttle by the presented credential id BEFORE the store read and
-    // the crypto: failures and successes both count, so a flood of
-    // garbage assertions for one id is capped as cheaply as an attack
-    // that signs properly.
-    if !ASSERT_LIMIT.admit(Some(response_id.as_str())) {
-        return Err(invalid());
-    }
     let store = wa::WebAuthnChallengeStore::shared().await;
     // Burn the challenge FIRST — any later failure still consumed it.
     store
@@ -673,6 +671,23 @@ pub async fn session_assert(
         return Err(invalid());
     }
     let (owner, passkey) = candidates[0];
+    // Throttle ONLY here — after the challenge burned and the credential
+    // resolved against the store. The bucket key is the REGISTERED id,
+    // never the caller-supplied string: a garbage id never reaches a
+    // bucket (it costs a burned challenge, itself capped per address),
+    // and the presented id cannot pick a bucket the store disagrees
+    // with. Successes and failures both count — an authenticator whose
+    // counter never advances is wire-indistinguishable from a clone, so
+    // fresh valid signatures have to draw from the same budget. The
+    // flip side is bounded by design: over-cap events are not recorded,
+    // so the widest lockout this can produce is one window, and it is
+    // enforceable only while ayane runs as one process.
+    if !ASSERT_LIMIT.admit(Some(passkey.id.as_str())) {
+        return Err(AppError::new(
+            ERR_INVALID,
+            "too many attempts for this credential",
+        ));
+    }
     let stored_cose = wa::base64url_decode(&passkey.public_key_cose).map_err(|_| invalid())?;
     let stored_id = wa::base64url_decode(&passkey.id).map_err(|_| invalid())?;
     let response_id_bytes = wa::base64url_decode(&response_id).map_err(|_| invalid())?;
