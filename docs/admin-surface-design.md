@@ -37,7 +37,7 @@ ayane 的 `ShellLayout` 把 `RouterView` 放进 `HkAdminShell` 的 `content` 槽
 ## 2. 底部模块切换 = `HkDockBar` + `HkPillToggleGroup`
 
 ```tsx
-<HkDockBar anchor="bottom" surface="glass">
+<HkDockBar anchor="plane" surface="glass">
   <HkPillToggleGroup
     label={t("net.modules")}
     options={[{ value: "tls", label: t("net.cert") }, { value: "dns", label: t("admin.dns") }]}
@@ -47,6 +47,14 @@ ayane 的 `ShellLayout` 把 `RouterView` 放进 `HkAdminShell` 的 `content` 槽
 </HkDockBar>
 ```
 
+- **`anchor="plane"`，不是 `bottom`**（2026-12-01 实测更正）：`bottom` 是
+  `position:absolute`，在 pin 槽里包裹层测量为 0——视口不让位、dock 直接盖住
+  内容尾部。`plane` 是在流锚：包裹层 = band + surface + inset，内容永不钻到
+  dock 下面。chest 的 `HistoryView` 同款。
+- **宿主必须是 stage**：document 模式下页面 auto 高，`dockMode="pin"` 的 dock
+  只会跟在内容末尾（短页浮在页中、长页在首屏外）。`ShellLayout` 的
+  `contentMode` 把三个多模块页并入 stage，`.ay-page`（`app.css`）给它们
+  `height:100%` + 1.5rem 内边距——stage 自己不带内边距。
 - 单选：`HkPillToggleGroup` 是多选契约，宿主始终只放一个值进 Set（流量页
   的窗口条已是这个用法）。
 - 模块切换**改路由**（`/net-cert/tls` ↔ `/net-cert/dns`），刷新/深链可直达；
@@ -57,7 +65,7 @@ ayane 的 `ShellLayout` 把 `RouterView` 放进 `HkAdminShell` 的 `content` 槽
 
 | 侧栏项 | 路由 | 模块（底部 dock） | 每模块的列表能力 |
 |---|---|---|---|
-| 设置 `/account` | `/account` | 不拆，chest 式**单页分区**（身份 / 安全 / 关联登录） | `HkCardList > HkListRow`，行尾 `HkRowActions` ⋯；编辑器内联展开在该行下 |
+| 设置 `/account` | `/account` | 不拆，chest 式**单页分区**（身份 / 安全 / 通行密钥花名册 / 关联登录） | `HkCardList > HkListRow`（`iconTone="muted"`），行尾 `HkRowActions` ⋯；编辑器内联展开在该行下 |
 | 域名与证书 `/net-cert` | `/net-cert/tls` · `/net-cert/dns` | TLS 证书 / DNS 体检 | TLS = `HkCardList`（主体 / 签发者 / 到期 / 余期为 4 行）；DNS = `HkAdminTablePage` 全宽 |
 | 流量统计 `/net-traffic` | `/net-traffic/inbound` · `/net-traffic/outbound` | 入站访问 / 出站投递 | 各一个 `HkAdminTablePage` 全宽；时间窗 pill 在页头 `actions` |
 | 用户管理 `/admin` | `/admin/accounts` · `/admin/domains` · `/admin/dns` · `/admin/advanced` | 账号 / 域名 / DNS 体检 / 高级 | 账号 = 表格页；域名 = 表格页；DNS = 表格页；高级 = `HkCardList` 一行「原始状态 JSON」开关 + 编辑器 |
@@ -98,6 +106,9 @@ ayane 的 `ShellLayout` 把 `RouterView` 放进 `HkAdminShell` 的 `content` 槽
 - 手搓行：`<div class="ay-*-row"><HkIconChip …/> …`（改 `HkListRow`）。
 - `HkSectionCard` 上挂 `icon` 作为「标题小图标」（视觉噪音）；页级图标归
   `HkAdminTablePage` 的 `icon`（页头）或 `HkListRow` 的 `icon`（行），别处不出现。
+- **`HkListRow` 的 `icon` 不显式给 `iconTone`**：默认 `primary` = 主色 12% 底，
+  就是用户点名的「背景涂色图标块」。全仓管理页统一 `iconTone="muted"`
+  （`muted` = 灰 12% 底、不加颜色）。
 - `actions: () => <span />` 占位（NetCertView 现状）。
 - 自造 CSS 命名空间承载布局（`.ay-cert-row` 等）；布局由家族组件的槽承担。
 
