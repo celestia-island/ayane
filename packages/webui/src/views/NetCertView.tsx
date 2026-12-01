@@ -62,16 +62,19 @@ export default defineComponent({
     const certLoading = ref(true);
     const certError = ref<string | undefined>(undefined);
 
-    async function loadCert(): Promise<void> {
+    async function loadCert(ticket = fetches): Promise<void> {
       certLoading.value = true;
       certError.value = undefined;
       try {
-        cert.value = await rpc.call<CertStatus>("admin.net.cert");
+        const status = await rpc.call<CertStatus>("admin.net.cert");
+        if (ticket !== fetches) return;
+        cert.value = status;
       } catch (e) {
+        if (ticket !== fetches) return;
         toastError(e);
         certError.value = t("net.certUnavailable");
       } finally {
-        certLoading.value = false;
+        if (ticket === fetches) certLoading.value = false;
       }
     }
 
@@ -96,27 +99,35 @@ export default defineComponent({
     const dnsLoading = ref(true);
     const dnsError = ref<string | undefined>(undefined);
 
-    async function loadDns(): Promise<void> {
+    async function loadDns(ticket = fetches): Promise<void> {
       dnsLoading.value = true;
       dnsError.value = undefined;
       try {
         const report = await rpc.call<{ checks: DnsCheck[] }>("dns.check");
+        if (ticket !== fetches) return;
         dns.value = report.checks;
       } catch (e) {
+        if (ticket !== fetches) return;
         toastError(e);
         dnsError.value = t("err.adminFailed");
       } finally {
-        dnsLoading.value = false;
+        if (ticket === fetches) dnsLoading.value = false;
       }
     }
 
     // One RPC per module: only the module on stage is fetched, and every
     // switch re-pulls it (immediate = the entry into the page).
+    // A fast back-and-forth across the pills can outrun the RPCs: the
+    // guard stamps every fetch with the module it was launched FOR, and a
+    // response whose stamp no longer matches the stage is dropped, so a
+    // slow TLS answer can never land in the DNS view (or vice versa).
+    let fetches = 0;
     watch(
       currentModule,
       (stage) => {
-        if (stage === "dns") void loadDns();
-        else void loadCert();
+        const ticket = ++fetches;
+        if (stage === "dns") void loadDns(ticket);
+        else void loadCert(ticket);
       },
       { immediate: true },
     );

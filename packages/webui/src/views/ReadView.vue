@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ArrowLeft, ShieldAlert, FileLock2, SquarePen } from "lucide-vue-next";
 
-import { HkButton, HkDateTag, HkSectionCard, HkSkeleton, HkSpinner, HkTag } from "@celestia-island/hikari";
+import { HkButton, HkDateTag, HkEmptyState, HkSectionCard, HkSkeleton, HkSpinner, HkTag } from "@celestia-island/hikari";
 
 import { rpc } from "../lib/rpc";
 import { t } from "../lib/i18n";
@@ -40,6 +40,9 @@ const router = useRouter();
 const message = ref<ParsedMessage | null>(null);
 const links = ref<LinkVerdict[]>([]);
 const loading = ref(true);
+/** The read failed outright (a renamed maildir file, a vanished uid): the
+ *  panel names the failure instead of showing an empty back bar. */
+const failed = ref(false);
 
 const suspicious = computed(() => links.value.filter((l) => l.verdict !== "ok"));
 
@@ -63,6 +66,7 @@ onMounted(async () => {
     links.value = result.links;
     if (result.uid) currentId.value = result.uid;
   } catch (e) {
+    failed.value = true;
     toastError(e);
   } finally {
     loading.value = false;
@@ -105,6 +109,18 @@ onMounted(async () => {
         <HkSpinner size="lg" />
       </div>
     </div>
+    <!-- The failure face: the family's empty-state card names the failure
+         and offers the way back, so a dead uid is never an empty back bar. -->
+    <HkEmptyState
+      v-else-if="failed"
+      class="read-failed"
+      :title="t('read.failedTitle')"
+      :description="t('read.failedHint', { mailbox: props.mailbox })"
+    >
+      <HkButton variant="secondary" size="sm" @click="router.push(`/${props.mailbox.toLowerCase()}`)">
+        <ArrowLeft :size="14" /> {{ t("read.back") }}
+      </HkButton>
+    </HkEmptyState>
     <template v-else-if="message">
       <h2>{{ message.subject || t("mail.noSubject") }}</h2>
       <div class="read-headers">
@@ -294,4 +310,10 @@ onMounted(async () => {
 .read-attachments th,
 .read-attachments td { text-align: left; padding: 6px 8px; border-bottom: 1px solid rgb(var(--color-border, 35 42 55)); }
 .read-attachments code { font-size: 11px; word-break: break-all; }
+
+/* The failure card centres in the same band the loading skeleton uses. */
+.read-failed {
+  margin: clamp(4rem, 20vh, 10rem) auto 0;
+  max-width: 32rem;
+}
 </style>

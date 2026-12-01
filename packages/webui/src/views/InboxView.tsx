@@ -115,7 +115,11 @@ export default defineComponent({
       try {
         const result = await rpc.call<MailboxListing>(
           folder.value === "Starred" ? "mail.listStarred" : "mail.list",
-          { mailbox: props.mailbox, limit: 50, ...identityParams() },
+          // listStarred takes no mailbox — the folder IS the query — so
+          // the param only rides the real-mailbox listings.
+          folder.value === "Starred"
+            ? { limit: 50, ...identityParams() }
+            : { mailbox: props.mailbox, limit: 50, ...identityParams() },
         );
         rows.value = result.messages;
         total.value = result.total;
