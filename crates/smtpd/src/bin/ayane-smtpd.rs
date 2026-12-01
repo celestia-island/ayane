@@ -25,7 +25,6 @@
 
 #![warn(missing_docs)]
 
-use rustls_pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -39,9 +38,9 @@ use ayane_smtpd::queue::Spool;
 use ayane_smtpd::serve_imap;
 use ayane_smtpd::server::{serve, ServerConfig};
 use ayane_smtpd::session::Limits;
+use ayane_smtpd::tls::load_tls;
 use ayane_smtpd::verify::Verifier;
 use ayane_smtpd::ListenerRole;
-use tokio_rustls::TlsAcceptor;
 
 /// What the command line asks for.
 #[derive(Debug)]
@@ -461,22 +460,6 @@ fn read_passwd_file(path: &PathBuf) -> Result<BTreeMap<String, String>, String> 
         out.insert(address.trim().to_ascii_lowercase(), hash.trim().to_owned());
     }
     Ok(out)
-}
-
-fn load_tls(cert: &PathBuf, key: &PathBuf) -> Result<TlsAcceptor, String> {
-    // rustls-pemfile is unmaintained (RUSTSEC-2025-0134); the PEM
-    // decoding lives in pki-types itself now, against the same files.
-    let certs: Vec<_> = CertificateDer::pem_file_iter(cert)
-        .map_err(|err| format!("{}: {err}", cert.display()))?
-        .collect::<Result<_, _>>()
-        .map_err(|err| format!("{}: {err}", cert.display()))?;
-    let key: PrivateKeyDer =
-        PrivateKeyDer::from_pem_file(key).map_err(|err| format!("{}: {err}", key.display()))?;
-    let config = rustls::ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(certs, key)
-        .map_err(|err| format!("TLS configuration: {err}"))?;
-    Ok(TlsAcceptor::from(Arc::new(config)))
 }
 
 /// Installs the log subscriber, before anything can want to log.
