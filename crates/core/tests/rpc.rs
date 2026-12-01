@@ -21,11 +21,38 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 const PASSWORD: &str = "correct-horse-battery";
+const RP_ID: &str = "example.test";
+const ORIGIN: &str = "https://example.test";
 /// The fixture account's id, fixed so the shared mailbox can name it.
 const ACCOUNT_ID: uuid::Uuid = uuid::Uuid::nil();
 const ADMIN: &str = "admin-secret-token";
 
 async fn surface(tag: &str) -> (RpcSurface, PathBuf) {
+    seeded_surface(tag, demo_accounts(), false).await
+}
+
+/// The stock single-account seed every control-plane test has always had.
+fn demo_accounts() -> Vec<ayane_proto::Account> {
+    vec![ayane_proto::Account {
+        id: ACCOUNT_ID,
+        address: ayane_proto::Address::parse("test@example.test").expect("addr"),
+        display_name: "Test".to_owned(),
+        quota_bytes: 0,
+        totp: None,
+        passkeys: Vec::new(),
+        admin: false,
+        passkey_user_handle: None,
+    }]
+}
+
+/// A surface whose account roster and webauthn posture the caller picks:
+/// the passkey ceremony tests need a relying-party configuration and
+/// accounts that already carry enrolled credentials.
+async fn seeded_surface(
+    tag: &str,
+    accounts: Vec<ayane_proto::Account>,
+    webauthn: bool,
+) -> (RpcSurface, PathBuf) {
     let root = temp_dir(tag);
     let store = RedbStateStore::open(root.join("store.redb")).expect("store");
     let mut hashes = std::collections::HashMap::new();
@@ -41,16 +68,7 @@ async fn surface(tag: &str) -> (RpcSurface, PathBuf) {
                 enabled: true,
                 dkim: None,
             }],
-            accounts: vec![ayane_proto::Account {
-                id: ACCOUNT_ID,
-                address: ayane_proto::Address::parse("test@example.test").expect("addr"),
-                display_name: "Test".to_owned(),
-                quota_bytes: 0,
-                totp: None,
-                passkeys: Vec::new(),
-                admin: false,
-                passkey_user_handle: None,
-            }],
+            accounts,
             // A shared mailbox the account is a member of, so the send leg
             // that judges the *header* sender has something to judge: the
             // From picker's 公共信箱 entry.
@@ -66,8 +84,8 @@ async fn surface(tag: &str) -> (RpcSurface, PathBuf) {
     };
     store.save(&stored).expect("seed");
     let config = ayane::config::Config {
-        webauthn_rp_id: None,
-        webauthn_origins: Vec::new(),
+        webauthn_rp_id: webauthn.then(|| RP_ID.to_owned()),
+        webauthn_origins: webauthn.then(|| ORIGIN.to_owned()).into_iter().collect(),
         webauthn_rp_name: None,
         listen: "127.0.0.1:3023".parse().expect("listen"),
         log_filter: String::new(),
@@ -962,7 +980,14 @@ async fn serve(app: Router) -> SocketAddr {
         .expect("bind");
     let addr = listener.local_addr().expect("address");
     tokio::spawn(async move {
-        axum::serve(listener, app).await.expect("serve");
+        // ConnectInfo rides along exactly as `main` serves the router —
+        // the ws handler extracts the peer for the ceremony rate limits.
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .expect("serve");
     });
     addr
 }
@@ -1063,5 +1088,262 @@ async fn the_websocket_refuses_a_foreign_origin() {
         let head = upgrade_head(addr, host, Some(origin)).await;
         assert_eq!(status_of(&head), 403, "{origin} on {host:?}: {head}");
         assert!(!accepted(&head), "{origin} on {host:?}: {head}");
+    }
+}
+
+// ── the passkey ceremony surfaces ─────────────────────────────────────────
+
+mod passkey_ceremony {
+    use super::*;
+
+    const PROBE_IP: &str = "10.1.1.1";
+
+    /// `call`, from a named client address — the per-IP challenge throttle
+    /// only counts ceremonies that arrived from a resolvable address.
+    async fn call_from(surface: &RpcSurface, request: Value, ip: Option<&str>) -> Value {
+        let mut ctx = ayane::rpc::WsContext::new();
+        ctx.remote_ip = ip.map(str::to_owned);
+        let text = ayane::transport::handle_one_for_tests(surface, &mut ctx, &request.to_string())
+            .await
+            .expect("reply for request");
+        serde_json::from_str(&text).expect("json reply")
+    }
+
+    fn b64url(data: &[u8]) -> String {
+        use kirino::auth::passport::webauthn as wa;
+        wa::base64url_encode(data)
+    }
+
+    use coset::CborSerializable;
+
+    /// A real ES256 pair: the signing half stays in the test, the public
+    /// half is enrolled as the account's COSE credential row.
+    fn enrolled_keypair(id_seed: u8) -> (String, p256::ecdsa::SigningKey, String) {
+        use p256::elliptic_curve::Generate;
+        let key = p256::ecdsa::SigningKey::generate();
+        let sec1 = key.verifying_key().to_sec1_bytes();
+        let cose = coset::CoseKeyBuilder::new_ec2_pub_key(
+            coset::iana::EllipticCurve::P_256,
+            sec1[1..33].to_vec(),
+            sec1[33..65].to_vec(),
+        )
+        .algorithm(coset::iana::Algorithm::ES256)
+        .build();
+        let id = b64url(&[id_seed; 16]);
+        (id, key, b64url(&cose.to_vec().expect("cose bytes")))
+    }
+
+    /// §7.2 authenticator data: rpIdHash, UP|UV, the reported counter.
+    fn auth_data(counter: u32) -> Vec<u8> {
+        use sha2::Digest;
+        let mut data = sha2::Sha256::digest(RP_ID.as_bytes()).to_vec();
+        data.push(0x05);
+        data.extend_from_slice(&counter.to_be_bytes());
+        data
+    }
+
+    fn client_data_json(challenge: &str) -> Vec<u8> {
+        format!(
+            r#"{{"type":"webauthn.get","challenge":"{challenge}","origin":"{ORIGIN}","crossOrigin":false,"secureContext":true}}"#
+        )
+        .into_bytes()
+    }
+
+    fn sign_assertion(key: &p256::ecdsa::SigningKey, auth: &[u8], client_data: &[u8]) -> String {
+        use p256::ecdsa::signature::Signer;
+        use sha2::Digest;
+        let mut signed = auth.to_vec();
+        signed.extend_from_slice(&sha2::Sha256::digest(client_data));
+        let signature: p256::ecdsa::Signature = key.sign(&signed);
+        b64url(&signature.to_der().to_bytes())
+    }
+
+    async fn surface_with(tag: &str, accounts: Vec<ayane_proto::Account>) -> (RpcSurface, PathBuf) {
+        seeded_surface(tag, accounts, true).await
+    }
+
+    fn carrier(
+        id_seed: u8,
+        counter: u32,
+    ) -> (ayane_proto::Account, String, p256::ecdsa::SigningKey) {
+        let (id, key, cose) = enrolled_keypair(id_seed);
+        let account = ayane_proto::Account {
+            id: ACCOUNT_ID,
+            address: ayane_proto::Address::parse("test@example.test").expect("addr"),
+            display_name: "Test".to_owned(),
+            quota_bytes: 0,
+            totp: None,
+            passkeys: vec![ayane_proto::PasskeyCredential {
+                id: id.clone(),
+                public_key_cose: cose,
+                sign_counter: counter,
+                name: "test key".to_owned(),
+                created_at: 0,
+                transports: Vec::new(),
+            }],
+            admin: false,
+            passkey_user_handle: Some("handle-1".to_owned()),
+        };
+        (account, id, key)
+    }
+
+    /// One full sign-in ceremony against `surface`: begin from the probe
+    /// address, sign the issued challenge, assert.
+    async fn sign_in(
+        surface: &RpcSurface,
+        id: &str,
+        key: &p256::ecdsa::SigningKey,
+        counter_report: u32,
+    ) -> Value {
+        let begin = call_from(
+            surface,
+            rpc_request(
+                "session.passkeyBegin",
+                json!({ "address": "test@example.test" }),
+                json!(1),
+            ),
+            Some(PROBE_IP),
+        )
+        .await;
+        let challenge = begin["result"]["challenge_b64"]
+            .as_str()
+            .expect("issued challenge")
+            .to_owned();
+        let auth = auth_data(counter_report);
+        let client_data = client_data_json(&challenge);
+        let signature = sign_assertion(key, &auth, &client_data);
+        call_from(
+            surface,
+            rpc_request(
+                "session.passkeyLogin",
+                json!({
+                    "id": id,
+                    "authenticator_data_b64": b64url(&auth),
+                    "client_data_json_b64": b64url(&client_data),
+                    "signature_b64": signature,
+                }),
+                json!(2),
+            ),
+            Some(PROBE_IP),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_valid_assertion_mints_the_owner_session_and_advances_the_counter() {
+        let (account, id, key) = carrier(0x11, 5);
+        let (surface, _root) = surface_with("passkey-mint", vec![account]).await;
+        let reply = sign_in(&surface, &id, &key, 6).await;
+        assert_eq!(
+            reply["result"]["address"],
+            json!("test@example.test"),
+            "{reply}"
+        );
+        assert!(reply["result"]["token"].as_str().is_some(), "{reply}");
+        // The counter write persisted: the admin view reads back 6.
+        let token = admin_token(&surface).await;
+        let state = call(
+            &surface,
+            rpc_request("admin.state.get", json!({ "token": token }), json!(3)),
+        )
+        .await;
+        let counter = state["result"]["accounts"][0]["passkeys"][0]["sign_counter"]
+            .as_u64()
+            .expect("persisted counter");
+        assert_eq!(counter, 6, "{state}");
+    }
+
+    #[tokio::test]
+    async fn a_stalled_or_lowered_counter_is_refused() {
+        let (account, id, key) = carrier(0x12, 5);
+        let (surface, _root) = surface_with("passkey-stall", vec![account]).await;
+        // Equal count — the clone signature.
+        let reply = sign_in(&surface, &id, &key, 5).await;
+        assert!(
+            reply["error"].is_object(),
+            "equal count must refuse: {reply}"
+        );
+        // A counter-capable authenticator suddenly reporting zero.
+        let reply = sign_in(&surface, &id, &key, 0).await;
+        assert!(
+            reply["error"].is_object(),
+            "zero on a counted key must refuse: {reply}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_counterless_authenticator_signs_in() {
+        // Stored 0, reported 0: the (0, 0) shape a counter-less
+        // authenticator always presents — accepted, replay-guarded by the
+        // single-use challenge and the per-credential throttle instead.
+        let (account, id, key) = carrier(0x13, 0);
+        let (surface, _root) = surface_with("passkey-countless", vec![account]).await;
+        let reply = sign_in(&surface, &id, &key, 0).await;
+        assert!(reply["result"]["token"].as_str().is_some(), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn assertion_attempts_are_throttled_per_credential() {
+        let (account, id, key) = carrier(0x14, 0);
+        let (surface, _root) = surface_with("passkey-throttle", vec![account]).await;
+        let mut last = serde_json::Value::Null;
+        for attempt in 0..6 {
+            last = sign_in(&surface, &id, &key, 0).await;
+            if attempt < 5 {
+                assert!(
+                    last["result"]["token"].as_str().is_some(),
+                    "attempt {attempt} should pass: {last}"
+                );
+            }
+        }
+        // The sixth attempt lands on the cap: refused with the generic
+        // ceremony failure, never a token.
+        assert!(
+            last["error"].is_object(),
+            "the sixth attempt must refuse: {last}"
+        );
+        assert!(last["error"]["message"].is_string());
+    }
+
+    #[tokio::test]
+    async fn challenge_issuance_is_throttled_per_address() {
+        let (surface, _root) = surface_with("passkey-begin-throttle", demo_accounts()).await;
+        let mut last = serde_json::Value::Null;
+        for _ in 0..21 {
+            last = call_from(
+                &surface,
+                rpc_request("session.passkeyBegin", json!({}), json!(1)),
+                Some("10.9.9.9"),
+            )
+            .await;
+        }
+        assert!(
+            last["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("too many challenges")),
+            "the 21st challenge must refuse: {last}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_credential_bound_twice_is_refused_at_assertion() {
+        // The write path refuses duplicates; the raw store save here
+        // builds the impossible state anyway, because the assertion side
+        // must defend even against a store that predates the guard.
+        let (first, id, _key) = carrier(0x15, 3);
+        let (mut second, _id2, key2) = carrier(0x15, 3);
+        second.id = uuid::Uuid::new_v4();
+        second.address = ayane_proto::Address::parse("second@example.test").expect("addr");
+        second.passkeys[0].id = first.passkeys[0].id.clone();
+        let (surface, _root) = surface_with("passkey-multi-owner", vec![first, second]).await;
+        let reply = sign_in(&surface, &id, &key2, 4).await;
+        assert!(
+            reply["error"].is_object(),
+            "ambiguous ownership must refuse: {reply}"
+        );
+        assert!(
+            reply["result"].is_null(),
+            "no session may exist for an ambiguous credential: {reply}"
+        );
     }
 }

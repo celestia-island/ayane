@@ -398,7 +398,14 @@ async fn serve(app: Router) -> std::net::SocketAddr {
         .expect("bind");
     let addr = listener.local_addr().expect("address");
     tokio::spawn(async move {
-        axum::serve(listener, app).await.expect("serve");
+        // The full router's ws handler extracts ConnectInfo; serve the
+        // same shape `main` does.
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .expect("serve");
     });
     addr
 }

@@ -44,6 +44,7 @@ pub async fn ws_handler(
     State(surface): State<RpcSurface>,
     ws: WebSocketUpgrade,
     headers: HeaderMap,
+    addr: axum::extract::ConnectInfo<std::net::SocketAddr>,
 ) -> Response {
     // MUT:ws-same-origin — a browser page on another origin must not get
     // a socket here: checked before the handshake, from the request's own
@@ -51,7 +52,24 @@ pub async fn ws_handler(
     if !same_origin_or_no_origin(&headers) {
         return (StatusCode::FORBIDDEN, "cross-origin websocket refused").into_response();
     }
-    ws.on_upgrade(move |socket| ws_loop(surface, socket))
+    let ip = client_ip(&headers, addr.0);
+    ws.on_upgrade(move |socket| ws_loop(surface, ip, socket))
+}
+
+/// The client address behind the connection: the LAST `X-Forwarded-For`
+/// entry when the front proxy appended one (the proxy appends the peer it
+/// saw, so the last entry is the one it vouches for — earlier entries are
+/// client-controlled and spoofable), else the socket peer itself.
+fn client_ip(headers: &HeaderMap, peer: std::net::SocketAddr) -> Option<String> {
+    if let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        if let Some(last) = forwarded.rsplit(',').next() {
+            let candidate = last.trim();
+            if !candidate.is_empty() {
+                return Some(candidate.to_owned());
+            }
+        }
+    }
+    Some(peer.ip().to_string())
 }
 
 /// Whether a browser may upgrade this connection: every `Origin` the
@@ -132,8 +150,9 @@ fn split_host(raw: &str) -> Option<(String, Option<u16>)> {
     })
 }
 
-async fn ws_loop(surface: RpcSurface, mut socket: WebSocket) {
+async fn ws_loop(surface: RpcSurface, ip: Option<String>, mut socket: WebSocket) {
     let mut ctx = WsContext::new();
+    ctx.remote_ip = ip;
     while let Some(Ok(frame)) = socket.recv().await {
         let Message::Text(text) = frame else {
             continue; // binary/ping frames are not part of the contract
