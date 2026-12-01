@@ -1903,9 +1903,9 @@ dependencies = [
 
 [[package]]
 name = "kirino"
-version = "0.9.11"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84868ab662ba2374b1d407a1f0d49f41c7d8238f998b22f09bc8ed2e8e991353"
+checksum = "f9bd43e168bb20d7543f1587a4b7eaa5aa898f10a8822fc0fb6abfc040a09f47"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1968,9 +1968,9 @@ dependencies = [
 
 [[package]]
 name = "kirino-macro"
-version = "0.9.11"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d13fd5c196bfea93db6156056b9d4359f67a2cb12220240b31e1feb62a1ed809"
+checksum = "61052538b9ccd2374e88a0b37d13390889f8fb10e0b59afab5825aede9cf5dae"
 dependencies = [
  "proc-macro2",
  "quote",
