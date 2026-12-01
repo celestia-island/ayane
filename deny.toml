@@ -12,13 +12,18 @@ ignore = [
     # Remove this ignore when kirino moves to jiff and the last direct
     # chrono declaration here is gone. EXPIRY: 2027-01-31.
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained (no patched release exists); it stays a direct dependency only because kirino's auth contract carries chrono::DateTime in its public types. Expiry 2027-01-31." },
-    # RUSTSEC-2023-0071 (rsa Marvin Attack, patched in rsa 0.10): the
-    # 0.9 line arrives only through mail-auth's DKIM verification, which
-    # is public-key work — ayane holds no RSA private key and never runs
-    # the decrypt path the timing side channel applies to. The jsonwebtoken
-    # leg of this advisory left with the jsonwebtoken 12 bump. Revisit when
-    # mail-auth moves to rsa 0.10.
-    { id = "RUSTSEC-2023-0071", reason = "rsa 0.9 via mail-auth DKIM verification only — public-key work, no decrypt path; no patched mail-auth line exists yet (0.16.1 still reqs ^0.9.8). RE-REVIEW: 2027-01-31." },
+    # RUSTSEC-2023-0071 (rsa Marvin Attack, patched in rsa 0.10): the 0.9
+    # line arrives only through mail-auth (0.16.0 pinned; 0.16.1 also reqs
+    # ^0.9.8). ayane DOES hold an RSA private key and DOES run rsa 0.9
+    # private-key arithmetic — DKIM outbound signing is RSASSA-PKCS1-v1_5,
+    # which internally rides the same private-key modular exponentiation.
+    # The Marvin oracle, though, needs attacker-chosen ciphertext fed to a
+    # private-key DECRYPT with observable timing; what ayane signs is the
+    # digest of its own outbound mail (attacker-uncontrolled input), the
+    # operation runs only where DKIM outbound signing is configured, and
+    # there is no path where an attacker's bytes become the ciphertext.
+    # No oracle. Revisit when mail-auth moves to rsa 0.10.
+    { id = "RUSTSEC-2023-0071", reason = "rsa 0.9 via mail-auth DKIM signing and verification — the private-key arithmetic runs, but the Marvin oracle needs attacker-chosen ciphertext into a private-key decrypt, which ayane never does (it signs its own outbound digests, and only where DKIM signing is configured). No patched mail-auth line exists yet (0.16.0 pinned, 0.16.1 also reqs ^0.9.8). RE-REVIEW: 2027-01-31." },
     # The jsonwebtoken-11-era exemptions (RUSTSEC-2023-0071 rsa,
     # RUSTSEC-2026-0387 crypto-bigint, RUSTSEC-2026-0620 curve25519-dalek)
     # left with the kirino 0.11 / jsonwebtoken 12 bump: rsa 0.10.0,
