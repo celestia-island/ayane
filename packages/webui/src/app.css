@@ -394,3 +394,9 @@ body {
   display: flex;
   gap: var(--space-8, 0.5rem);
 }
+
+/* A failed slice write reports inside the editor that produced it. */
+.ay-row-editor-error {
+  color: rgb(var(--color-error));
+  font-size: var(--text-xs, 0.75rem);
+}

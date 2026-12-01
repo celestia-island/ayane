@@ -1,21 +1,23 @@
 import { computed, defineComponent, onMounted, ref, type CSSProperties } from "vue";
-import { ScanSearch, Sparkles, Tags } from "lucide-vue-next";
+import { Pencil, ScanSearch, Sparkles, Tags } from "lucide-vue-next";
 
 import {
   HkAdminTablePage,
   HkBadge,
   HkButton,
   HkCardList,
+  HkInput,
   HkListRow,
   HkPageHeader,
   HkScrollContainer,
   HkSectionHeader,
   HkSkeletonList,
+  HkSwitch,
 } from "@celestia-island/hikari";
 
 import { rpc } from "../lib/rpc";
 import { t } from "../lib/i18n";
-import { toastError } from "../lib/toast";
+import { toastError, toastSuccess } from "../lib/toast";
 
 interface AuditHit {
   /** The message id (a maildir file name), absent when the reader did not
@@ -26,6 +28,17 @@ interface AuditHit {
   keyword?: string;
   ai_verdict?: string;
 }
+
+/** The slice the audit surface reads and writes: the configuration, never
+ *  the arona credential (the server reports only whether one is stored). */
+interface AuditSlice {
+  enabled: boolean;
+  keywords: string[];
+  ai: { enabled: boolean; endpoint: string; model: string; hasToken: boolean };
+}
+
+/** Which row's editor is unfolded under it. */
+type Editor = "keywords" | "ai" | null;
 
 interface AuditReport {
   scanned: number;
@@ -50,27 +63,99 @@ export default defineComponent({
   name: "NetAuditView",
   setup() {
     const keywords = ref<string[]>([]);
+    const enabled = ref(false);
     const aiEnabled = ref(false);
     const aiEndpoint = ref("");
+    const aiModel = ref("");
+    const aiHasToken = ref(false);
+    /** Which row's editor is open, if any. */
+    const editor = ref<Editor>(null);
+    const draftKeywords = ref("");
+    const draftAiEnabled = ref(false);
+    const draftAiEndpoint = ref("");
+    const draftAiModel = ref("");
+    const draftAiToken = ref("");
+    const draftError = ref("");
+    const busy = ref(false);
     const loading = ref(true);
     const running = ref(false);
     const report = ref<AuditReport | null>(null);
     const error = ref<string | undefined>(undefined);
 
+    /** The audit slice, read through its own RPC — the whole-state read
+     *  would also drag every account across the wire for three rows. */
     onMounted(async () => {
+      await load();
+    });
+
+    async function load(): Promise<void> {
+      loading.value = true;
       try {
-        const state = await rpc.call<{ audit?: { keywords?: string[]; ai?: { enabled?: boolean; endpoint?: string } } }>(
-          "admin.state.get",
-        );
-        keywords.value = state.audit?.keywords ?? [];
-        aiEnabled.value = state.audit?.ai?.enabled ?? false;
-        aiEndpoint.value = state.audit?.ai?.endpoint ?? "";
+        const slice = await rpc.call<AuditSlice>("admin.audit.get", {});
+        enabled.value = slice.enabled;
+        keywords.value = slice.keywords;
+        aiEnabled.value = slice.ai.enabled;
+        aiEndpoint.value = slice.ai.endpoint;
+        aiModel.value = slice.ai.model;
+        aiHasToken.value = slice.ai.hasToken;
       } catch (e) {
         toastError(e);
       } finally {
         loading.value = false;
       }
-    });
+    }
+
+    /** One editor at a time, unfolded under its own row. */
+    function toggleEditor(which: Editor): void {
+      editor.value = editor.value === which ? null : which;
+      draftError.value = "";
+      if (editor.value === "keywords") draftKeywords.value = keywords.value.join(", ");
+      if (editor.value === "ai") {
+        draftAiEnabled.value = aiEnabled.value;
+        draftAiEndpoint.value = aiEndpoint.value;
+        draftAiModel.value = aiModel.value;
+      }
+    }
+
+    async function saveKeywords(): Promise<void> {
+      const parsed = draftKeywords.value
+        .split(",")
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0);
+      await save({ keywords: parsed });
+    }
+
+    async function saveAi(): Promise<void> {
+      await save({
+        ai: {
+          enabled: draftAiEnabled.value,
+          endpoint: draftAiEndpoint.value.trim(),
+          model: draftAiModel.value.trim(),
+          // An empty box means "keep the stored token": the panel never
+          // learns the value, so it cannot send it back.
+          ...(draftAiToken.value.trim() ? { api_token: draftAiToken.value.trim() } : {}),
+        },
+      });
+    }
+
+    /** The slice write: only the fields this press names are sent, so a
+     *  panel action can never clear a setting it does not show. */
+    async function save(body: Record<string, unknown>): Promise<void> {
+      busy.value = true;
+      draftError.value = "";
+      try {
+        await rpc.call("admin.audit.put", body);
+        await load();
+        editor.value = null;
+        draftAiToken.value = "";
+        toastSuccess(t("admin.saved"));
+      } catch (e) {
+        toastError(e);
+        draftError.value = t("err.adminFailed");
+      } finally {
+        busy.value = false;
+      }
+    }
 
     async function run(): Promise<void> {
       running.value = true;
@@ -140,12 +225,82 @@ export default defineComponent({
                           icon={Tags} iconTone="muted"
                           title={t("net.audit.keywords")}
                           subtitle={keywordsSubtitle.value}
+                          actions={[
+                            {
+                              name: editor.value === "keywords" ? t("account.editorCollapse") : t("admin.edit"),
+                              icon: Pencil,
+                              onSelect: () => toggleEditor("keywords"),
+                            },
+                          ]}
                         />
+                        {/* The editor unfolds under ITS row (constitution
+                            §4), one at a time. */}
+                        {editor.value === "keywords" && (
+                          <div class="ay-row-editor">
+                            <HkInput
+                              modelValue={draftKeywords.value}
+                              onUpdate:modelValue={(v: string) => (draftKeywords.value = v)}
+                              label={t("net.audit.keywords")}
+                              hint={t("net.audit.keywordsHint")}
+                            />
+                            {draftError.value && <div class="ay-row-editor-error">{draftError.value}</div>}
+                            <div class="ay-row-editor-actions">
+                              <HkButton variant="primary" size="sm" loading={busy.value} onClick={() => void saveKeywords()}>
+                                {t("admin.save")}
+                              </HkButton>
+                              <HkButton variant="ghost" size="sm" onClick={() => toggleEditor("keywords")}>
+                                {t("account.editorCollapse")}
+                              </HkButton>
+                            </div>
+                          </div>
+                        )}
                         <HkListRow
                           icon={Sparkles} iconTone="muted"
                           title={t("net.audit.ai")}
                           subtitle={aiSubtitle.value}
+                          actions={[
+                            {
+                              name: editor.value === "ai" ? t("account.editorCollapse") : t("admin.edit"),
+                              icon: Pencil,
+                              onSelect: () => toggleEditor("ai"),
+                            },
+                          ]}
                         />
+                        {editor.value === "ai" && (
+                          <div class="ay-row-editor">
+                            <HkSwitch
+                              modelValue={draftAiEnabled.value}
+                              onUpdate:modelValue={(v: boolean) => (draftAiEnabled.value = v)}
+                              label={t("net.audit.aiEnabled")}
+                            />
+                            <HkInput
+                              modelValue={draftAiEndpoint.value}
+                              onUpdate:modelValue={(v: string) => (draftAiEndpoint.value = v)}
+                              label={t("net.audit.aiEndpoint")}
+                            />
+                            <HkInput
+                              modelValue={draftAiModel.value}
+                              onUpdate:modelValue={(v: string) => (draftAiModel.value = v)}
+                              label={t("net.audit.aiModel")}
+                            />
+                            <HkInput
+                              modelValue={draftAiToken.value}
+                              onUpdate:modelValue={(v: string) => (draftAiToken.value = v)}
+                              type="password"
+                              label={t("net.audit.aiToken")}
+                              hint={aiHasToken.value ? t("net.audit.aiTokenStored") : t("net.audit.aiTokenHint")}
+                            />
+                            {draftError.value && <div class="ay-row-editor-error">{draftError.value}</div>}
+                            <div class="ay-row-editor-actions">
+                              <HkButton variant="primary" size="sm" loading={busy.value} onClick={() => void saveAi()}>
+                                {t("admin.save")}
+                              </HkButton>
+                              <HkButton variant="ghost" size="sm" onClick={() => toggleEditor("ai")}>
+                                {t("account.editorCollapse")}
+                              </HkButton>
+                            </div>
+                          </div>
+                        )}
                         <HkListRow
                           icon={ScanSearch} iconTone="muted"
                           title={t("net.audit.lastScan")}
