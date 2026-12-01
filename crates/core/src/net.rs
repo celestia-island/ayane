@@ -101,6 +101,13 @@ pub struct InboundPeer {
     pub recipients: u64,
     /// Recipients refused at `RCPT` (additive field).
     pub refused: u64,
+    /// The RIR network region the address is administered by (additive
+    /// field; the dashboard's globe anchors and groups by it).
+    pub region: ayane_smtpd::region::NetRegion,
+    /// The masked segment the globe pins this peer's visitor tag by
+    /// (additive field; `62.60.134.*` shape — the address itself stays
+    /// in `peer`).
+    pub segment: String,
 }
 
 /// One aggregated outbound destination.
@@ -147,6 +154,8 @@ pub fn traffic_reply(snapshot: &TrafficSnapshot) -> serde_json::Value {
             messages: row.messages,
             recipients: row.recipients,
             refused: row.refused,
+            region: row.region,
+            segment: row.segment.clone(),
         })
         .collect();
     let outbound: Vec<OutboundPeer> = snapshot
@@ -176,6 +185,10 @@ pub fn traffic_reply(snapshot: &TrafficSnapshot) -> serde_json::Value {
         map.insert(
             "totals".to_owned(),
             serde_json::to_value(snapshot.totals).unwrap_or_else(|_| serde_json::json!({})),
+        );
+        map.insert(
+            "series".to_owned(),
+            serde_json::to_value(&snapshot.series).unwrap_or_else(|_| serde_json::json!([])),
         );
     }
     value
@@ -217,6 +230,17 @@ mod tests {
         assert_eq!(reply["requested_seconds"], 72 * 3600);
         assert_eq!(reply["window_seconds"], 24 * 3600);
         assert_eq!(reply["totals"]["connects"], 2);
+        // The dashboard's additive fields: the region the globe anchors the
+        // peer under, the masked segment its visitor tag shows, and the
+        // service-wide per-minute series the visit chart aggregates.
+        assert_eq!(reply["inbound"][0]["region"], "apnic", "203/8 is APNIC's");
+        assert_eq!(reply["inbound"][0]["segment"], "203.0.113.*");
+        assert_eq!(reply["series"][0]["epoch"], reply["series"][0]["epoch"]);
+        assert_eq!(reply["series"][0]["connects"], 2);
+        assert_eq!(reply["series"][0]["messages_in"], 1);
+        assert_eq!(reply["series"][0]["recipients_in"], 2);
+        assert_eq!(reply["series"][0]["outbound_sent"], 3);
+        assert_eq!(reply["series"][0]["outbound_deferred"], 1);
     }
 
     #[test]
@@ -227,5 +251,8 @@ mod tests {
         assert_eq!(reply["inbound"], serde_json::json!([]));
         assert_eq!(reply["outbound"], serde_json::json!([]));
         assert_eq!(reply["totals"]["messages_in"], 0);
+        // The series is an empty array, never a missing key: the chart
+        // draws "no traffic" from it without a shape check.
+        assert_eq!(reply["series"], serde_json::json!([]));
     }
 }

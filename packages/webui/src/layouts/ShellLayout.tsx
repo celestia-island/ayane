@@ -549,10 +549,14 @@ export default defineComponent({
                     <HkStatusBar
                       standalone={false}
                       // A module switcher shares the band on these pages:
-                      // the status tag collapses to the bare dot (the
-                      // versions stay one hover away) so the centre strip
-                      // keeps its width down to narrow laptops.
+                      // compact keeps the status light bare, but the
+                      // panel/engine versions stay inline on wide screens
+                      // (the sheet folds them back under 1024px, where
+                      // the switcher's width wins) — the user asked for
+                      // the versions to be readable at the bottom left
+                      // (2026-12-01) without giving up the switcher.
                       compact={modules.length > 0}
+                      inlineVersions={true}
                       version={__AYANE_VERSION__}
                       engineVersion={engineVersion.value}
                       connectionStatus={connState.value}

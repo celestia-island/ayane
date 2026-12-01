@@ -181,6 +181,7 @@ pub mod metrics;
 pub mod outbound;
 pub mod policy;
 pub mod queue;
+pub mod region;
 pub mod retry;
 pub mod rspamd;
 pub mod server;

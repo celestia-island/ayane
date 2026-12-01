@@ -8,14 +8,16 @@
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {
-    "@celestia-island/hikari": "^0.55.520",
+    "@celestia-island/hikari": "^0.55.524",
     "@celestia-island/kirino": "^0.9",
     "lucide-vue-next": "^1",
+    "three": "^0.185",
     "vue": "^3",
     "vue-router": "^5"
   },
   "devDependencies": {
     "@types/node": "^24",
+    "@types/three": "^0.185",
     "@vitejs/plugin-vue": "^6",
     "@vitejs/plugin-vue-jsx": "^5",
     "sass": "^1",

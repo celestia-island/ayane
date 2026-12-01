@@ -16,6 +16,7 @@ export const MODULE_PAGES = {
     key: "net-traffic",
     labelKey: "net.modules",
     modules: [
+      { value: "dashboard", labelKey: "net.dash.module" },
       { value: "inbound", labelKey: "net.traffic.in" },
       { value: "outbound", labelKey: "net.traffic.out" },
     ],

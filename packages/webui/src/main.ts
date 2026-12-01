@@ -85,7 +85,7 @@ const router = createRouter({
         { path: "admin/:module", component: () => import("./views/UsersView.vue") },
         { path: "net-cert", redirect: "/net-cert/tls" },
         { path: "net-cert/:module", component: () => import("./views/NetCertView.tsx") },
-        { path: "net-traffic", redirect: "/net-traffic/inbound" },
+        { path: "net-traffic", redirect: "/net-traffic/dashboard" },
         { path: "net-traffic/:module", component: () => import("./views/NetTrafficView.tsx") },
 
         { path: "net-lists", component: () => import("./views/NetListsView.vue") },

@@ -153,6 +153,15 @@ pub struct PeerTraffic {
     pub recipients: u64,
     /// Recipients it was refused in the window.
     pub refused: u64,
+    /// The RIR network region the address is administered by — what the
+    /// dashboard's globe groups and anchors this peer under. Offline
+    /// attribution (the registry tables in [`crate::region`]); it never
+    /// guesses.
+    pub region: crate::region::NetRegion,
+    /// The masked segment the globe pins this peer's visitor tag by
+    /// (`62.60.134.*`, or an IPv6 first-five-groups form). The full
+    /// address stays in `peer`; only the tag shows the segment.
+    pub segment: String,
 }
 
 /// One row of the outbound table: a destination domain, and what happened to
@@ -199,6 +208,36 @@ pub struct TrafficTotals {
     pub spam_scan_nanos: u64,
 }
 
+/// One per-minute point of the traffic series — the whole service's
+/// counters for one [`BUCKET_SECONDS`] bucket. This is what the
+/// dashboard's visit chart draws its bars from (the caller aggregates
+/// buckets to its own bar width); a bucket with no events has no point,
+/// so a quiet minute is an absent row, not a zero the ring invents.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct TrafficPoint {
+    /// The bucket's start, seconds since the epoch (a [`BUCKET_SECONDS`]
+    /// grid mark, the same clock the ring indexes).
+    pub epoch: u64,
+    /// Accepted inbound connections.
+    pub connects: u64,
+    /// Messages queued by the listener.
+    pub messages_in: u64,
+    /// Recipients accepted at `RCPT`.
+    pub recipients_in: u64,
+    /// Recipients refused at `RCPT`.
+    pub recipients_refused: u64,
+    /// Recipients the outbound transport delivered.
+    pub outbound_sent: u64,
+    /// Recipients deferred.
+    pub outbound_deferred: u64,
+    /// Recipients that ended in a bounce.
+    pub outbound_bounced: u64,
+    /// Messages the content scanner answered for.
+    pub spam_scanned: u64,
+    /// Messages the content scan refused.
+    pub spam_rejected: u64,
+}
+
 /// The whole traffic report for one window.
 ///
 /// `inbound` and `outbound` are the two tables the page draws. The rest is
@@ -215,6 +254,10 @@ pub struct TrafficSnapshot {
     pub inbound: Vec<PeerTraffic>,
     /// Outbound destination domains in the window, busiest first.
     pub outbound: Vec<DomainTraffic>,
+    /// The whole service's per-minute series within the window, oldest
+    /// first — the buckets the visit chart aggregates into bars. Sparse:
+    /// only buckets with events carry a point.
+    pub series: Vec<TrafficPoint>,
     /// Totals over the same window.
     pub totals: TrafficTotals,
 }
@@ -283,9 +326,12 @@ impl Metrics {
             .ring
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let bucket = bucket_of(now_epoch);
         let series = ring.peers.entry(peer.to_owned()).or_default();
-        let bucket = series.entry(bucket_of(now_epoch)).or_insert([0; COUNTERS]);
-        bucket[counter as usize] = bucket[counter as usize].saturating_add(count);
+        let cell = series.entry(bucket).or_insert([0; COUNTERS]);
+        cell[counter as usize] = cell[counter as usize].saturating_add(count);
+        let cell = ring.global.entry(bucket).or_insert([0; COUNTERS]);
+        cell[counter as usize] = cell[counter as usize].saturating_add(count);
         ring.trim(now_epoch);
     }
 
@@ -300,9 +346,12 @@ impl Metrics {
             .ring
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let bucket = bucket_of(now_epoch);
         let series = ring.domains.entry(domain.to_owned()).or_default();
-        let bucket = series.entry(bucket_of(now_epoch)).or_insert([0; COUNTERS]);
-        bucket[counter as usize] = bucket[counter as usize].saturating_add(count);
+        let cell = series.entry(bucket).or_insert([0; COUNTERS]);
+        cell[counter as usize] = cell[counter as usize].saturating_add(count);
+        let cell = ring.global.entry(bucket).or_insert([0; COUNTERS]);
+        cell[counter as usize] = cell[counter as usize].saturating_add(count);
         ring.trim(now_epoch);
     }
 
@@ -359,6 +408,8 @@ impl Metrics {
         let mut inbound_rows: Vec<PeerTraffic> = inbound
             .into_iter()
             .map(|(peer, counts)| PeerTraffic {
+                segment: crate::region::segment_label(&peer),
+                region: crate::region::region_for_ip(&peer),
                 peer,
                 connects: counts[Counter::Connects as usize],
                 messages: counts[Counter::MessagesIn as usize],
@@ -406,11 +457,52 @@ impl Metrics {
         totals.spam_rejected = self.total(Counter::SpamRejected);
         totals.spam_scan_errors = self.total(Counter::SpamScanErrors);
         totals.spam_scan_nanos = self.total(Counter::SpamScanNanos);
+        // The service-wide per-minute series: the global buckets every
+        // series-recording event wrote, within the same window the tables
+        // answer for, oldest first (the chart reads it left to right).
+        let mut series: Vec<TrafficPoint> = {
+            let ring = self
+                .ring
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            ring.global
+                .range(from..)
+                .map(|(epoch, counts)| TrafficPoint {
+                    epoch: *epoch,
+                    connects: counts[Counter::Connects as usize],
+                    messages_in: counts[Counter::MessagesIn as usize],
+                    recipients_in: counts[Counter::RecipientsIn as usize],
+                    recipients_refused: counts[Counter::RecipientsRefused as usize],
+                    outbound_sent: counts[Counter::OutboundSent as usize],
+                    outbound_deferred: counts[Counter::OutboundDeferred as usize],
+                    outbound_bounced: counts[Counter::OutboundBounced as usize],
+                    spam_scanned: counts[Counter::SpamScanned as usize],
+                    spam_rejected: counts[Counter::SpamRejected as usize],
+                })
+                .collect()
+        };
+        // A point whose every counter is zero is not drawn by anything —
+        // and the saturating-add path cannot produce one except through
+        // an eviction race that keeps an empty bucket. Dropping it keeps
+        // the sparse contract (`a bucket with no events has no point`)
+        // true even then.
+        series.retain(|point| {
+            point.connects > 0
+                || point.messages_in > 0
+                || point.recipients_in > 0
+                || point.recipients_refused > 0
+                || point.outbound_sent > 0
+                || point.outbound_deferred > 0
+                || point.outbound_bounced > 0
+                || point.spam_scanned > 0
+                || point.spam_rejected > 0
+        });
         TrafficSnapshot {
             requested_seconds,
             window_seconds,
             inbound: inbound_rows,
             outbound: outbound_rows,
+            series,
             totals,
         }
     }
@@ -547,6 +639,10 @@ fn bucket_of(now_epoch: u64) -> u64 {
 struct Ring {
     peers: BTreeMap<String, PeerSeries>,
     domains: BTreeMap<String, PeerSeries>,
+    /// The service-wide buckets: exactly what the per-peer/per-domain
+    /// series wrote, summed into one series. Trimmed with the same
+    /// window as the tables.
+    global: PeerSeries,
 }
 
 impl Ring {
@@ -560,6 +656,7 @@ impl Ring {
     /// limit.
     fn trim(&mut self, now_epoch: u64) {
         let oldest = bucket_of(now_epoch).saturating_sub(BUCKET_SECONDS * BUCKETS as u64);
+        self.global.retain(|epoch, _| *epoch >= oldest);
         fn prune(series: &mut PeerSeries, oldest: u64) {
             series.retain(|epoch, _| *epoch >= oldest);
         }
@@ -623,6 +720,14 @@ mod tests {
         assert_eq!(snapshot.inbound[0].messages, 1);
         assert_eq!(snapshot.inbound[0].recipients, 3);
         assert_eq!(snapshot.inbound[1].refused, 2);
+        // The region/segment attribution rides each row: 203/8 is APNIC's,
+        // and the segment masks only the display tail.
+        assert_eq!(
+            snapshot.inbound[0].region,
+            crate::region::NetRegion::Apnic,
+            "203/8 is allocated to APNIC"
+        );
+        assert_eq!(snapshot.inbound[0].segment, "203.0.113.*");
         assert_eq!(snapshot.outbound.len(), 2);
         assert_eq!(
             snapshot.outbound[0].domain, "dest.example",
@@ -638,6 +743,59 @@ mod tests {
         assert_eq!(snapshot.totals.delivered_local, 5);
         assert_eq!(snapshot.totals.outbound_sent, 4);
         assert_eq!(metrics.total(Counter::Connects), 3);
+    }
+
+    #[test]
+    fn the_series_carries_the_service_wide_per_minute_buckets() {
+        let metrics = Metrics::new();
+        // Two peers in the same minute, a domain in another minute, and a
+        // quiet minute in between that must carry no point at all. The
+        // fixture anchors to a bucket edge so `minute(n)` IS a bucket mark
+        // and the assertions read as minutes, not as off-grid epochs.
+        let edge = 1_700_000_000u64 - (1_700_000_000u64 % crate::metrics::BUCKET_SECONDS);
+        let minute = |n: u64| edge + n * crate::metrics::BUCKET_SECONDS;
+        metrics.record_peer("203.0.113.9", Counter::Connects, 2, minute(1));
+        metrics.record_peer("198.51.100.7", Counter::MessagesIn, 1, minute(1));
+        metrics.record_domain("dest.example", Counter::OutboundSent, 4, minute(3));
+        metrics.record_peer("203.0.113.9", Counter::RecipientsRefused, 2, minute(1));
+
+        let snapshot = metrics.snapshot(minute(5), 24 * 3600);
+        // Minute 1 folds both peers' counters into one point; minute 2 is
+        // absent (sparse); minute 3 carries the outbound counters.
+        assert_eq!(snapshot.series.len(), 2, "{:?}", snapshot.series);
+        assert_eq!(snapshot.series[0].epoch, minute(1));
+        assert_eq!(snapshot.series[0].connects, 2);
+        assert_eq!(snapshot.series[0].messages_in, 1);
+        assert_eq!(snapshot.series[0].recipients_refused, 2);
+        assert_eq!(snapshot.series[0].outbound_sent, 0);
+        assert_eq!(snapshot.series[1].epoch, minute(3));
+        assert_eq!(snapshot.series[1].outbound_sent, 4);
+        // The window still cuts the series: an hour reaches both points.
+        let hour = metrics.snapshot(minute(5), 3600);
+        assert_eq!(hour.series.len(), 2);
+        // A two-minute window reaches only minute 3 — and its outbound
+        // counters travel with it while minute 1's inbound stays out.
+        let two_min = metrics.snapshot(minute(5), 120);
+        assert_eq!(two_min.series.len(), 1);
+        assert_eq!(two_min.series[0].epoch, minute(3));
+        assert_eq!(two_min.series[0].outbound_sent, 4);
+        assert_eq!(two_min.series[0].connects, 0);
+    }
+
+    #[test]
+    fn a_quiet_minute_never_invents_a_series_point() {
+        let metrics = Metrics::new();
+        let now = 1_700_000_000u64;
+        // One event, one bucket: exactly one point, no zero-padded tail.
+        metrics.record_peer("203.0.113.9", Counter::Connects, 1, now);
+        let snapshot = metrics.snapshot(now, 24 * 3600);
+        assert_eq!(snapshot.series.len(), 1);
+        assert_eq!(snapshot.series[0].connects, 1);
+        // The local-delivery counter never enters the series (it has no
+        // series recording): `add` alone must not mint a point.
+        metrics.add(Counter::DeliveredLocal, 5);
+        let snapshot = metrics.snapshot(now + 10, 24 * 3600);
+        assert_eq!(snapshot.series.len(), 1, "{:?}", snapshot.series);
     }
 
     #[test]
