@@ -16,13 +16,24 @@ import {
   HkSwitch,
   type BadgeVariant,
   type HkTableSection,
-  type ModalAction,
 } from "@celestia-island/hikari";
 
 import { rpc } from "../lib/rpc";
-import { t } from "../lib/i18n";
+import { localizeError, t } from "../lib/i18n";
 import { toastError, toastSuccess } from "../lib/toast";
 import { usePageCreateAction } from "../lib/pageChrome";
+
+/** The apply report's honest toast: partial reloads say so. */
+function toastApplied(reply: unknown): void {
+  const reloaded = (reply as { applied?: { reloaded?: { ok: boolean }[] } })?.applied?.reloaded;
+  const allOk = !reloaded || reloaded.every((r) => r.ok);
+  toastSuccess(allOk ? t("admin.applied") : t("admin.applyPartial"));
+}
+
+/** The window-visible form of a rejection (the toast's own extraction). */
+function errText(e: unknown): string {
+  return localizeError(e instanceof Error ? e.message : String(e));
+}
 
 interface DnsCheck {
   check: string;
@@ -167,12 +178,17 @@ usePageCreateAction({
 });
 
 /** The create window's submit: one entity, written and applied by the
- *  server in the same RPC, then the roster re-reads the server's truth. */
+ *  server in the same RPC, then the roster re-reads the server's truth.
+ *  A rejection shows IN the window (the form stays open for fixing);
+ *  `createBusy` guards the double press. */
 async function submitCreate(): Promise<void> {
+  if (createBusy.value) return;
   createError.value = "";
+  createBusy.value = true;
   try {
+    let result: unknown;
     if (activeModule.value === "domains") {
-      await rpc.call("admin.domains.put", {
+      result = await rpc.call("admin.domains.put", {
         name: domainDraft.value.name.trim(),
         catch_all: domainDraft.value.catch_all.trim(),
         enabled: domainDraft.value.enabled,
@@ -183,7 +199,7 @@ async function submitCreate(): Promise<void> {
         return;
       }
       const mib = Number(accountDraft.value.quota_mib);
-      await rpc.call("admin.accounts.create", {
+      result = await rpc.call("admin.accounts.create", {
         address: accountDraft.value.address.trim(),
         display_name: accountDraft.value.display_name.trim(),
         password: accountDraft.value.password,
@@ -192,10 +208,12 @@ async function submitCreate(): Promise<void> {
       });
     }
     createOpen.value = false;
-    toastSuccess(t("admin.applied"));
+    toastApplied(result);
     await loadAll();
   } catch (e) {
-    toastError(e);
+    createError.value = errText(e);
+  } finally {
+    createBusy.value = false;
   }
 }
 
@@ -247,12 +265,12 @@ async function submitReset(): Promise<void> {
   }
   busy.value = true;
   try {
-    await rpc.call("admin.accounts.setPassword", { address: target.address, password: resetDraft.value.password });
+    const result = await rpc.call("admin.accounts.setPassword", { address: target.address, password: resetDraft.value.password });
     resetOpen.value = false;
     accountManage.close();
-    toastSuccess(t("users.passwordReset"));
+    toastApplied(result);
   } catch (e) {
-    toastError(e);
+    resetError.value = errText(e);
   } finally {
     busy.value = false;
   }
@@ -260,19 +278,20 @@ async function submitReset(): Promise<void> {
 
 async function submitDomainEdit(): Promise<void> {
   const target = domainManage.row.value;
-  if (!target) return;
+  if (!target || busy.value) return;
+  domainEditError.value = "";
   busy.value = true;
   try {
-    await rpc.call("admin.domains.put", {
+    const result = await rpc.call("admin.domains.put", {
       name: target.name,
       catch_all: domainEditDraft.value.catch_all.trim(),
       enabled: domainEditDraft.value.enabled,
     });
     domainManage.close();
-    toastSuccess(t("admin.applied"));
+    toastApplied(result);
     await loadAll();
   } catch (e) {
-    toastError(e);
+    domainEditError.value = errText(e);
   } finally {
     busy.value = false;
   }
@@ -280,7 +299,7 @@ async function submitDomainEdit(): Promise<void> {
 
 async function submitDomainDelete(): Promise<void> {
   const target = domainManage.row.value;
-  if (!target) return;
+  if (!target || busy.value) return;
   busy.value = true;
   try {
     await rpc.call("admin.domains.delete", { name: target.name });
@@ -288,7 +307,8 @@ async function submitDomainDelete(): Promise<void> {
     toastSuccess(t("users.domainDeleted"));
     await loadAll();
   } catch (e) {
-    toastError(e);
+    domainEditError.value = errText(e);
+    domainManage.open.value = true;
   } finally {
     busy.value = false;
   }
@@ -302,22 +322,6 @@ function openDomainManage(target: DomainRow, opener?: HTMLElement): void {
   domainEditError.value = "";
   domainManage.openForRow(target, opener);
 }
-
-const accountWindowActions = computed<ModalAction[]>(() => [
-  {
-    label: t("users.resetPassword"),
-    variant: "primary",
-    disabled: busy.value,
-    onClick: () => openReset(),
-  },
-  { label: t("admin.cancel"), variant: "ghost", disabled: busy.value, onClick: () => accountManage.close() },
-]);
-
-const domainWindowActions = computed<ModalAction[]>(() => [
-  { label: t("users.deleteDomain"), variant: "danger", disabled: busy.value, onClick: () => void submitDomainDelete() },
-  { label: t("admin.cancel"), variant: "ghost", disabled: busy.value, onClick: () => domainManage.close() },
-  { label: t("admin.edit"), variant: "primary", loading: busy.value, onClick: () => void submitDomainEdit() },
-]);
 
 const accountColumns = computed(() => [
   { key: "address", title: t("users.col.address") },

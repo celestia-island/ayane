@@ -2005,7 +2005,7 @@ async fn account_create(app: &AppState, params: &Value) -> Result<Value, AppErro
         .and_then(Value::as_u64)
         .unwrap_or(0);
     let admin = params.get("admin").and_then(Value::as_bool) == Some(true);
-    let created = update_state(app, &mut |stored| {
+    update_state(app, &mut |stored| {
         let display_name = display_name.clone();
         let hash = hash.clone();
         if stored
@@ -2123,7 +2123,7 @@ fn domain_fields(params: &Value) -> Result<(String, Option<ayane_proto::Address>
 /// here so the window sends the bare mailbox (`postmaster`).
 async fn domain_put(app: &AppState, params: &Value) -> Result<Value, AppError> {
     let (name, catch_all, enabled) = domain_fields(params)?;
-    let saved = update_state(app, &mut |stored| {
+    update_state(app, &mut |stored| {
         let catch_all = catch_all.clone();
         match stored
             .desired
@@ -2156,7 +2156,7 @@ async fn domain_put(app: &AppState, params: &Value) -> Result<Value, AppError> {
 async fn domain_delete(app: &AppState, params: &Value) -> Result<Value, AppError> {
     let name = required(params, "name")?;
     let name = name.trim().to_ascii_lowercase();
-    let removed = update_state(app, &mut |stored| {
+    update_state(app, &mut |stored| {
         let before = stored.desired.domains.len();
         stored.desired.domains.retain(|domain| domain.name != name);
         if stored.desired.domains.len() == before {

@@ -99,26 +99,29 @@ async function load(): Promise<void> {
 }
 onMounted(load);
 
-/** Submit means EFFECT: every write lands in the policy AND hands the
- *  engine its reload in the same breath (the list page's own hint, now
- *  one action instead of Save-then-Apply). No local-until-Save state
- *  remains on the page: what a row shows is what the server holds. */
-async function persist(): Promise<void> {
+/** Submit means EFFECT: the NEXT state is computed from the caller's
+ *  delta, written, applied, and only then lands in the page — what a row
+ *  shows is what the server answered. A refused write leaves the page
+ *  exactly as the server holds it (the local arrays never moved). */
+async function persistWith(next: {
+  allowlist: string[];
+  denylist: string[];
+  variants: AddressVariants;
+}): Promise<void> {
   busy.value = true;
   try {
     await rpc.call("admin.policy.put", {
-      allowlist: rules.allowlist,
-      denylist: rules.denylist,
-      variants: { ...variants },
+      allowlist: next.allowlist,
+      denylist: next.denylist,
+      variants: { ...next.variants },
     });
     const report = await rpc.call<{ reloaded: { service: string; ok: boolean }[] }>("admin.apply");
-    const allOk = report.reloaded.every((r) => r.ok);
+    const allOk = report.reloaded.length > 0 && report.reloaded.every((r) => r.ok);
     toastSuccess(allOk ? t("admin.applied") : t("admin.applyPartial"));
     await load();
+    return;
   } catch (e) {
     toastError(e);
-    // A refused write re-reads the server's truth, so the page can never
-    // quietly disagree with it.
     await load();
   } finally {
     busy.value = false;
@@ -145,29 +148,29 @@ usePageCreateAction({
 
 async function submitCreate(): Promise<void> {
   const rule = createDraft.value.trim();
-  if (!rule) return;
+  if (!rule || busy.value) return;
   const key = createKind.value;
   if (rules[key].some((r) => r.toLowerCase() === rule.toLowerCase())) {
     createOpen.value = false;
     createDraft.value = "";
     return;
   }
-  rules[key].push(rule);
+  const next = { ...rules, [key]: [...rules[key], rule], variants: { ...variants } };
   createOpen.value = false;
   createDraft.value = "";
-  await persist();
+  await persistWith(next);
 }
 
 /** The rows' one row action: drop the rule. Immediate write, no confirm —
  *  a rule re-add is one "+" away. */
 async function removeRule(key: ListKey, rule: string): Promise<void> {
-  rules[key] = rules[key].filter((r) => r !== rule);
-  await persist();
+  if (busy.value) return;
+  await persistWith({ ...rules, [key]: rules[key].filter((r) => r !== rule), variants: { ...variants } });
 }
 
 async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<void> {
-  variants[key] = on;
-  await persist();
+  if (busy.value) return;
+  await persistWith({ ...rules, variants: { ...variants, [key]: on } });
 }
 </script>
 

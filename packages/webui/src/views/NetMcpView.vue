@@ -18,6 +18,7 @@ import {
 import { rpc } from "../lib/rpc";
 import { t } from "../lib/i18n";
 import { toastError, toastSuccess } from "../lib/toast";
+import { usePageWindowAction } from "../lib/pageChrome";
 
 interface McpGet {
   tools: string[];
@@ -46,6 +47,16 @@ const rotateConfirm = ref(false);
  *  on the page). */
 const mintedOpen = ref(false);
 const minted = ref<string | null>(null);
+
+/** The rotate/mint action is header chrome (the Window slot): it opens
+ *  the named confirm, and the answer lands in its own window. */
+usePageWindowAction({
+  label: () => (hasToken.value ? t("net.mcp.rotate") : t("net.mcp.mint")),
+  icon: KeyRound,
+  onOpen: () => (rotateConfirm.value = true),
+  disabled: busy,
+  visible: () => !loadFailed.value && !loading.value,
+});
 
 async function load(): Promise<void> {
   loadFailed.value = false;
@@ -100,15 +111,7 @@ async function confirmRotate(): Promise<void> {
 
 <template>
   <HkScrollContainer class="ay-page" dock-mode="pin" :keyboard-scroll="false">
-    <HkPageHeader :title="t('sidebar.net.mcp')" :subtitle="t('net.mcp.note')">
-      <template #actions>
-        <!-- Rotation retires the token every MCP caller holds, so the
-             action names itself and confirms before acting. -->
-        <HkButton variant="ghost" :disabled="busy || loadFailed" @click="rotateConfirm = true">
-          <KeyRound :size="14" /> {{ hasToken ? t("net.mcp.rotate") : t("net.mcp.mint") }}
-        </HkButton>
-      </template>
-    </HkPageHeader>
+    <HkPageHeader :title="t('sidebar.net.mcp')" :subtitle="t('net.mcp.note')" />
 
     <section class="ay-section">
       <HkCardList>
