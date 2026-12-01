@@ -229,16 +229,26 @@ export default defineComponent({
                         >
                           {{
                             trailing: () => (
-                              <HkRowActions
-                                size={28}
-                                items={[
-                                  {
-                                    key: "edit",
-                                    label: editor.value === "keywords" ? t("account.editorCollapse") : t("admin.edit"),
-                                  },
-                                ]}
-                                onSelect={() => toggleEditor("keywords")}
-                              />
+                              <>
+                                {/* The master switch rides the first row:
+                                    scans only run while it is on. */}
+                                <HkSwitch
+                                  modelValue={enabled.value}
+                                  onUpdate:modelValue={(v: boolean) => void save({ enabled: v })}
+                                  disabled={busy.value}
+                                  label={t("net.audit.enabledRow")}
+                                />
+                                <HkRowActions
+                                  size={28}
+                                  items={[
+                                    {
+                                      key: "edit",
+                                      label: editor.value === "keywords" ? t("account.editorCollapse") : t("admin.edit"),
+                                    },
+                                  ]}
+                                  onSelect={() => toggleEditor("keywords")}
+                                />
+                              </>
                             ),
                           }}
                         </HkListRow>

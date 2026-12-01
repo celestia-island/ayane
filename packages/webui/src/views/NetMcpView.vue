@@ -5,6 +5,7 @@ import { KeyRound, Plug } from "lucide-vue-next";
 import {
   HkButton,
   HkCardList,
+  HkConfirmDialog,
   HkCopyBadge,
   HkListRow,
   HkPageHeader,
@@ -24,10 +25,10 @@ interface McpGet {
 
 /** MCP 工具目录 + 专用 token（旋转后单次展示）。 */
 const CATALOG = [
-  { name: "state.get", desc: "Read the desired mail state" },
-  { name: "state.put", desc: "Replace the desired state" },
-  { name: "apply", desc: "Render and reload the engine" },
-  { name: "dns.check", desc: "Run the DNS wizard" },
+  { name: "state.get", descKey: "net.mcp.desc.stateGet" },
+  { name: "state.put", descKey: "net.mcp.desc.statePut" },
+  { name: "apply", descKey: "net.mcp.desc.apply" },
+  { name: "dns.check", descKey: "net.mcp.desc.dnsCheck" },
 ] as const;
 
 const enabled = ref<string[]>([]);
@@ -35,13 +36,20 @@ const hasToken = ref(false);
 const busy = ref(false);
 const loading = ref(true);
 const minted = ref<string | null>(null);
+/** The slice never loaded: saving here would overwrite the server's tool
+ *  list with THIS page's (empty) default, so save and rotate rest until a
+ *  successful read. */
+const loadFailed = ref(false);
+const rotateConfirm = ref(false);
 
 async function load(): Promise<void> {
+  loadFailed.value = false;
   try {
     const result = await rpc.call<McpGet>("admin.mcp.get");
     enabled.value = result.tools;
     hasToken.value = result.hasToken;
   } catch (e) {
+    loadFailed.value = true;
     toastError(e);
   } finally {
     loading.value = false;
@@ -68,6 +76,11 @@ async function save(): Promise<void> {
   }
 }
 
+async function confirmRotate(): Promise<void> {
+  rotateConfirm.value = false;
+  await rotate();
+}
+
 async function rotate(): Promise<void> {
   busy.value = true;
   try {
@@ -89,10 +102,15 @@ async function rotate(): Promise<void> {
   <HkScrollContainer class="ay-page" dock-mode="pin" :keyboard-scroll="false">
     <HkPageHeader :title="t('sidebar.net.mcp')" :subtitle="t('net.mcp.note')">
       <template #actions>
-        <HkButton :disabled="busy" @click="save">{{ t("admin.save") }}</HkButton>
+        <!-- Both actions rest until the slice has READ successfully:
+             saving the page's own empty list over the server's would
+             retire every enabled tool, and rotation needs the same
+             ground truth. -->
+        <HkButton :disabled="busy || loadFailed" @click="save">{{ t("admin.save") }}</HkButton>
         <!-- A labelled ghost, not an icon button: rotating retires the
-             token every MCP caller holds, so the action names itself. -->
-        <HkButton variant="ghost" :disabled="busy" @click="rotate">
+             token every MCP caller holds, so the action names itself —
+             and confirms, for the same reach. -->
+        <HkButton variant="ghost" :disabled="busy || loadFailed" @click="rotateConfirm = true">
           <KeyRound :size="14" /> {{ hasToken ? t("net.mcp.rotate") : t("net.mcp.mint") }}
         </HkButton>
       </template>
@@ -107,7 +125,7 @@ async function rotate(): Promise<void> {
             :icon="Plug"
             icon-tone="muted"
             :title="tool.name"
-            :subtitle="tool.desc"
+            :subtitle="t(tool.descKey)"
           >
             <template #trailing>
               <HkSwitch
@@ -138,6 +156,19 @@ async function rotate(): Promise<void> {
         </HkListRow>
       </HkCardList>
     </section>
+
+    <!-- Rotation retires the token every MCP caller holds: named, not
+         silent (the family's destructive-action principle). -->
+    <HkConfirmDialog
+      :open="rotateConfirm"
+      :title="t('net.mcp.rotateConfirmTitle')"
+      :message="t('net.mcp.rotateConfirmMessage')"
+      :confirm-label="hasToken ? t('net.mcp.rotate') : t('net.mcp.mint')"
+      :loading="busy"
+      @confirm="confirmRotate"
+      @cancel="rotateConfirm = false"
+      @update:open="(v: boolean) => { if (!v) rotateConfirm = false; }"
+    />
   </HkScrollContainer>
 </template>
 
