@@ -1791,7 +1791,8 @@ async fn the_account_and_domain_windows_refuse_a_non_admin() {
         body["token"] = json!(token);
         let reply = call(&surface, rpc_request(method, body, json!(2))).await;
         assert_eq!(
-            reply["error"]["code"], json!(-32000),
+            reply["error"]["code"],
+            json!(-32000),
             "{method} must refuse a non-admin: {reply}"
         );
         assert!(
