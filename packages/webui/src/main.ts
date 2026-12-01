@@ -23,6 +23,14 @@ document.documentElement.setAttribute("data-mode", bootMode);
 // hikari's own strings (Sign in / Password / …) follow the locale.
 void setLocale(appLocale());
 
+/** Each module page's modules, first one first: an unknown segment in the
+ *  address falls back to the first (the page's landing module). */
+const MODULE_FALLBACK: Record<string, readonly string[]> = {
+  "/net-cert/:module": ["tls", "dns"],
+  "/net-traffic/:module": ["inbound", "outbound"],
+  "/admin/:module": ["accounts", "domains", "dns", "advanced"],
+};
+
 const router = createRouter({
   history: createWebHistory(),
   routes: [
@@ -64,9 +72,19 @@ const router = createRouter({
         // Linked sign-ins: the one place a provider identity is linked to
         // (or unlinked from) the signed-in mailbox.
         { path: "account", component: () => import("./views/AccountView.vue") },
-        { path: "admin", component: () => import("./views/UsersView.vue") },
-        { path: "net-cert", component: () => import("./views/NetCertView.tsx") },
-        { path: "net-traffic", component: () => import("./views/NetTrafficView.tsx") },
+        // The three multi-module pages carry their module as a path SEGMENT
+        // (the bottom dock switches it): a refresh or a deep link lands on
+        // the module directly, and the sidebar highlights by page prefix.
+        // The bare paths stay as redirects, so the links from before the
+        // split keep working and land on the page's first module. Anything
+        // but a known module name reads as that first module (each view's
+        // own fallback).
+        { path: "admin", redirect: "/admin/accounts" },
+        { path: "admin/:module", component: () => import("./views/UsersView.vue") },
+        { path: "net-cert", redirect: "/net-cert/tls" },
+        { path: "net-cert/:module", component: () => import("./views/NetCertView.tsx") },
+        { path: "net-traffic", redirect: "/net-traffic/inbound" },
+        { path: "net-traffic/:module", component: () => import("./views/NetTrafficView.tsx") },
         { path: "net-lists", component: () => import("./views/NetListsView.vue") },
         { path: "net-audit", component: () => import("./views/NetAuditView.tsx") },
         { path: "net-mcp", component: () => import("./views/NetMcpView.vue") },
@@ -90,6 +108,35 @@ router.beforeEach((to) => {
   const legacyBox = typeof to.query.box === "string" ? to.query.box.toLowerCase() : "";
   if (legacyBox && FOLDERS.has(legacyBox) && legacyBox !== "inbox") {
     return { path: `/${legacyBox}`, query: {} };
+  }
+  // Route matching ignores case, the views do not: they compare the module
+  // segment as a string, so `/net-cert/DNS` would render the TLS module
+  // under an address that names DNS. The segment lands lower-cased instead.
+  // The address is rebuilt from the matched record's pattern (never by
+  // trimming the typed path, whose segment may be percent-encoded).
+  const module = to.params.module;
+  const pattern = to.matched[to.matched.length - 1]?.path ?? "";
+  if (typeof module === "string" && pattern.includes(":module")) {
+    // Two normalisations, both rebuilding the address from the matched
+    // record's PATTERN (never by trimming the typed path, whose segment
+    // may be percent-encoded):
+    //  - an unknown segment falls back to the page's first module, so a
+    //    dead address never stays in the bar showing a page it does not
+    //    name (and the dock's already-selected pill is never a dead press);
+    //  - a known segment lands lower-cased (route matching ignores case,
+    //    the views compare strings).
+    const known = MODULE_FALLBACK[pattern] ?? [];
+    const wanted = known.length > 0 && !known.includes(module.toLowerCase())
+      ? known[0]
+      : module.toLowerCase();
+    if (wanted !== module) {
+      return {
+        path: pattern.replace(/:module(\([^)]*\))?[+*?]?/, wanted),
+        query: to.query,
+        hash: to.hash,
+        replace: true,
+      };
+    }
   }
   if (to.path !== "/login" && !localStorage.getItem("ayane.session")) {
     return "/login";

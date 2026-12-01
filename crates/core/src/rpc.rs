@@ -257,6 +257,14 @@ pub async fn dispatch(
             Ok(()) => wrap_result(mcp_put(app, params.clone())),
             Err(e) => RpcOutcome::App(e),
         },
+        "admin.audit.get" => match require_admin(app, sessions, ctx, &params) {
+            Ok(()) => wrap_result(audit_get(app)),
+            Err(e) => RpcOutcome::App(e),
+        },
+        "admin.audit.put" => match require_admin(app, sessions, ctx, &params) {
+            Ok(()) => wrap_result(audit_put(app, params.clone())),
+            Err(e) => RpcOutcome::App(e),
+        },
         "admin.accounts.setAdmin" => match require_admin(app, sessions, ctx, &params) {
             Ok(()) => wrap_result(set_account_admin(app, &params)),
             Err(e) => RpcOutcome::App(e),
@@ -2531,6 +2539,94 @@ fn mcp_put(app: &AppState, params: Value) -> Result<Value, AppError> {
         // The token is shown once, on the rotation reply — exactly like the
         // family's client-secret reveals.
         Ok(json!({ "saved": true, "token": minted }))
+    })
+}
+
+/// The message-audit configuration, minus the arona bearer token (a
+/// write-only credential: the panel shows whether one is stored, never
+/// the value — the same posture `mcp_get` takes on the MCP token).
+fn audit_get(app: &AppState) -> Result<Value, AppError> {
+    let stored = app
+        .store
+        .load()
+        .map_err(|e| AppError::new("Admin.StoreFailed", e.to_string()))?;
+    let audit = &stored.desired.audit;
+    Ok(json!({
+        "enabled": audit.enabled,
+        "keywords": audit.keywords,
+        "ai": {
+            "enabled": audit.ai.enabled,
+            "endpoint": audit.ai.endpoint,
+            "model": audit.ai.model,
+            "hasToken": !audit.ai.api_token.is_empty(),
+        },
+    }))
+}
+
+/// Write the audit slice. Every field is optional and an absent field keeps
+/// the stored value — this is a SLICE edit, not a state replacement, so a
+/// panel write can never clear a setting it does not show (the reason the
+/// whole-state `admin.state.put` is wrong for this surface: its
+/// `PutAccount.password` is required, so a read-modify-write would reset
+/// every account's password).
+fn audit_put(app: &AppState, params: Value) -> Result<Value, AppError> {
+    let enabled = params.get("enabled").and_then(Value::as_bool);
+    let keywords = params
+        .get("keywords")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|keyword| keyword.trim().to_owned())
+                .filter(|keyword| !keyword.is_empty())
+                .collect::<Vec<_>>()
+        });
+    // The AI leg arrives as one object; each of its own fields keeps the
+    // stored value when absent. `api_token` is accepted WRITE-ONLY and is
+    // never echoed back.
+    let ai = params.get("ai").filter(|value| value.is_object());
+    let ai_enabled = ai.and_then(|ai| ai.get("enabled")).and_then(Value::as_bool);
+    let ai_endpoint = ai
+        .and_then(|ai| ai.get("endpoint"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let ai_model = ai
+        .and_then(|ai| ai.get("model"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let ai_token = ai
+        .and_then(|ai| ai.get("api_token"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+
+    // MUT:locked-admin-write — one locked read-modify-write, like every
+    // other slice edit (see `mcp_put`).
+    update_state(app, &mut |stored| {
+        let audit = &mut stored.desired.audit;
+        if let Some(enabled) = enabled {
+            audit.enabled = enabled;
+        }
+        if let Some(keywords) = keywords.clone() {
+            audit.keywords = keywords;
+        }
+        if let Some(enabled) = ai_enabled {
+            audit.ai.enabled = enabled;
+        }
+        if let Some(endpoint) = ai_endpoint.clone() {
+            audit.ai.endpoint = endpoint;
+        }
+        if let Some(model) = ai_model.clone() {
+            audit.ai.model = model;
+        }
+        if let Some(token) = ai_token.clone() {
+            audit.ai.api_token = token;
+        }
+        stored
+            .desired
+            .validate()
+            .map_err(|e| AppError::new("Admin.StateRejected", e.to_string()))?;
+        Ok(json!({ "saved": true }))
     })
 }
 

@@ -2,7 +2,16 @@
 import { onMounted, ref } from "vue";
 import { KeyRound, Plug } from "lucide-vue-next";
 
-import { HkButton, HkCheckbox, HkSectionCard } from "@celestia-island/hikari";
+import {
+  HkButton,
+  HkCardList,
+  HkCopyBadge,
+  HkListRow,
+  HkPageHeader,
+  HkScrollContainer,
+  HkSkeletonList,
+  HkSwitch,
+} from "@celestia-island/hikari";
 
 import { rpc } from "../lib/rpc";
 import { t } from "../lib/i18n";
@@ -74,55 +83,71 @@ async function rotate(): Promise<void> {
     busy.value = false;
   }
 }
-
-function copyToken(): void {
-  if (!minted.value) return;
-  void navigator.clipboard.writeText(minted.value);
-  toastSuccess(t("net.mcp.copied"));
-}
 </script>
 
 <template>
-  <div class="ay-net">
-    <HkSectionCard :title="t('net.mcp.tools')" :icon="Plug" :loading="loading" padded>
-      <p class="muted ay-mcp-note">{{ t("net.mcp.note") }}</p>
-      <div class="ay-mcp-tools">
-        <label v-for="tool in CATALOG" :key="tool.name" class="ay-mcp-tool">
-          <HkCheckbox
-            :model-value="enabled.includes(tool.name)"
-            @update:model-value="(v: boolean) => toggle(tool.name, v)"
-          >
-            {{ tool.name }}
-          </HkCheckbox>
-          <span class="muted ay-mcp-desc">{{ tool.desc }}</span>
-        </label>
-      </div>
-      <div class="ay-mcp-actions">
+  <HkScrollContainer class="ay-page" dock-mode="pin" :keyboard-scroll="false">
+    <HkPageHeader :title="t('sidebar.net.mcp')" :subtitle="t('net.mcp.note')">
+      <template #actions>
         <HkButton :disabled="busy" @click="save">{{ t("admin.save") }}</HkButton>
+        <!-- A labelled ghost, not an icon button: rotating retires the
+             token every MCP caller holds, so the action names itself. -->
         <HkButton variant="ghost" :disabled="busy" @click="rotate">
           <KeyRound :size="14" /> {{ hasToken ? t("net.mcp.rotate") : t("net.mcp.mint") }}
         </HkButton>
-      </div>
-    </HkSectionCard>
-    <HkSectionCard v-if="minted" :title="t('net.mcp.tokenTitle')" padded>
-      <p class="muted">{{ t("net.mcp.tokenOnce") }}</p>
-      <div class="ay-mcp-token-row">
-        <code class="ay-mcp-token">{{ minted }}</code>
-        <HkButton size="sm" variant="ghost" @click="copyToken">{{ t("net.mcp.copy") }}</HkButton>
-      </div>
-    </HkSectionCard>
-  </div>
+      </template>
+    </HkPageHeader>
+
+    <section class="ay-section">
+      <HkCardList>
+        <template v-if="!loading">
+          <HkListRow
+            v-for="tool in CATALOG"
+            :key="tool.name"
+            :icon="Plug"
+            icon-tone="muted"
+            :title="tool.name"
+            :subtitle="tool.desc"
+          >
+            <template #trailing>
+              <HkSwitch
+                :model-value="enabled.includes(tool.name)"
+                :aria-label="tool.name"
+                @update:model-value="(v: boolean) => toggle(tool.name, v)"
+              />
+            </template>
+          </HkListRow>
+        </template>
+        <template #empty>
+          <div class="ay-row-editor">
+            <HkSkeletonList :count="CATALOG.length" />
+          </div>
+        </template>
+      </HkCardList>
+    </section>
+
+    <!-- The minted token stays on the page until it is left — the server
+         answers it once, on the rotation reply. -->
+    <section v-if="minted" class="ay-section">
+      <HkCardList>
+        <HkListRow :icon="KeyRound" icon-tone="muted" :title="t('net.mcp.tokenTitle')" :subtitle="t('net.mcp.tokenOnce')">
+          <code class="ay-mcp-token">{{ minted }}</code>
+          <template #trailing>
+            <HkCopyBadge :value="minted ?? undefined">{{ t("net.mcp.copy") }}</HkCopyBadge>
+          </template>
+        </HkListRow>
+      </HkCardList>
+    </section>
+  </HkScrollContainer>
 </template>
 
 <style scoped>
-.ay-net { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
-.ay-mcp-note { margin: 0 0 12px; }
-.ay-mcp-tools { display: flex; flex-direction: column; gap: 10px; }
-.ay-mcp-tool { display: flex; align-items: center; gap: 12px; }
-.ay-mcp-desc { font-size: 0.8rem; }
-.ay-mcp-actions { display: flex; gap: 10px; margin-top: 16px; }
-.ay-mcp-token-row { display: flex; gap: 10px; align-items: center; }
+
+/* One box that wraps a long token inside itself — an inline box would be
+   sliced into a fragment per line on a narrow screen. */
 .ay-mcp-token {
+  display: inline-block;
+  max-width: 100%;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 0.8rem;
   word-break: break-all;

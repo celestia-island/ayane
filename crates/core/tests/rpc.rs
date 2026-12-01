@@ -1352,3 +1352,114 @@ mod passkey_ceremony {
         );
     }
 }
+
+// ── the audit slice's narrow write channel ───────────────────────────────
+
+#[tokio::test]
+async fn the_audit_write_keeps_what_it_does_not_name() {
+    // A slice edit, not a state replacement: naming only `keywords` must
+    // leave the master switch and the AI leg exactly as they were. This is
+    // what makes a panel write safe — `admin.state.put` cannot do it (its
+    // PutAccount.password is required, so a read-modify-write would reset
+    // every password on the server).
+    let (surface, _root) = surface("audit-slice").await;
+    let token = admin_token(&surface).await;
+    let seed = call(
+        &surface,
+        rpc_request(
+            "admin.audit.put",
+            json!({
+                "token": token,
+                "enabled": true,
+                "keywords": ["invoice", "urgent"],
+                "ai": { "enabled": true, "endpoint": "https://arona.test", "model": "m1" },
+            }),
+            json!(1),
+        ),
+    )
+    .await;
+    assert_eq!(seed["result"]["saved"], json!(true), "{seed}");
+
+    let narrowed = call(
+        &surface,
+        rpc_request(
+            "admin.audit.put",
+            json!({ "token": token, "keywords": ["receipt"] }),
+            json!(2),
+        ),
+    )
+    .await;
+    assert_eq!(narrowed["result"]["saved"], json!(true), "{narrowed}");
+
+    let read = call(
+        &surface,
+        rpc_request("admin.audit.get", json!({ "token": token }), json!(3)),
+    )
+    .await;
+    let audit = &read["result"];
+    assert_eq!(audit["keywords"], json!(["receipt"]), "{read}");
+    // Untouched by the narrowed write:
+    assert_eq!(audit["enabled"], json!(true), "master switch kept: {read}");
+    assert_eq!(
+        audit["ai"]["endpoint"],
+        json!("https://arona.test"),
+        "{read}"
+    );
+    assert_eq!(audit["ai"]["model"], json!("m1"), "{read}");
+}
+
+#[tokio::test]
+async fn the_audit_read_never_echoes_the_arona_token() {
+    let (surface, _root) = surface("audit-token").await;
+    let token = admin_token(&surface).await;
+    let written = call(
+        &surface,
+        rpc_request(
+            "admin.audit.put",
+            json!({
+                "token": token,
+                "keywords": ["x"],
+                "ai": { "api_token": "sk-do-not-echo" },
+            }),
+            json!(1),
+        ),
+    )
+    .await;
+    assert_eq!(written["result"]["saved"], json!(true), "{written}");
+    // The write reply carries no credential ...
+    assert!(!written.to_string().contains("sk-do-not-echo"), "{written}");
+    // ... and neither does the read: only the presence flag.
+    let read = call(
+        &surface,
+        rpc_request("admin.audit.get", json!({ "token": token }), json!(2)),
+    )
+    .await;
+    assert!(!read.to_string().contains("sk-do-not-echo"), "{read}");
+    assert_eq!(read["result"]["ai"]["hasToken"], json!(true), "{read}");
+}
+
+#[tokio::test]
+async fn the_audit_slice_refuses_a_non_admin_session() {
+    let (surface, _root) = surface("audit-gate").await;
+    let login = call(
+        &surface,
+        rpc_request(
+            "session.login",
+            json!({ "address": "test@example.test", "password": PASSWORD }),
+            json!(1),
+        ),
+    )
+    .await;
+    let token = login["result"]["token"].as_str().expect("token").to_owned();
+    for method in ["admin.audit.get", "admin.audit.put"] {
+        let reply = call(
+            &surface,
+            rpc_request(method, json!({ "token": token, "keywords": [] }), json!(2)),
+        )
+        .await;
+        assert!(
+            reply["error"]["message"].as_str().is_some(),
+            "{method} must refuse a mailbox session: {reply}"
+        );
+    }
+}

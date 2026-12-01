@@ -1,7 +1,13 @@
 import { computed, defineComponent, onMounted, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { ArrowDownLeft, ArrowUpRight } from "lucide-vue-next";
 
-import { HkAdminTablePage, HkPillToggleGroup } from "@celestia-island/hikari";
+import {
+  HkAdminTablePage,
+  HkDockBar,
+  HkPillToggleGroup,
+  HkScrollContainer,
+} from "@celestia-island/hikari";
 
 import { rpc } from "../lib/rpc";
 import { t } from "../lib/i18n";
@@ -25,6 +31,10 @@ interface TrafficReport {
   outbound: OutboundPeer[];
 }
 
+/** The page's two modules — the bottom dock's single-choice pills, and the
+ *  route segment behind them (`/net-traffic/inbound` · `/net-traffic/outbound`). */
+type Module = "inbound" | "outbound";
+
 /** The report windows, narrowest first — the single-choice pill strip's
  *  options. HkPillToggleGroup is multi-select by contract: this host
  *  keeps exactly ONE window in the set and a toggle replaces it. */
@@ -35,10 +45,19 @@ const WINDOWS = [
 ] as const;
 const DEFAULT_WINDOW = "72h";
 
-/** 流量统计：谁来访问过我们（inbound connect），我们往谁发（outbound relay）。 */
+function isModule(value: unknown): value is Module {
+  return value === "inbound" || value === "outbound";
+}
+
+/** 流量统计：谁来访问过我们（inbound connect），我们往谁发（outbound relay）。
+ *  一页一个模块（底部 dock 单选切换，模块 = 路由段）；一份报告喂两个模块，
+ *  时间窗在页头 actions。 */
 export default defineComponent({
   name: "NetTrafficView",
   setup() {
+    const route = useRoute();
+    const router = useRouter();
+
     const report = ref<TrafficReport>({ inbound: [], outbound: [] });
     const loading = ref(true);
     const error = ref<string | undefined>(undefined);
@@ -48,6 +67,18 @@ export default defineComponent({
       if (since.value === value) return;
       since.value = value;
       void load();
+    }
+
+    /** The module IS the route segment, so a refresh or a deep link lands
+     *  on it directly; anything but the two known names reads as inbound
+     *  (the legacy `/net-traffic` path carries no segment at all). */
+    const module = computed<Module>(() => (route.params.module === "outbound" ? "outbound" : "inbound"));
+    const moduleSelected = computed(() => new Set<string>([module.value]));
+    function onModuleToggle(value: string): void {
+      // Single choice, the window strip's contract: re-pressing the active
+      // pill keeps the module — the set always holds exactly one value.
+      if (!isModule(value) || value === module.value) return;
+      void router.replace(`/net-traffic/${value}`).catch(() => undefined);
     }
 
     async function load(): Promise<void> {
@@ -78,45 +109,60 @@ export default defineComponent({
       { key: "bounced", title: t("net.traffic.bounced"), width: "90px", align: "right" as const, copyable: false },
     ]);
 
-    return () => (
-      <div class="ay-net">
-        <HkAdminTablePage
-          title={t("net.traffic.in")}
-          icon={ArrowDownLeft}
-          rows={report.value.inbound}
-          columns={inboundColumns.value}
-          rowKey="peer"
-          loading={loading.value}
-          error={error.value}
-          emptyTitle={t("net.traffic.emptyIn")}
-        >
+    return () => {
+      const outbound = module.value === "outbound";
+      return (
+        <HkScrollContainer class="ay-page" dockMode="pin">
           {{
-            actions: () => (
-              <HkPillToggleGroup
-                label={t("net.traffic.window")}
-                options={[...WINDOWS]}
-                selected={sinceSelected.value}
-                onToggle={onWindowToggle}
-              />
+            default: () => (
+              <HkAdminTablePage
+                title={outbound ? t("net.traffic.out") : t("net.traffic.in")}
+                icon={outbound ? ArrowUpRight : ArrowDownLeft}
+                rows={outbound ? report.value.outbound : report.value.inbound}
+                columns={outbound ? outboundColumns.value : inboundColumns.value}
+                rowKey={outbound ? "relay" : "peer"}
+                loading={loading.value}
+                error={error.value}
+                emptyTitle={outbound ? t("net.traffic.emptyOut") : t("net.traffic.emptyIn")}
+              >
+                {{
+                  actions: () => (
+                    <HkPillToggleGroup
+                      label={t("net.traffic.window")}
+                      options={[...WINDOWS]}
+                      selected={sinceSelected.value}
+                      onToggle={onWindowToggle}
+                    />
+                  ),
+                  "cell-domains": ({ row }: { row: OutboundPeer }) => (
+                    <span class="muted">{row.domains.join(", ")}</span>
+                  ),
+                }}
+              </HkAdminTablePage>
+            ),
+            // `anchor="plane"` — the in-flow anchor, the one hikari's dock
+            // slot is documented for (chest DockBar.tsx: "plane: … hikari's
+            // container dock slot"). The pin slot measures THIS wrapper and
+            // shrinks the viewport by its full box, so the table never runs
+            // under the dock. The compass `bottom` anchor is position:
+            // absolute: inside the slot it yields a zero-height wrapper and
+            // floats the surface over the last rows with nothing reserved.
+            dockBottom: () => (
+              <HkDockBar anchor="plane" surface="glass">
+                <HkPillToggleGroup
+                  label={t("net.modules")}
+                  options={[
+                    { value: "inbound", label: t("net.traffic.in") },
+                    { value: "outbound", label: t("net.traffic.out") },
+                  ]}
+                  selected={moduleSelected.value}
+                  onToggle={onModuleToggle}
+                />
+              </HkDockBar>
             ),
           }}
-        </HkAdminTablePage>
-        <HkAdminTablePage
-          title={t("net.traffic.out")}
-          icon={ArrowUpRight}
-          rows={report.value.outbound}
-          columns={outboundColumns.value}
-          rowKey="relay"
-          loading={loading.value}
-          emptyTitle={t("net.traffic.emptyOut")}
-        >
-          {{
-            "cell-domains": ({ row }: { row: OutboundPeer }) => (
-              <span class="muted">{row.domains.join(", ")}</span>
-            ),
-          }}
-        </HkAdminTablePage>
-      </div>
-    );
+        </HkScrollContainer>
+      );
+    };
   },
 });
