@@ -74,7 +74,7 @@ export default defineComponent({
         toastError(e);
         certError.value = t("net.certUnavailable");
       } finally {
-        if (ticket === fetches) certLoading.value = false;
+        certLoading.value = false;
       }
     }
 
@@ -111,7 +111,10 @@ export default defineComponent({
         toastError(e);
         dnsError.value = t("err.adminFailed");
       } finally {
-        if (ticket === fetches) dnsLoading.value = false;
+        // The loading flag clears unconditionally: an outdated attempt
+        // still ENDED, and leaving its flag raised would wedge that
+        // module's skeleton until the next switch re-fetched.
+        dnsLoading.value = false;
       }
     }
 

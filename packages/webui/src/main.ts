@@ -87,13 +87,17 @@ const router = createRouter({
         { path: "net-cert/:module", component: () => import("./views/NetCertView.tsx") },
         { path: "net-traffic", redirect: "/net-traffic/inbound" },
         { path: "net-traffic/:module", component: () => import("./views/NetTrafficView.tsx") },
-        // No route falls through to a blank page: an unknown path lands on
-        // the mailbox (the auth guard sends an unauthenticated visitor to
-        // the sign-in, which is where they were heading anyway).
-        { path: "/:pathMatch(.*)*", redirect: "/" },
+
         { path: "net-lists", component: () => import("./views/NetListsView.vue") },
         { path: "net-audit", component: () => import("./views/NetAuditView.tsx") },
         { path: "net-mcp", component: () => import("./views/NetMcpView.vue") },
+        // The catch-all stays LAST: vue-router scores paths (static beats
+        // splat) so placement is not load-bearing today, but reading the
+        // table bottom-up keeps the "unknown falls through to here" intent
+        // obvious. No route falls through to a blank page: an unknown path
+        // lands on the mailbox (the auth guard sends an unauthenticated
+        // visitor to the sign-in, which is where they were heading anyway).
+        { path: "/:pathMatch(.*)*", redirect: "/" },
       ],
     },
   ],
