@@ -1,20 +1,25 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { Camera, KeyRound, Link2, Link2Off, ShieldCheck, Trash2, Usb } from "lucide-vue-next";
+import { KeyRound, Link2, Link2Off, ShieldCheck, Trash2, Upload, Usb } from "lucide-vue-next";
 
 import {
+  HkAddTile,
   HkAlert,
   HkAvatar,
   HkButton,
+  HkCardList,
   HkConfirmDialog,
-  HkIconChip,
-  HkIconButton,
   HkInput,
+  HkListRow,
   HkPageHeader,
   HkQrCode,
-  HkSectionCard,
+  HkRowActions,
+  HkScrollContainer,
+  HkSectionHeader,
+  HkSkeletonList,
   HkTag,
+  type HkMenuItem,
   type HkLoginDiscovery,
 } from "@celestia-island/hikari";
 
@@ -34,8 +39,10 @@ import { toastError, toastSuccess, toastWarning } from "../lib/toast";
 /**
  * The account page — identity, security and linked sign-ins in one
  * non-blocking surface (the header's account row lands here). The shape
- * is the family's account-settings page (chest's MyAccountView): one
- * Identity card, one Security card, one Linked card. The header's
+ * is the family's account-settings page read through the card list: one
+ * Identity section, one Security section, the passkey roster and one
+ * Linked section — each a `HkCardList` whose rows carry their `⋯`
+ * actions, and every editor unfolds under the row it edits. The header's
  * avatar modal is gone; this page is the account's only surface.
  */
 
@@ -425,13 +432,15 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="ay-account-page">
+  <HkScrollContainer class="ay-page" :keyboard-scroll="false">
     <HkPageHeader
+      class="ay-card-col"
       :title="t('account.pageTitle')"
       :subtitle="t('account.subtitle')"
     />
     <HkAlert
       v-if="linkFailure"
+      class="ay-card-col ay-account-band"
       variant="warning"
       :message="t(oauthErrorKey(linkFailure))"
       closable
@@ -440,7 +449,10 @@ onMounted(async () => {
     <!-- A provider-minted session owes the mailbox password: the second
          factor for the account's ways in. The shell sends such a session
          to the verify card; the actions are disabled here regardless. -->
-    <div v-if="locked === true" class="ay-linked-locked">
+    <div
+      v-if="locked === true"
+      class="ay-card-col ay-account-band ay-account-locked"
+    >
       <HkAlert variant="warning" :message="t('account.linked.locked')" />
       <HkButton size="sm" variant="secondary" @click="router.push('/login?unlock=1')">
         {{ t("login.unlock.title") }}
@@ -448,335 +460,486 @@ onMounted(async () => {
     </div>
 
     <!-- ── Identity ──────────────────────────────────────────────────── -->
-    <HkSectionCard :title="t('account.identity')" :icon="Camera" :loading="loading" padded>
-      <div class="ay-identity">
-        <div class="ay-identity-avatar">
-          <HkAvatar :src="avatarUrl || undefined" :name="who?.display_name || '?'" size="lg" />
-          <!-- The family's icon button (secondary: the solid surface
-               step, legible over any avatar) riding the avatar's corner
-               through the wrapper's absolute slot — the same control the
-               actions column names the upload with, in chrome form. -->
-          <span class="ay-identity-camera">
-            <HkIconButton
-              :size="24"
-              variant="secondary"
-              :aria-label="t('account.uploadAvatar')"
-              :disabled="avatarBusy"
-              @click="avatarInput?.click()"
-            >
-              <Camera :size="13" />
-            </HkIconButton>
-          </span>
-          <input
-            ref="avatarInput"
-            type="file"
-            accept="image/*"
-            style="display: none"
-            @change="onAvatarFile"
-          />
-        </div>
-        <div class="ay-identity-meta">
-          <div class="ay-identity-name">
-            <span class="ay-identity-display">{{ who?.display_name || "—" }}</span>
-            <HkTag v-if="who?.admin" variant="primary">{{ t("account.admin") }}</HkTag>
+    <section class="ay-section">
+      <HkSectionHeader level="h2" :title="t('account.identity')" />
+      <HkCardList>
+        <template v-if="!loading">
+          <HkListRow>
+            <!-- The row's own leading block: the avatar is not an icon chip,
+                 so the default slot draws the whole identity line (avatar,
+                 name, administrator tag, address, avatar note) instead of
+                 the `icon` slot. The note rides HERE rather than the row's
+                 `subtitle` prop: HkListRow renders subtitle ABOVE the
+                 default slot, which would float the note over the name. -->
+            <div class="ay-identity">
+              <HkAvatar
+                :src="avatarUrl || undefined"
+                :name="who?.display_name || '?'"
+                size="lg"
+              />
+              <div class="ay-identity-meta">
+                <div class="ay-identity-line">
+                  <span class="ay-identity-name">{{ who?.display_name || "—" }}</span>
+                  <HkTag v-if="who?.admin" variant="primary">{{ t("account.admin") }}</HkTag>
+                </div>
+                <div class="muted ay-identity-address">{{ who?.address || "—" }}</div>
+                <div class="muted ay-identity-note">{{ t("account.avatarNote") }}</div>
+              </div>
+            </div>
+            <input
+              ref="avatarInput"
+              type="file"
+              accept="image/*"
+              style="display: none"
+              @change="onAvatarFile"
+            />
+            <template #trailing>
+              <HkRowActions
+                :disabled="avatarBusy"
+                :items="[
+                  { key: 'upload', label: t('account.uploadAvatar'), icon: Upload },
+                  ...(avatarUrl
+                    ? [{ key: 'remove', label: t('account.removeAvatar'), icon: Trash2, danger: true }]
+                    : []),
+                ]"
+                @select="
+                  (item: HkMenuItem) =>
+                    item.key === 'upload' ? avatarInput?.click() : removeAvatar()
+                "
+              />
+            </template>
+          </HkListRow>
+        </template>
+        <template #empty>
+          <div class="ay-row-editor">
+            <HkSkeletonList :count="1" />
           </div>
-          <div class="ay-identity-address">{{ who?.address || "—" }}</div>
-        </div>
-        <div class="ay-identity-actions">
-          <HkButton variant="ghost" size="sm" :disabled="avatarBusy" @click="avatarInput?.click()">
-            {{ t("account.uploadAvatar") }}
-          </HkButton>
-          <HkButton v-if="avatarUrl" variant="ghost" size="sm" @click="removeAvatar()">
-            {{ t("account.removeAvatar") }}
-          </HkButton>
-        </div>
-      </div>
-      <p class="muted ay-avatar-note">{{ t("account.avatarNote") }}</p>
-    </HkSectionCard>
+        </template>
+      </HkCardList>
+    </section>
 
     <!-- ── Security ──────────────────────────────────────────────────── -->
-    <HkSectionCard :title="t('account.security')" :icon="ShieldCheck" :loading="loading" padded>
-      <div class="ay-security-rows">
-        <div class="ay-security-row">
-          <HkIconChip :icon="KeyRound" tone="primary" />
-          <div class="ay-security-text">
-            <div class="ay-security-title">{{ t("account.password") }}</div>
-            <div class="ay-security-hint">{{ t("account.passwordHint") }}</div>
-          </div>
-          <HkButton
-            variant="ghost"
-            size="sm"
-            :disabled="!canChange"
-            @click="passwordOpen ? ((passwordOpen = false), (currentPassword = ''), (newPassword = ''), (confirmPassword = ''), (passwordError = '')) : openPasswordModal()"
+    <section class="ay-section">
+      <HkSectionHeader level="h2" :title="t('account.security')" />
+      <HkCardList>
+        <template v-if="!loading">
+          <HkListRow
+            :icon="KeyRound"
+            icon-tone="muted"
+            :title="t('account.password')"
+            :subtitle="t('account.passwordHint')"
           >
-            {{ passwordOpen ? t("account.editorCollapse") : t("account.change") }}
-          </HkButton>
-        </div>
-        <!-- The editor lives IN the card, under its row: changing the
-             password never blocks the page behind a dialog. -->
-        <div v-if="passwordOpen" class="ay-security-editor">
-          <HkInput
-            v-model="currentPassword"
-            type="password"
-            :label="t('account.currentPassword')"
-            autocomplete="current-password"
-          />
-          <HkInput
-            v-model="newPassword"
-            type="password"
-            :label="t('account.newPassword')"
-            :hint="t('account.passwordShort')"
-            autocomplete="new-password"
-          />
-          <HkInput
-            v-model="confirmPassword"
-            type="password"
-            :label="t('account.confirmPassword')"
-            :error="passwordError || undefined"
-            autocomplete="new-password"
-          />
-          <div class="ay-security-editor-actions">
-            <HkButton variant="primary" :loading="passwordBusy" @click="changePassword">
-              {{ t("account.change") }}
-            </HkButton>
-          </div>
-        </div>
-        <div class="ay-security-row">
-          <HkIconChip :icon="ShieldCheck" tone="primary" />
-          <div class="ay-security-text">
-            <div class="ay-security-title">{{ t("account.totp") }}</div>
-            <div class="ay-security-hint">
-              {{
-                who?.totp_enabled ? t("account.totpEnabledHint") : t("account.totpHint")
-              }}
+            <template #trailing>
+              <HkRowActions
+                :items="[{ key: 'change', label: t('account.change') }]"
+                :disabled="!canChange"
+                @select="openPasswordModal()"
+              />
+            </template>
+          </HkListRow>
+          <!-- The editor lives IN the card list, under its row: changing the
+               password never blocks the page behind a dialog. -->
+          <div v-if="passwordOpen" class="ay-row-editor">
+            <HkInput
+              v-model="currentPassword"
+              type="password"
+              :label="t('account.currentPassword')"
+              autocomplete="current-password"
+            />
+            <HkInput
+              v-model="newPassword"
+              type="password"
+              :label="t('account.newPassword')"
+              :hint="t('account.passwordShort')"
+              autocomplete="new-password"
+            />
+            <HkInput
+              v-model="confirmPassword"
+              type="password"
+              :label="t('account.confirmPassword')"
+              :error="passwordError || undefined"
+              autocomplete="new-password"
+            />
+            <div class="ay-row-editor-actions">
+              <HkButton variant="primary" :loading="passwordBusy" @click="changePassword">
+                {{ t("account.change") }}
+              </HkButton>
+              <HkButton variant="ghost" @click="passwordOpen = false">
+                {{ t("account.editorCollapse") }}
+              </HkButton>
             </div>
           </div>
-          <HkButton
-            variant="ghost"
-            size="sm"
-            :disabled="!canChange"
-            @click="who?.totp_enabled ? openTotpDisable() : openTotpSetup()"
-          >
-            {{ who?.totp_enabled ? t("account.totpDisable") : t("account.totpSetup") }}
-          </HkButton>
-        </div>
-        <!-- TOTP enrolment, inline: the QR, the secret and the code live
-             in the card until the first code proves the enrolment. -->
-        <div v-if="totpOpen" class="ay-security-editor">
-          <p class="muted ay-totp-scan">{{ t("account.totpScanHint") }}</p>
-          <div v-if="totpUri" class="ay-totp-qr">
-            <HkQrCode :value="totpUri" :size="168" />
-          </div>
-          <div v-if="totpSecret" class="ay-totp-secret">
-            <span class="ay-security-hint">{{ t("account.totpSecretLabel") }}</span>
-            <code class="ay-totp-secret-code">{{ totpSecret }}</code>
-          </div>
-          <HkInput
-            v-model="totpCode"
-            inputmode="numeric"
-            :label="t('account.totpCodeLabel')"
-          />
-          <div v-if="totpError" class="ay-security-editor-error">{{ totpError }}</div>
-          <div class="ay-security-editor-actions">
-            <HkButton
-              variant="primary"
-              :loading="totpBusy"
-              :disabled="!totpSecret || totpCode.trim().length !== 6"
-              @click="enableTotp"
-            >
-              {{ t("account.totpEnable") }}
-            </HkButton>
-          </div>
-        </div>
-        <!-- Disabling a factor re-proves the password, inline. -->
-        <div v-if="totpDisableOpen" class="ay-security-editor">
-          <p class="muted">{{ t("account.totpDisableHint") }}</p>
-          <HkInput
-            v-model="totpDisablePassword"
-            type="password"
-            :label="t('account.currentPassword')"
-            autocomplete="current-password"
-          />
-          <div class="ay-security-editor-actions">
-            <HkButton variant="danger" :loading="totpBusy" :disabled="!totpDisablePassword" @click="disableTotp">
-              <Trash2 :size="14" /> {{ t("account.totpDisable") }}
-            </HkButton>
-          </div>
-        </div>
-      </div>
-    </HkSectionCard>
 
-    <!-- ── Passkeys ────────────────────────────────────────────────────
-         Offered only where the deployment configured a relying party:
-         the card hides entirely otherwise, the same posture the login
-         page takes. -->
-    <HkSectionCard v-if="passkeyReady && passkeyPlatformOk" :title="t('account.passkeyTitle')" :icon="Usb" padded>
-      <p class="muted ay-linked-hint">{{ t("account.passkeyHint") }}</p>
-      <div v-if="passkeyError" class="ay-security-editor-error">{{ passkeyError }}</div>
-      <ul class="ay-passkey-list">
-        <li v-for="entry in passkeys" :key="entry.id" class="ay-linked-row">
-          <HkIconChip :icon="Usb" tone="primary" />
-          <div class="ay-security-text">
-            <div class="ay-security-title">
-              {{ passkeyRenaming === entry.id ? passkeyNewName : entry.name }}
+          <HkListRow
+            :icon="ShieldCheck"
+            icon-tone="muted"
+            :title="t('account.totp')"
+            :subtitle="who?.totp_enabled ? t('account.totpEnabledHint') : t('account.totpHint')"
+          >
+            <template #trailing>
+              <HkRowActions
+                :items="[
+                  {
+                    key: 'totp',
+                    label: who?.totp_enabled
+                      ? t('account.totpDisable')
+                      : t('account.totpSetup'),
+                    icon: who?.totp_enabled ? Trash2 : undefined,
+                    danger: who?.totp_enabled === true,
+                  },
+                ]"
+                :disabled="!canChange"
+                @select="who?.totp_enabled ? openTotpDisable() : openTotpSetup()"
+              />
+            </template>
+          </HkListRow>
+          <!-- TOTP enrolment, inline: the QR, the secret and the code live
+               in the list until the first code proves the enrolment. -->
+          <div v-if="totpOpen" class="ay-row-editor">
+            <p class="muted ay-totp-scan">{{ t("account.totpScanHint") }}</p>
+            <div v-if="totpUri" class="ay-totp-qr">
+              <HkQrCode :value="totpUri" :size="168" />
             </div>
-            <div class="ay-security-hint">
-              {{ t("account.passkeySince", { date: formatDateShort(entry.created_at) }) }}
+            <div v-if="totpSecret" class="ay-totp-secret">
+              <span class="muted">{{ t("account.totpSecretLabel") }}</span>
+              <code class="ay-totp-secret-code">{{ totpSecret }}</code>
+            </div>
+            <HkInput
+              v-model="totpCode"
+              inputmode="numeric"
+              :label="t('account.totpCodeLabel')"
+            />
+            <HkAlert v-if="totpError" variant="error" size="sm" :message="totpError" />
+            <div class="ay-row-editor-actions">
+              <HkButton
+                variant="primary"
+                :loading="totpBusy"
+                :disabled="!totpSecret || totpCode.trim().length !== 6"
+                @click="enableTotp"
+              >
+                {{ t("account.totpEnable") }}
+              </HkButton>
+              <HkButton variant="ghost" @click="totpOpen = false">
+                {{ t("account.editorCollapse") }}
+              </HkButton>
             </div>
           </div>
-          <HkIconButton
-            :size="24"
-            variant="ghost"
-            :aria-label="t('account.passkeyRename')"
-            @click="startRename(entry)"
+          <!-- Disabling a factor re-proves the password, inline. -->
+          <div v-if="totpDisableOpen" class="ay-row-editor">
+            <p class="muted">{{ t("account.totpDisableHint") }}</p>
+            <HkInput
+              v-model="totpDisablePassword"
+              type="password"
+              :label="t('account.currentPassword')"
+              autocomplete="current-password"
+            />
+            <div class="ay-row-editor-actions">
+              <HkButton
+                variant="danger"
+                :loading="totpBusy"
+                :disabled="!totpDisablePassword"
+                @click="disableTotp"
+              >
+                <Trash2 :size="14" /> {{ t("account.totpDisable") }}
+              </HkButton>
+              <HkButton variant="ghost" @click="totpDisableOpen = false">
+                {{ t("account.editorCollapse") }}
+              </HkButton>
+            </div>
+          </div>
+
+          <!-- Offered only where the deployment configured a relying
+               party: the row (and the roster below) disappear otherwise,
+               the posture the login page takes. -->
+          <HkListRow
+            v-if="passkeyReady && passkeyPlatformOk"
+            :icon="Usb"
+            icon-tone="muted"
+            :title="t('account.passkeyTitle')"
+            :subtitle="
+              passkeys.length
+                ? t('account.passkeyCount', { n: passkeys.length })
+                : t('account.passkeyHint')
+            "
           >
-            <KeyRound :size="14" />
-          </HkIconButton>
-          <HkButton variant="ghost" size="sm" @click="passkeyRemoving = entry">
-            {{ t("account.passkeyRemove") }}
-          </HkButton>
-        </li>
-      </ul>
-      <!-- The rename editor rides under the renamed row. -->
-      <div v-if="passkeyRenaming" class="ay-security-editor">
-        <HkInput v-model="passkeyNewName" :label="t('account.passkeyName')" />
-        <div class="ay-security-editor-actions">
-          <HkButton size="sm" :loading="passkeyBusy" @click="applyRename(renamingEntry)">
-            {{ t("admin.save") }}
-          </HkButton>
-          <HkButton variant="ghost" size="sm" @click="passkeyRenaming = null">
-            {{ t("account.editorCollapse") }}
-          </HkButton>
-        </div>
-      </div>
-      <!-- Enrolment: the ceremony is the browser's; the label is typed
-           here, the authenticator does the rest. -->
-      <div class="ay-security-editor">
-        <HkInput v-model="passkeyAddName" :label="t('account.passkeyName')" :hint="t('account.passkeyNameHint')" />
-        <div class="ay-security-editor-actions">
-          <HkButton variant="primary" :loading="passkeyBusy" :disabled="!canChange" @click="enrollPasskey">
+            <template #trailing>
+              <HkRowActions
+                :items="[{ key: 'manage', label: t('account.passkeyManage') }]"
+                :disabled="!canChange"
+                @select="passkeyEnrolling = true"
+              />
+            </template>
+          </HkListRow>
+        </template>
+        <template #empty>
+          <div class="ay-row-editor">
+            <HkSkeletonList :count="3" />
+          </div>
+        </template>
+      </HkCardList>
+    </section>
+
+    <!-- ── Passkeys: the roster ──────────────────────────────────────── -->
+    <section v-if="passkeyReady && passkeyPlatformOk" class="ay-section">
+      <!-- No description here: the security card's passkey row already
+           carries account.passkeyHint, and the two sat one above the
+           other saying the same sentence. -->
+      <HkSectionHeader level="h2" :title="t('account.passkeyRoster')" />
+      <HkCardList>
+        <template v-for="entry in passkeys" :key="entry.id">
+          <HkListRow
+            :icon="Usb"
+            icon-tone="muted"
+            :title="entry.name"
+            :subtitle="t('account.passkeySince', { date: formatDateShort(entry.created_at) })"
+          >
+            <template #trailing>
+              <HkRowActions
+                :items="[
+                  { key: 'rename', label: t('account.passkeyRename') },
+                  { key: 'remove', label: t('account.passkeyRemove'), icon: Trash2, danger: true },
+                ]"
+                :disabled="passkeyBusy"
+                @select="
+                  (item: HkMenuItem) =>
+                    item.key === 'rename' ? startRename(entry) : (passkeyRemoving = entry)
+                "
+              />
+            </template>
+          </HkListRow>
+          <!-- The rename editor rides under the row it relabels. -->
+          <div v-if="passkeyRenaming === entry.id" class="ay-row-editor">
+            <HkInput v-model="passkeyNewName" :label="t('account.passkeyName')" />
+            <div class="ay-row-editor-actions">
+              <HkButton :loading="passkeyBusy" @click="applyRename(renamingEntry)">
+                {{ t("admin.save") }}
+              </HkButton>
+              <HkButton variant="ghost" @click="passkeyRenaming = null">
+                {{ t("account.editorCollapse") }}
+              </HkButton>
+            </div>
+          </div>
+        </template>
+        <!-- The list-end seat: the add tile at rest, the enrolment editor
+             once it opens — on the rows' own inset, so both line up. -->
+        <div class="ay-row-editor" role="listitem">
+          <HkAddTile
+            v-if="!passkeyEnrolling"
+            compact
+            @click="passkeyEnrolling = true"
+          >
             {{ t("account.passkeyAdd") }}
-          </HkButton>
+          </HkAddTile>
+          <template v-else>
+            <HkInput
+              v-model="passkeyAddName"
+              :label="t('account.passkeyName')"
+              :hint="t('account.passkeyNameHint')"
+            />
+            <HkAlert v-if="passkeyError" variant="error" size="sm" :message="passkeyError" />
+            <div class="ay-row-editor-actions">
+              <HkButton
+                variant="primary"
+                :loading="passkeyBusy"
+                :disabled="!canChange"
+                @click="enrollPasskey"
+              >
+                {{ t("account.passkeyAdd") }}
+              </HkButton>
+              <HkButton variant="ghost" @click="passkeyEnrolling = false">
+                {{ t("account.editorCollapse") }}
+              </HkButton>
+            </div>
+          </template>
         </div>
-      </div>
-      <HkConfirmDialog
-        :open="passkeyRemoving !== null"
-        :title="t('account.passkeyRemoveTitle', { name: passkeyRemoving?.name ?? '' })"
-        :message="t('account.passkeyRemoveMessage', { name: passkeyRemoving?.name ?? '' })"
-        :confirm-label="t('account.passkeyRemove')"
-        :loading="passkeyBusy"
-        @confirm="dropPasskey"
-        @cancel="passkeyRemoving = null"
-        @update:open="(v: boolean) => { if (!v) passkeyRemoving = null; }"
-      />
-    </HkSectionCard>
+        <template #empty>
+          <div class="ay-row-editor">
+            <HkSkeletonList :count="2" />
+          </div>
+        </template>
+      </HkCardList>
+    </section>
 
     <!-- ── Linked sign-ins ───────────────────────────────────────────── -->
-    <HkSectionCard :title="t('account.linked.title')" :icon="Link2" :loading="loading" padded>
-      <p class="muted ay-linked-hint">{{ t("account.linked.hint") }}</p>
-      <ul v-if="identities.length || unlinkedProviders.length" class="ay-linked-list">
-        <li v-for="identity in identities" :key="identity.provider" class="ay-linked-row">
-          <div class="ay-linked-name">
-            <HkTag variant="primary">{{ providerLabel(identity.provider) }}</HkTag>
-            <span class="muted ay-linked-meta">
-              {{ t("account.linked.since", { date: formatDate(identity.created_at) }) }}
-            </span>
-          </div>
-          <HkButton
-            variant="ghost"
-            size="sm"
-            :disabled="!canChange"
-            @click="unlinkTarget = identity"
+    <section class="ay-section">
+      <HkSectionHeader
+        level="h2"
+        :title="t('account.linked.title')"
+        :description="t('account.linked.hint')"
+      />
+      <HkCardList>
+        <template v-if="!loading">
+          <HkListRow
+            v-for="identity in identities"
+            :key="identity.provider"
+            :icon="Link2"
+            icon-tone="muted"
+            :title="providerLabel(identity.provider)"
+            :subtitle="t('account.linked.since', { date: formatDate(identity.created_at) })"
           >
-            <Link2Off :size="14" /> {{ t("account.linked.unlink") }}
-          </HkButton>
-        </li>
-        <li v-for="provider in unlinkedProviders" :key="provider" class="ay-linked-row">
-          <div class="ay-linked-name">
-            <HkTag>{{ providerLabel(provider) }}</HkTag>
+            <template #trailing>
+              <HkRowActions
+                :items="[
+                  {
+                    key: 'unlink',
+                    label: t('account.linked.unlink'),
+                    icon: Link2Off,
+                    danger: true,
+                  },
+                ]"
+                :disabled="!canChange"
+                @select="unlinkTarget = identity"
+              />
+            </template>
+          </HkListRow>
+          <HkListRow
+            v-for="provider in unlinkedProviders"
+            :key="provider"
+            :icon="Link2"
+            icon-tone="muted"
+            :title="providerLabel(provider)"
+          >
+            <template #trailing>
+              <HkRowActions
+                :items="[
+                  {
+                    key: 'link',
+                    label: t('account.linked.link', { provider: providerLabel(provider) }),
+                    icon: Link2,
+                  },
+                ]"
+                :disabled="!canChange"
+                @select="link(provider)"
+              />
+            </template>
+          </HkListRow>
+        </template>
+        <template #empty>
+          <div class="ay-row-editor">
+            <HkSkeletonList v-if="loading" :count="3" />
+            <p v-else class="muted">{{ t("account.linked.none") }}</p>
           </div>
-          <HkButton size="sm" :disabled="!canChange" @click="link(provider)">
-            <Link2 :size="14" /> {{ t("account.linked.link", { provider: providerLabel(provider) }) }}
-          </HkButton>
-        </li>
-      </ul>
-      <p v-else-if="!loading" class="muted">{{ t("account.linked.none") }}</p>
-    </HkSectionCard>
+        </template>
+      </HkCardList>
+    </section>
 
     <!-- Unlinking removes a way in (never the password): a destructive
          action is confirmed, the family principle. -->
     <HkConfirmDialog
       :open="unlinkTarget !== null"
-      :title="t('account.linked.unlinkTitle', { provider: unlinkTarget ? providerLabel(unlinkTarget.provider) : '' })"
-      :message="t('account.linked.unlinkMessage', { provider: unlinkTarget ? providerLabel(unlinkTarget.provider) : '' })"
+      :title="
+        t('account.linked.unlinkTitle', {
+          provider: unlinkTarget ? providerLabel(unlinkTarget.provider) : '',
+        })
+      "
+      :message="
+        t('account.linked.unlinkMessage', {
+          provider: unlinkTarget ? providerLabel(unlinkTarget.provider) : '',
+        })
+      "
       :confirm-label="t('account.linked.unlink')"
       :loading="busy !== null && busy === unlinkTarget?.provider"
       @confirm="confirmUnlink"
       @cancel="unlinkTarget = null"
       @update:open="(v: boolean) => { if (!v) unlinkTarget = null; }"
     />
-  </div>
+    <HkConfirmDialog
+      :open="passkeyRemoving !== null"
+      :title="t('account.passkeyRemoveTitle', { name: passkeyRemoving?.name ?? '' })"
+      :message="t('account.passkeyRemoveMessage', { name: passkeyRemoving?.name ?? '' })"
+      :confirm-label="t('account.passkeyRemove')"
+      :loading="passkeyBusy"
+      @confirm="dropPasskey"
+      @cancel="passkeyRemoving = null"
+      @update:open="(v: boolean) => { if (!v) passkeyRemoving = null; }"
+    />
+  </HkScrollContainer>
 </template>
 
 <style scoped>
-.ay-account-page { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
-.ay-linked-hint { margin: 0 0 12px; }
-.ay-passkey-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-/* The inline editors: the row above stays put and the editor unfolds
-   under it, inside the same card — no dialog ever covers the page. */
-.ay-security-editor {
+/* The two page-level notices sit in the same centred column as the
+   sections, with the page header's own breathing room below them. */
+.ay-account-band {
+  margin-block-end: var(--space-16, 1rem);
+}
+
+/* The locked-session strip: the alert spans the column, the unlock
+   button underneath it. */
+.ay-account-locked {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  margin-top: 10px;
-  border: 1px solid rgb(var(--color-border) / 50%);
-  border-radius: var(--radius-md, 8px);
-  background: rgb(var(--color-surface) / 50%);
+  align-items: flex-start;
+  gap: var(--space-8, 0.5rem);
 }
-.ay-security-editor-actions { display: flex; gap: 8px; }
-.ay-security-editor-error { color: rgb(var(--color-error)); font-size: 0.8rem; }
-.ay-linked-locked { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-.ay-linked-locked > :first-child { align-self: stretch; }
-.ay-linked-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.ay-linked-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 10px 12px; border-radius: 8px;
-  background: rgb(var(--color-surface));
-  border: 1px solid rgb(var(--color-border) / 60%);
+
+.ay-account-locked > :first-child {
+  align-self: stretch;
 }
-.ay-linked-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.ay-linked-meta { font-size: 0.8rem; }
 
-.ay-identity { display: flex; align-items: center; gap: 16px; }
-.ay-identity-avatar { position: relative; flex-shrink: 0; }
-/* The corner slot only positions: the look is HkIconButton's (its
-   secondary variant is the solid surface that keeps the glyph legible
-   over any avatar); the round shape is the one avatar-affordance
-   tweak, read off the theme's own radius token. */
-.ay-identity-camera { position: absolute; bottom: -6px; right: -6px; display: inline-flex; }
-.ay-identity-camera :deep(.hk-icon-button) { border-radius: var(--radius-full, 999px); }
-.ay-identity-meta { min-width: 0; flex: 1; }
-.ay-identity-name { display: flex; align-items: center; gap: 8px; }
-.ay-identity-display { font-weight: 600; }
-.ay-identity-address { font-size: 0.85rem; margin-top: 2px; }
-.ay-identity-actions { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
-.ay-avatar-note { margin: 10px 0 0; font-size: 0.8rem; }
+/* The identity row's leading block (the row's default slot): the avatar
+   beside the name / tag / address column. */
+.ay-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12, 0.75rem);
+  min-width: 0;
+  padding-block-start: var(--space-4, 0.25rem);
+}
 
-.ay-security-rows { display: flex; flex-direction: column; }
-.ay-security-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
-.ay-security-row + .ay-security-row { border-top: 1px solid rgb(var(--color-border) / 40%); }
-.ay-security-text { min-width: 0; flex: 1; }
-.ay-security-title { font-weight: 600; }
-.ay-security-hint { font-size: 0.8rem; }
+.ay-identity-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 0.125rem);
+  min-width: 0;
+}
 
-.ay-form { display: flex; flex-direction: column; gap: 12px; }
-.ay-totp-scan { margin: 0; }
-.ay-totp-qr { display: flex; justify-content: center; }
-.ay-totp-secret { display: flex; flex-direction: column; gap: 4px; }
+.ay-identity-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8, 0.5rem);
+  min-width: 0;
+}
+
+.ay-identity-name {
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: 600;
+  color: rgb(var(--color-text));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ay-identity-address {
+  font-size: var(--text-xs, 0.75rem);
+}
+
+.ay-identity-note {
+  font-size: var(--text-xs, 0.75rem);
+}
+
+/* TOTP enrolment content: the scan hint, the QR plate and the manual
+   secret — the editor's own spacing comes from .ay-row-editor. */
+.ay-totp-scan {
+  margin: 0;
+}
+
+.ay-totp-qr {
+  display: flex;
+  justify-content: center;
+}
+
+.ay-totp-secret {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4, 0.25rem);
+}
+
 .ay-totp-secret-code {
-  font-size: 0.85rem; letter-spacing: 0.08em; word-break: break-all;
-  padding: 8px 10px; border-radius: 8px;
+  font-size: 0.85rem;
+  letter-spacing: 0.08em;
+  word-break: break-all;
+  padding: 8px 10px;
+  border-radius: 8px;
   background: rgb(var(--color-surface));
   border: 1px solid rgb(var(--color-border) / 60%);
 }

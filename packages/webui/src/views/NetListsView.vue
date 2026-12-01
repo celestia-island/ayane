@@ -1,12 +1,20 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
-import { AtSign, ShieldAlert, ShieldCheck } from "lucide-vue-next";
+import { computed, onMounted, reactive, ref, type Directive } from "vue";
+import { Ban, Check, Trash2, type LucideIcon } from "lucide-vue-next";
 
 import {
+  HkAddTile,
   HkButton,
-  HkCheckbox,
-  HkSectionCard,
-  HkTagInput,
+  HkCardList,
+  HkInput,
+  HkListRow,
+  HkPageHeader,
+  HkRowActions,
+  HkScrollContainer,
+  HkSectionHeader,
+  HkSkeletonList,
+  HkSwitch,
+  type HkMenuItem,
 } from "@celestia-island/hikari";
 
 import { rpc } from "../lib/rpc";
@@ -21,8 +29,13 @@ interface AddressVariants {
   outbound_plus: boolean;
 }
 
-const allowlist = ref<string[]>([]);
-const denylist = ref<string[]>([]);
+/** The two rule lists — one card list each. */
+type ListKey = "denylist" | "allowlist";
+
+const rules = reactive<Record<ListKey, string[]>>({
+  denylist: [],
+  allowlist: [],
+});
 // Every switch starts off: an old policy that never carried variants renders
 // exactly as it did before, and a read that comes back without them keeps it
 // that way.
@@ -35,8 +48,14 @@ const variants = reactive<AddressVariants>({
 const loading = ref(true);
 const busy = ref(false);
 
-/** The four rows, in the reading order the page shows them. */
-const switches: {
+/** The two editable lists, in the reading order the page shows them. */
+const LISTS: { key: ListKey; icon: LucideIcon; title: string; note: string }[] = [
+  { key: "denylist", icon: Ban, title: "net.lists.deny", note: "net.lists.denyNote" },
+  { key: "allowlist", icon: Check, title: "net.lists.allow", note: "net.lists.allowNote" },
+];
+
+/** The four switches, in the reading order the page shows them. */
+const SWITCHES: {
   key: keyof AddressVariants;
   label: string;
   note: string;
@@ -47,6 +66,17 @@ const switches: {
   { key: "outbound_plus", label: "net.lists.outboundPlus", note: "net.lists.outboundPlusNote" },
 ];
 
+/** What a rule matches, by the shape the hint documents: a bare address is
+ *  one sender, a leading `@` is the whole domain. */
+function ruleNote(rule: string): string {
+  return t(rule.startsWith("@") ? "net.lists.ruleDomain" : "net.lists.ruleAddress");
+}
+
+/** The rows' one action — the ⋯ menu, where a destructive step lives. */
+const removeItems = computed<HkMenuItem[]>(() => [
+  { key: "remove", label: t("net.lists.remove"), icon: Trash2, danger: true },
+]);
+
 onMounted(async () => {
   try {
     const result = await rpc.call<{
@@ -54,8 +84,8 @@ onMounted(async () => {
       denylist: string[];
       variants?: Partial<AddressVariants>;
     }>("admin.policy.get");
-    allowlist.value = result.allowlist;
-    denylist.value = result.denylist;
+    rules.allowlist = result.allowlist;
+    rules.denylist = result.denylist;
     for (const key of Object.keys(variants) as (keyof AddressVariants)[]) {
       variants[key] = result.variants?.[key] === true;
     }
@@ -68,8 +98,8 @@ onMounted(async () => {
 
 function payload(): Record<string, unknown> {
   return {
-    allowlist: allowlist.value,
-    denylist: denylist.value,
+    allowlist: rules.allowlist,
+    denylist: rules.denylist,
     variants: { ...variants },
   };
 }
@@ -100,45 +130,116 @@ async function apply(): Promise<void> {
     busy.value = false;
   }
 }
+
+/** The list whose inline add field is open — one at a time. */
+const adding = ref<ListKey | null>(null);
+const draft = ref("");
+
+/** Focus the field of an inline editor the moment it mounts (the native
+ *  `autofocus` attribute only fires on a document's first load). */
+const vFocus: Directive<HTMLElement> = {
+  mounted: (el) => el.querySelector("input")?.focus(),
+};
+
+function openAdd(key: ListKey): void {
+  draft.value = "";
+  adding.value = key;
+}
+
+/** Enter in the inline field: the rule joins its list, where the page's
+ *  Save picks it up. A repeat is dropped, as HkTagInput never duplicated a
+ *  tag; the server validates the syntax on Save. */
+function commitAdd(key: ListKey): void {
+  const rule = draft.value.trim();
+  draft.value = "";
+  if (!rule) return;
+  if (rules[key].some((r) => r.toLowerCase() === rule.toLowerCase())) return;
+  rules[key].push(rule);
+}
+
+/** The rows' one action: drop the rule from its list. A local edit like the
+ *  add — the page's Save is the write, so nothing is confirmed here. */
+function removeRule(key: ListKey, rule: string): void {
+  rules[key] = rules[key].filter((r) => r !== rule);
+}
 </script>
 
 <template>
-  <div class="ay-net">
-    <h2 class="ay-lists-title">{{ t("net.lists.title") }}</h2>
-    <p class="muted ay-lists-hint">{{ t("net.lists.hint") }}</p>
-    <HkSectionCard :title="t('net.lists.deny')" :icon="ShieldAlert" :loading="loading" padded>
-      <p class="muted ay-lists-note">{{ t("net.lists.denyNote") }}</p>
-      <HkTagInput v-model="denylist" :placeholder="t('net.lists.placeholder')" />
-    </HkSectionCard>
-    <HkSectionCard :title="t('net.lists.allow')" :icon="ShieldCheck" :loading="loading" padded>
-      <p class="muted ay-lists-note">{{ t("net.lists.allowNote") }}</p>
-      <HkTagInput v-model="allowlist" :placeholder="t('net.lists.placeholder')" />
-    </HkSectionCard>
-    <HkSectionCard :title="t('net.lists.variants')" :icon="AtSign" :loading="loading" padded>
-      <p class="muted ay-lists-note">{{ t("net.lists.variantsHint") }}</p>
-      <div class="ay-variants">
-        <div v-for="row in switches" :key="row.key" class="ay-variant">
-          <HkCheckbox v-model="variants[row.key]" :label="t(row.label)" />
-          <span class="muted ay-variant-note">{{ t(row.note) }}</span>
-        </div>
-      </div>
-    </HkSectionCard>
-    <div class="ay-lists-actions">
-      <HkButton :disabled="busy || loading" @click="save">{{ t("admin.save") }}</HkButton>
-      <HkButton variant="ghost" :disabled="busy || loading" @click="apply">
-        {{ t("admin.apply") }}
-      </HkButton>
-    </div>
-  </div>
-</template>
+  <HkScrollContainer class="ay-page" dock-mode="pin" :keyboard-scroll="false">
+    <HkPageHeader :title="t('sidebar.net.lists')" :subtitle="t('net.lists.hint')">
+      <template #actions>
+        <HkButton :disabled="busy || loading" @click="save">{{ t("admin.save") }}</HkButton>
+        <HkButton variant="ghost" :disabled="busy || loading" @click="apply">
+          {{ t("admin.apply") }}
+        </HkButton>
+      </template>
+    </HkPageHeader>
 
-<style scoped>
-.ay-net { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
-.ay-lists-title { margin: 0; font-size: 1.15rem; }
-.ay-lists-hint { margin: 0; }
-.ay-lists-note { margin: 0 0 10px; font-size: 0.85rem; }
-.ay-lists-actions { display: flex; gap: 10px; align-items: center; }
-.ay-variants { display: flex; flex-direction: column; gap: 12px; }
-.ay-variant { display: flex; flex-direction: column; gap: 2px; }
-.ay-variant-note { font-size: 0.85rem; padding-left: 26px; }
-</style>
+    <section v-for="list in LISTS" :key="list.key" class="ay-section">
+      <HkSectionHeader level="h2" :title="t(list.title)" :description="t(list.note)" />
+      <HkCardList>
+        <template v-if="!loading">
+          <HkListRow
+            v-for="rule in rules[list.key]"
+            :key="rule"
+            :icon="list.icon"
+            icon-tone="muted"
+            :title="rule"
+            :subtitle="ruleNote(rule)"
+          >
+            <template #trailing>
+              <HkRowActions :items="removeItems" @select="removeRule(list.key, rule)" />
+            </template>
+          </HkListRow>
+          <!-- The list-end seat: the add tile at rest, the inline field once
+               it opens — on the rows' own inset, so the field lines up. -->
+          <div class="ay-row-editor" role="listitem">
+            <HkAddTile v-if="adding !== list.key" compact @click="openAdd(list.key)">
+              {{ t("net.lists.placeholder") }}
+            </HkAddTile>
+            <HkInput
+              v-else
+              v-focus
+              v-model="draft"
+              :placeholder="t('net.lists.placeholder')"
+              :submit-on-enter="() => commitAdd(list.key)"
+              @keydown.esc="adding = null"
+            />
+          </div>
+        </template>
+        <template #empty>
+          <div class="ay-row-editor">
+            <HkSkeletonList :count="2" />
+          </div>
+        </template>
+      </HkCardList>
+    </section>
+
+    <section class="ay-section">
+      <HkSectionHeader
+        level="h2"
+        :title="t('net.lists.variants')"
+        :description="t('net.lists.variantsHint')"
+      />
+      <HkCardList>
+        <template v-if="!loading">
+          <HkListRow
+            v-for="row in SWITCHES"
+            :key="row.key"
+            :title="t(row.label)"
+            :subtitle="t(row.note)"
+          >
+            <template #trailing>
+              <HkSwitch v-model="variants[row.key]" :aria-label="t(row.label)" />
+            </template>
+          </HkListRow>
+        </template>
+        <template #empty>
+          <div class="ay-row-editor">
+            <HkSkeletonList :count="SWITCHES.length" />
+          </div>
+        </template>
+      </HkCardList>
+    </section>
+  </HkScrollContainer>
+</template>

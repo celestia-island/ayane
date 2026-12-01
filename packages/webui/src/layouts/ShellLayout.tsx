@@ -209,15 +209,16 @@ export default defineComponent({
       {
         id: "account",
         label: t("sidebar.group.account"),
-        items: [
-          { key: "account", label: t("sidebar.account"), icon: UserRound },
-          { key: "net-cert", label: t("sidebar.net.cert"), icon: Globe },
-        ],
+        items: [{ key: "account", label: t("sidebar.account"), icon: UserRound }],
       },
       {
         id: "net",
         label: t("sidebar.group.net"),
+        // Domains & certs is a network concern: it opens the network group
+        // (2026-12-01 user ruling — it used to sit under the account group,
+        // next to the settings page).
         items: [
+          { key: "net-cert", label: t("sidebar.net.cert"), icon: Globe },
           { key: "net-traffic", label: t("sidebar.net.traffic"), icon: Send },
           { key: "net-lists", label: t("sidebar.net.lists"), icon: ShieldAlert },
           { key: "net-audit", label: t("sidebar.net.audit"), icon: ScanSearch },
@@ -240,14 +241,39 @@ export default defineComponent({
       })),
     ]);
 
+    /** The multi-module pages — the ones with a bottom dock. The URL
+     *  carries the module as a path SEGMENT under the page (`/net-cert/tls`,
+     *  `/net-traffic/outbound`, `/admin/accounts`), so everything that is a
+     *  property of the PAGE keys on the page and never on the segment. */
+    const MODULE_PAGE_KEYS = ["net-cert", "net-traffic", "admin"] as const;
+
+    /** Whether an address IS a page or runs under it (`/net-cert`,
+     *  `/net-cert/dns` — but never `/net-certificates`). */
+    function within(path: string, key: string): boolean {
+      return path === `/${key}` || path.startsWith(`/${key}/`);
+    }
+
+    /** Identity of the page on stage. The crossfade swaps when the PAGE
+     *  changes; a module switch (`/net-cert/tls` → `/net-cert/dns`) is the
+     *  same page, so the live view re-renders instead of dissolving — the
+     *  dock is the switcher and must not fade with each press — and what the
+     *  view already holds (a loaded report, the chosen time window, an open
+     *  JSON draft) survives the switch. */
+    const contentKey = computed(() => {
+      const page = MODULE_PAGE_KEYS.find((key) => within(route.path, key));
+      return page ? `/${page}` : route.path;
+    });
+
     const activeKey = computed(() => {
-      if (route.path.startsWith("/compose")) return "compose";
-      if (route.path.startsWith("/account")) return "account";
-      if (route.path.startsWith("/admin")) return "admin";
-      const netKey = ["net-cert", "net-traffic", "net-lists", "net-audit", "net-mcp"].find(
-        (key) => route.path.startsWith(`/${key}`),
+      if (within(route.path, "compose")) return "compose";
+      if (within(route.path, "account")) return "account";
+      // The module pages light their PAGE's entry (`/net-cert/dns` and
+      // `/admin/accounts` are not entries of their own), like every other
+      // single-page item.
+      const pageKey = ["admin", "net-cert", "net-traffic", "net-lists", "net-audit", "net-mcp"].find((key) =>
+        within(route.path, key),
       );
-      if (netKey) return netKey;
+      if (pageKey) return pageKey;
       // The route path IS the folder key: every mailbox is its own page.
       for (const key of FOLDER_KEYS) {
         if (route.path.startsWith(`/${key}`)) return key;
@@ -294,7 +320,14 @@ export default defineComponent({
      *  height the stage provides). Every other page keeps the document
      *  host. */
     const contentMode = computed<"document" | "stage">(() =>
-      FOLDER_KEYS.some((folder) => route.path.startsWith(`/${folder}`)) || route.path.startsWith("/compose")
+      FOLDER_KEYS.some((folder) => route.path.startsWith(`/${folder}`)) ||
+      route.path.startsWith("/compose") ||
+      // The three module pages join the stage host (2026-12-01): their
+      // bottom module dock must sit on the CONTENT BOX's south edge from
+      // the moment the page opens, and a document host leaves the dock
+      // trailing the content instead (short page: floating mid-page; long
+      // page: below the fold). Stage is what chest's docked views ride.
+      MODULE_PAGE_KEYS.some((key) => within(route.path, key))
         ? "stage"
         : "document",
     );
@@ -404,7 +437,7 @@ export default defineComponent({
         <HkAdminShell
           sidebarCollapsed={false}
           navTitle="ayane"
-          contentKey={route.path}
+          contentKey={contentKey.value}
           contentMode={contentMode.value}
         >
           {{

@@ -1,11 +1,16 @@
-import { computed, defineComponent, onMounted, ref } from "vue";
-import { Bot, ScanSearch } from "lucide-vue-next";
+import { computed, defineComponent, onMounted, ref, type CSSProperties } from "vue";
+import { ScanSearch, Sparkles, Tags } from "lucide-vue-next";
 
 import {
   HkAdminTablePage,
   HkBadge,
   HkButton,
-  HkSectionCard,
+  HkCardList,
+  HkListRow,
+  HkPageHeader,
+  HkScrollContainer,
+  HkSectionHeader,
+  HkSkeletonList,
 } from "@celestia-island/hikari";
 
 import { rpc } from "../lib/rpc";
@@ -27,6 +32,18 @@ interface AuditReport {
   flagged: number;
   hits: AuditHit[];
 }
+
+/** The configuration is a LIST, not a table: capped and centred, while the
+ *  results table below it stays full-width (constitution §1). */
+const CONFIG_LIST_STYLE: CSSProperties = { maxWidth: "960px", marginLeft: "auto", marginRight: "auto" };
+
+/** HkCardList renders its empty slot inside the card's unpadded body, so
+ *  the skeleton carries the list rows' own inset (HkListRow's padding). */
+const SKELETON_INSET_STYLE: CSSProperties = { padding: "var(--space-12) var(--space-16)" };
+
+/** Air above the results block, which follows the configuration list (the
+ *  page header brings its own margin below it). */
+const RESULTS_STYLE: CSSProperties = { marginTop: "var(--space-24, 1.5rem)" };
 
 /** 审计：关键词命中 + AI（仅 arona）复判的 INBOX 扫描。 */
 export default defineComponent({
@@ -75,67 +92,113 @@ export default defineComponent({
       { key: "ai_verdict", title: "AI" },
     ]);
 
+    const keywordsSubtitle = computed(() =>
+      keywords.value.length ? keywords.value.join(", ") : t("net.audit.noKeywords"),
+    );
+
+    /** The endpoint names the AI leg when one is set; a leg switched on
+     *  before its endpoint still reads as on. */
+    const aiSubtitle = computed(() => {
+      if (!aiEnabled.value) return t("net.audit.aiOff");
+      return aiEndpoint.value || t("net.audit.aiOn");
+    });
+
+    /** The server answers a scan's tally on its reply and keeps no record,
+     *  so "last" is the last scan run from this page. */
+    const lastScanSubtitle = computed(() =>
+      report.value
+        ? t("net.audit.scanSummary", { n: report.value.scanned, m: report.value.flagged })
+        : t("net.audit.notRun"),
+    );
+
     return () => (
-      <div class="ay-net">
-        <HkSectionCard
-          title={t("net.audit.config")}
-          icon={ScanSearch}
-          loading={loading.value}
-          padded
-        >
-          <div class="ay-audit-meta">
-            <span>
-              {t("net.audit.keywords")}:{" "}
-              {keywords.value.length
-                ? keywords.value.map((k) => (
-                    <HkBadge key={k} variant="muted">
-                      {k}
-                    </HkBadge>
-                  ))
-                : t("net.audit.noKeywords")}
-            </span>
-            <span class="muted">
-              {aiEnabled.value
-                ? `${t("net.audit.aiOn")} · ${aiEndpoint.value}`
-                : t("net.audit.aiOff")}
-            </span>
-          </div>
-          <div class="ay-audit-actions">
-            <HkButton loading={running.value} disabled={running.value} onClick={() => void run()}>
-              {t("net.audit.run")}
-            </HkButton>
-          </div>
-        </HkSectionCard>
-        {report.value && (
-          <HkAdminTablePage
-            title={t("net.audit.hits")}
-            icon={Bot}
-            rows={report.value.hits}
-            columns={columns.value}
-            rowKey="uid"
-            error={error.value}
-            emptyTitle={t("net.audit.clean")}
-            subtitle={t("net.audit.scanSummary", {
-              n: report.value.scanned,
-              m: report.value.flagged,
-            })}
-          >
-            {{
-              "cell-from": ({ row }: { row: AuditHit }) => row.from || "—",
-              "cell-subject": ({ row }: { row: AuditHit }) => row.subject || t("mail.noSubject"),
-              "cell-keyword": ({ row }: { row: AuditHit }) => (
-                <HkBadge variant="warning">{row.keyword ?? "—"}</HkBadge>
-              ),
-              "cell-ai_verdict": ({ row }: { row: AuditHit }) =>
-                row.ai_verdict ? (
-                  <span class="muted ay-audit-verdict">{row.ai_verdict}</span>
-                ) : (
-                  <span class="muted">—</span>
-                ),
-            }}
-          </HkAdminTablePage>
-        )}
-      </div>
+      <HkScrollContainer
+        class="ay-page"
+        dockMode="pin"
+        keyboardScroll={false}
+      >
+        {{
+          default: () => (
+            <>
+              <HkPageHeader title={t("sidebar.net.audit")}>
+                {{ actions: () => (
+                  <HkButton
+                    loading={running.value}
+                    disabled={running.value || loading.value}
+                    onClick={() => void run()}
+                  >
+                    {t("net.audit.run")}
+                  </HkButton>
+                ) }}
+              </HkPageHeader>
+              <HkCardList style={CONFIG_LIST_STYLE}>
+                {{
+                  default: () =>
+                    loading.value ? null : (
+                      <>
+                        <HkListRow
+                          icon={Tags} iconTone="muted"
+                          title={t("net.audit.keywords")}
+                          subtitle={keywordsSubtitle.value}
+                        />
+                        <HkListRow
+                          icon={Sparkles} iconTone="muted"
+                          title={t("net.audit.ai")}
+                          subtitle={aiSubtitle.value}
+                        />
+                        <HkListRow
+                          icon={ScanSearch} iconTone="muted"
+                          title={t("net.audit.lastScan")}
+                          subtitle={lastScanSubtitle.value}
+                        />
+                      </>
+                    ),
+                  empty: () => (
+                    <div style={SKELETON_INSET_STYLE}>
+                      <HkSkeletonList count={3} />
+                    </div>
+                  ),
+                }}
+              </HkCardList>
+              {report.value && (
+                <div style={RESULTS_STYLE}>
+                  {/* A section of THIS page, not a second one: the table
+                      page carries no `title` — that would render another
+                      HkPageHeader (constitution §5) — so the section
+                      header names the results instead. The tally is the
+                      "last scan" row's above; it is not repeated here. */}
+                  <HkSectionHeader
+                    level="h2"
+                    title={t("net.audit.results")}
+                    style={{ marginBottom: "var(--space-8, 0.5rem)" }}
+                  />
+                  <HkAdminTablePage
+                    rows={report.value.hits}
+                    columns={columns.value}
+                    rowKey="uid"
+                    error={error.value}
+                    emptyTitle={t("net.audit.clean")}
+                  >
+                    {{
+                      "cell-from": ({ row }: { row: AuditHit }) => row.from || "—",
+                      "cell-subject": ({ row }: { row: AuditHit }) => row.subject || t("mail.noSubject"),
+                      "cell-keyword": ({ row }: { row: AuditHit }) => (
+                        <HkBadge variant="warning">{row.keyword ?? "—"}</HkBadge>
+                      ),
+                      "cell-ai_verdict": ({ row }: { row: AuditHit }) =>
+                        row.ai_verdict ? (
+                          <span class="muted">{row.ai_verdict}</span>
+                        ) : (
+                          <span class="muted">—</span>
+                        ),
+                    }}
+                  </HkAdminTablePage>
+                </div>
+              )}
+            </>
+          ),
+        }}
+      </HkScrollContainer>
     );
   },
 });
