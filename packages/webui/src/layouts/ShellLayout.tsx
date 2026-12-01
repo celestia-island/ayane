@@ -548,6 +548,11 @@ export default defineComponent({
                   <div class="s-status-bar-left">
                     <HkStatusBar
                       standalone={false}
+                      // A module switcher shares the band on these pages:
+                      // the status tag collapses to the bare dot (the
+                      // versions stay one hover away) so the centre strip
+                      // keeps its width down to narrow laptops.
+                      compact={modules.length > 0}
                       version={__AYANE_VERSION__}
                       engineVersion={engineVersion.value}
                       connectionStatus={connState.value}

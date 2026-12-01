@@ -1,5 +1,5 @@
 import { computed, defineComponent, onMounted, ref } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute } from "vue-router";
 import { ArrowDownLeft, ArrowUpRight } from "lucide-vue-next";
 
 import {
@@ -44,18 +44,13 @@ const WINDOWS = [
 ] as const;
 const DEFAULT_WINDOW = "72h";
 
-function isModule(value: unknown): value is Module {
-  return value === "inbound" || value === "outbound";
-}
-
 /** 流量统计：谁来访问过我们（inbound connect），我们往谁发（outbound relay）。
- *  一页一个模块（底部 dock 单选切换，模块 = 路由段）；一份报告喂两个模块，
+ *  一页一个模块（footer 分段单选切换，模块 = 路由段）；一份报告喂两个模块，
  *  时间窗在页头 actions。 */
 export default defineComponent({
   name: "NetTrafficView",
   setup() {
     const route = useRoute();
-    const router = useRouter();
 
     const report = ref<TrafficReport>({ inbound: [], outbound: [] });
     const loading = ref(true);
@@ -72,14 +67,6 @@ export default defineComponent({
      *  on it directly; anything but the two known names reads as inbound
      *  (the legacy `/net-traffic` path carries no segment at all). */
     const module = computed<Module>(() => (route.params.module === "outbound" ? "outbound" : "inbound"));
-    const moduleSelected = computed(() => new Set<string>([module.value]));
-    function onModuleToggle(value: string): void {
-      // Single choice, the window strip's contract: re-pressing the active
-      // pill keeps the module — the set always holds exactly one value.
-      if (!isModule(value) || value === module.value) return;
-      void router.replace(`/net-traffic/${value}`).catch(() => undefined);
-    }
-
     async function load(): Promise<void> {
       loading.value = true;
       error.value = undefined;

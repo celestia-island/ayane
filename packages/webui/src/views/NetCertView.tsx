@@ -1,5 +1,5 @@
 import { computed, defineComponent, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute } from "vue-router";
 import { CalendarDays, Globe, ShieldCheck } from "lucide-vue-next";
 
 import {
@@ -49,7 +49,6 @@ export default defineComponent({
   name: "NetCertView",
   setup() {
     const route = useRoute();
-    const router = useRouter();
 
     // ── Module: the route is the single source of truth ──
     // No local module state: anything but "dns" reads as TLS (the legacy

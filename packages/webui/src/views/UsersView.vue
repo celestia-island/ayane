@@ -42,8 +42,8 @@ interface DomainRow {
   enabled: boolean;
 }
 
-/** The page's four modules — the bottom dock's single-choice pills, and the
- *  route segment behind each one (`/admin/<module>`). */
+/** The page's four modules — the footer switcher's pills and the route
+ *  segment behind each one (`/admin/<module>`). */
 const MODULES = ["accounts", "domains", "dns", "advanced"] as const;
 type Module = (typeof MODULES)[number];
 
@@ -72,11 +72,6 @@ const activeModule = computed<Module>(() => {
   const value = route.params.module;
   return isModule(value) ? value : "accounts";
 });
-
-
-// ONE module in the set and a toggle replaces it (the traffic page's
-// window strip is the same usage). Re-pressing the active pill is a no-op.
-
 
 onMounted(async () => {
   try {
