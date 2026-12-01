@@ -185,6 +185,7 @@ pub mod retry;
 pub mod rspamd;
 pub mod server;
 pub mod session;
+pub mod tls;
 pub mod verify;
 pub mod zone;
 

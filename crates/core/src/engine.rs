@@ -49,7 +49,6 @@
 //! as a new `ServerConfig`. The rendered files are a compatibility surface;
 //! the `ArcSwap` is the live one.
 
-use rustls_pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
 use std::sync::Arc;
 
 use ayane_smtpd::authn::PasswordVerifier;
@@ -705,7 +704,9 @@ fn listener_config(
     let mut config = base;
     config.role = listener.role;
     config.tls = match (&listener.tls_cert, &listener.tls_key) {
-        (Some(cert), Some(key)) => Some(load_tls(cert, key)?),
+        (Some(cert), Some(key)) => {
+            Some(ayane_smtpd::tls::load_tls(cert, key).map_err(MailError::Tls)?)
+        }
         (None, None) => None,
         _ => {
             return Err(MailError::Tls(format!(
@@ -799,31 +800,6 @@ fn imap_config(
         per_ip_limit: mail.per_ip_limit,
         command_timeout: ayane_smtpd::imap_server::AUTOLOGOUT,
     })
-}
-
-/// Loads the TLS acceptor from a PEM chain and key.
-///
-/// # Errors
-///
-/// Returns [`MailError::Tls`] when either file cannot be read or parsed, or the
-/// pair is not a usable certificate/private-key combination.
-pub fn load_tls(
-    cert: &std::path::Path,
-    key: &std::path::Path,
-) -> Result<tokio_rustls::TlsAcceptor, MailError> {
-    // rustls-pemfile is unmaintained (RUSTSEC-2025-0134); the PEM
-    // decoding lives in pki-types itself now, against the same files.
-    let certs: Vec<_> = CertificateDer::pem_file_iter(cert)
-        .map_err(|err| MailError::Tls(format!("{}: {err}", cert.display())))?
-        .collect::<Result<_, _>>()
-        .map_err(|err| MailError::Tls(format!("{}: {err}", cert.display())))?;
-    let key: PrivateKeyDer = PrivateKeyDer::from_pem_file(key)
-        .map_err(|err| MailError::Tls(format!("{}: {err}", key.display())))?;
-    let config = rustls::ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(certs, key)
-        .map_err(|err| MailError::Tls(err.to_string()))?;
-    Ok(tokio_rustls::TlsAcceptor::from(Arc::new(config)))
 }
 
 /// Builds the delivery consumer for the configured roots.

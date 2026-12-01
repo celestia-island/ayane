@@ -40,6 +40,10 @@ openssl req -x509 -newkey rsa:2048 -keyout test-key.pem -out test-cert.pem \
     -days 3650 -nodes -config ext.cnf
 ```
 
+The TLS loader's tests (`crates/smtpd/src/tls.rs`) embed the same pair
+via `include_str!` — one more consumer of a throwaway fixture, not a new
+copy of key material.
+
 `CA:FALSE` matters: rustls refuses a certificate that is a CA as an end
 entity (`CaUsedAsEndEntity`), which is what a bare `-subj` self-signed pair is.
 
