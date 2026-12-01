@@ -175,6 +175,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         mail_serving = mail_health.as_ref().is_none_or(|mail| mail.serving),
         "ayane control plane starting"
     );
-    axum::serve(listener, ayane::api::full_router(surface)).await?;
+    // The ceremony rate limits read the client address, so the router is
+    // served with connection info (the WS handler's ConnectInfo extractor).
+    axum::serve(
+        listener,
+        ayane::api::full_router(surface)
+            .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }

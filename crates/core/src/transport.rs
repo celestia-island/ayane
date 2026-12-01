@@ -44,6 +44,7 @@ pub async fn ws_handler(
     State(surface): State<RpcSurface>,
     ws: WebSocketUpgrade,
     headers: HeaderMap,
+    addr: axum::extract::ConnectInfo<std::net::SocketAddr>,
 ) -> Response {
     // MUT:ws-same-origin — a browser page on another origin must not get
     // a socket here: checked before the handshake, from the request's own
@@ -51,7 +52,24 @@ pub async fn ws_handler(
     if !same_origin_or_no_origin(&headers) {
         return (StatusCode::FORBIDDEN, "cross-origin websocket refused").into_response();
     }
-    ws.on_upgrade(move |socket| ws_loop(surface, socket))
+    let ip = client_ip(&headers, addr.0);
+    ws.on_upgrade(move |socket| ws_loop(surface, Some(ip), socket))
+}
+
+/// The client address behind the connection: the LAST `X-Forwarded-For`
+/// entry when the front proxy appended one (the proxy appends the peer it
+/// saw, so the last entry is the one it vouches for — earlier entries are
+/// client-controlled and spoofable), else the socket peer itself.
+fn client_ip(headers: &HeaderMap, peer: std::net::SocketAddr) -> String {
+    if let Some(forwarded) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
+        if let Some(last) = forwarded.rsplit(',').next() {
+            let candidate = last.trim();
+            if !candidate.is_empty() {
+                return candidate.to_owned();
+            }
+        }
+    }
+    peer.ip().to_string()
 }
 
 /// Whether a browser may upgrade this connection: every `Origin` the
@@ -132,8 +150,9 @@ fn split_host(raw: &str) -> Option<(String, Option<u16>)> {
     })
 }
 
-async fn ws_loop(surface: RpcSurface, mut socket: WebSocket) {
+async fn ws_loop(surface: RpcSurface, ip: Option<String>, mut socket: WebSocket) {
     let mut ctx = WsContext::new();
+    ctx.remote_ip = ip;
     while let Some(Ok(frame)) = socket.recv().await {
         let Message::Text(text) = frame else {
             continue; // binary/ping frames are not part of the contract
@@ -431,4 +450,48 @@ pub fn mcp_tools() -> Value {
         { "name": "apply", "description": "Render the desired state into engine configuration and reload the daemons." },
         { "name": "dns.check", "description": "Run the DNS wizard (MX/SPF/DKIM/DMARC/PTR) against the hosted domains." },
     ])
+}
+
+#[cfg(test)]
+mod client_ip_tests {
+    use super::*;
+    use std::net::SocketAddr;
+
+    fn peer() -> SocketAddr {
+        "127.0.0.1:50123".parse().expect("peer")
+    }
+
+    fn with_xff(value: &str) -> String {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", value.parse().expect("header value"));
+        client_ip(&headers, peer())
+    }
+
+    #[test]
+    fn the_last_forwarded_hop_is_the_vouched_address() {
+        // The front proxy APPENDS the peer it saw: earlier entries are
+        // client-controlled, the last one is the proxy's own vouch.
+        assert_eq!(with_xff("198.51.100.7, 10.0.0.5"), "10.0.0.5");
+    }
+
+    #[test]
+    fn a_spoofed_prefix_cannot_pick_the_bucket() {
+        assert_eq!(with_xff("1.2.3.4, 198.51.100.7, 10.0.0.5"), "10.0.0.5");
+    }
+
+    #[test]
+    fn whitespace_around_the_last_hop_is_trimmed() {
+        assert_eq!(with_xff("198.51.100.7 ,  10.0.0.5"), "10.0.0.5");
+    }
+
+    #[test]
+    fn a_trailing_comma_falls_back_to_the_peer() {
+        assert_eq!(with_xff("198.51.100.7,"), "127.0.0.1");
+    }
+
+    #[test]
+    fn without_the_header_the_socket_peer_answers() {
+        let headers = HeaderMap::new();
+        assert_eq!(client_ip(&headers, peer()), "127.0.0.1");
+    }
 }

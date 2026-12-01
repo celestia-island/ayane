@@ -222,16 +222,18 @@ const channels = computed<HkLoginChannel[]>(() => {
     });
   }
   for (const row of others) {
+    // One copy source for the passkey row (the host's login.passkey, for
+    // both the tab and the card button) — the provider rows keep their
+    // label chains.
+    const copy = row.key === "passkey" ? t("login.passkey") : null;
     list.push({
       key: row.key,
       mode: "sso",
-      // The passkey row keeps the host copy (login.passkey) — the
-      // provider-label fallback would name it the generic word.
-      label: row.key === "passkey" ? t("login.passkey") : providerTabLabel(row.key),
+      label: copy ?? providerTabLabel(row.key),
       title: t("login.title"),
       subtitle: t("login.subtitle"),
       icon: undefined,
-      buttonLabel: row.key === "passkey" ? t("login.passkey") : providerLabel(row.key),
+      buttonLabel: copy ?? providerLabel(row.key),
       // While a provider sign-in is starting, every provider tab rests.
       disabled: starting.value !== null,
     });

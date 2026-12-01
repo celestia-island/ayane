@@ -89,11 +89,17 @@ pub enum RpcOutcome {
 }
 
 /// Per-connection auth state: the token the connection last authenticated
-/// with (methods may still override it via `params.token`).
+/// with (methods may still override it via `params.token`), plus the
+/// client address the connection arrived from (`X-Forwarded-For`'s last
+/// hop when the front proxy supplies one, else the socket peer) — read
+/// only by the ceremony rate limits.
 #[derive(Debug, Default)]
 pub struct WsContext {
     /// The cached bearer token for this connection.
     pub token: Option<String>,
+    /// The resolved client address for rate limiting; `None` where no
+    /// socket-level address is known (the MCP surface).
+    pub remote_ip: Option<String>,
 }
 
 impl WsContext {
@@ -324,7 +330,9 @@ pub async fn dispatch(
             Ok(_) => wrap_result(crate::passkey::account_remove(app, sessions, ctx, &params).await),
             Err(e) => RpcOutcome::App(e),
         },
-        "session.passkeyBegin" => wrap_result(crate::passkey::session_begin(app, &params).await),
+        "session.passkeyBegin" => {
+            wrap_result(crate::passkey::session_begin(app, ctx, &params).await)
+        }
         "session.passkeyLogin" => {
             wrap_result(crate::passkey::session_assert(app, sessions, ctx, &params).await)
         }

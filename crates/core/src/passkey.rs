@@ -119,6 +119,76 @@ fn invalid() -> AppError {
     AppError::new(ERR_INVALID, "invalid credentials or credential not found")
 }
 
+/// Sliding-window rate limiting for the ceremony surfaces, keyed by a
+/// caller-supplied bucket (the client address for challenge issuance,
+/// the store-resolved credential id for assertion attempts). Process-local
+/// by design and by deployment: ayane serves as one process, and the
+/// window bounds any lockout a bucket-full state can produce — over-cap
+/// events are simply refused without being recorded, so the bucket drains
+/// one window after the last admitted attempt no matter how hard the
+/// cap is hammered.
+///
+/// Windows and caps:
+/// - challenge issuance — 20 per 10 minutes per address. The shared
+///   challenge store caps at 10k with oldest-eviction, so an unthrottled
+///   begin loop could evict legitimate in-flight challenges; the cap
+///   makes that impossible at any realistic proxy width.
+/// - assertion attempts — 5 per 10 minutes per registered credential id,
+///   counting failures and successes alike (accounted only after the
+///   challenge has burned and the store resolved the id — the presented
+///   string alone never picks a bucket). An authenticator that never
+///   advances its sign counter is indistinguishable from a cloned one on
+///   the wire (the single-use challenge already blocks literal replays),
+///   so the throttle is the remaining guard against an attacker who can
+///   mint fresh valid signatures at will.
+struct Throttle {
+    window: std::time::Duration,
+    cap: usize,
+    events: std::sync::Mutex<std::collections::HashMap<String, Vec<std::time::Instant>>>,
+}
+
+impl Throttle {
+    fn new(cap: usize, window: std::time::Duration) -> Self {
+        Self {
+            window,
+            cap,
+            events: std::sync::Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    /// Record one event and report whether the bucket stays under the cap.
+    /// `None` buckets (unknown address) always pass.
+    fn admit(&self, bucket: Option<&str>) -> bool {
+        let Some(bucket) = bucket else {
+            return true;
+        };
+        let now = std::time::Instant::now();
+        let mut events = self.events.lock().expect("throttle mutex");
+        let recent = events.entry(bucket.to_owned()).or_default();
+        recent.retain(|at| now.duration_since(*at) < self.window);
+        if recent.len() >= self.cap {
+            return false;
+        }
+        recent.push(now);
+        true
+    }
+}
+
+/// Challenge issuance: shared per client address across both ceremony
+/// kinds — registration and sign-in draw from the same store capacity.
+static BEGIN_LIMIT: std::sync::LazyLock<Throttle> =
+    std::sync::LazyLock::new(|| Throttle::new(20, std::time::Duration::from_secs(600)));
+
+/// Assertion attempts: per credential id.
+static ASSERT_LIMIT: std::sync::LazyLock<Throttle> =
+    std::sync::LazyLock::new(|| Throttle::new(5, std::time::Duration::from_secs(600)));
+
+/// The client address this ceremony arrived from, when the socket layer
+/// resolved one.
+fn ceremony_ip(ctx: &WsContext) -> Option<&str> {
+    ctx.remote_ip.as_deref()
+}
+
 fn decode_b64url(value: &str, field: &str) -> Result<Vec<u8>, AppError> {
     wa::base64url_decode(value).map_err(|_| {
         AppError::new(
@@ -228,6 +298,12 @@ pub async fn account_options(
         }
     };
     let store = wa::WebAuthnChallengeStore::shared().await;
+    if !BEGIN_LIMIT.admit(ceremony_ip(ctx)) {
+        return Err(AppError::new(
+            ERR_INVALID,
+            "too many challenges from this address",
+        ));
+    }
     let challenge = store
         .issue(
             wa::ChallengePurpose::Register,
@@ -456,7 +532,11 @@ pub async fn account_remove(
 /// address scopes the ceremony to that account's credentials; without
 /// one the ceremony is discoverable (the authenticator picks, the
 /// account is resolved by the credential row alone).
-pub async fn session_begin(app: &AppState, params: &Value) -> Result<Value, AppError> {
+pub async fn session_begin(
+    app: &AppState,
+    ctx: &WsContext,
+    params: &Value,
+) -> Result<Value, AppError> {
     let Some((rp_id, _origins)) = ceremony_config(app) else {
         return Err(not_configured());
     };
@@ -493,6 +573,12 @@ pub async fn session_begin(app: &AppState, params: &Value) -> Result<Value, AppE
         let _ = address;
     }
     let store = wa::WebAuthnChallengeStore::shared().await;
+    if !BEGIN_LIMIT.admit(ceremony_ip(ctx)) {
+        return Err(AppError::new(
+            ERR_INVALID,
+            "too many challenges from this address",
+        ));
+    }
     let challenge = store
         .issue(wa::ChallengePurpose::Authenticate, None)
         .await
@@ -585,6 +671,23 @@ pub async fn session_assert(
         return Err(invalid());
     }
     let (owner, passkey) = candidates[0];
+    // Throttle ONLY here — after the challenge burned and the credential
+    // resolved against the store. The bucket key is the REGISTERED id,
+    // never the caller-supplied string: a garbage id never reaches a
+    // bucket (it costs a burned challenge, itself capped per address),
+    // and the presented id cannot pick a bucket the store disagrees
+    // with. Successes and failures both count — an authenticator whose
+    // counter never advances is wire-indistinguishable from a clone, so
+    // fresh valid signatures have to draw from the same budget. The
+    // flip side is bounded by design: over-cap events are not recorded,
+    // so the widest lockout this can produce is one window, and it is
+    // enforceable only while ayane runs as one process.
+    if !ASSERT_LIMIT.admit(Some(passkey.id.as_str())) {
+        return Err(AppError::new(
+            ERR_INVALID,
+            "too many attempts for this credential",
+        ));
+    }
     let stored_cose = wa::base64url_decode(&passkey.public_key_cose).map_err(|_| invalid())?;
     let stored_id = wa::base64url_decode(&passkey.id).map_err(|_| invalid())?;
     let response_id_bytes = wa::base64url_decode(&response_id).map_err(|_| invalid())?;
@@ -623,7 +726,13 @@ pub async fn session_assert(
         // login for the same credential may have already advanced the
         // counter past this assertion's — writing ours back would LOWER
         // it and reopen replay until the count caught up again.
-        if new_counter <= passkey.sign_counter {
+        //
+        // Counters that stay at zero are exempt: authenticators without
+        // a counter never advance it, and kirino's verifier already
+        // accepts their (0, 0) shape. For anything that HAS advanced,
+        // strict growth stays mandatory — an equal or lower count is
+        // the clone signature.
+        if (passkey.sign_counter > 0 || new_counter > 0) && new_counter <= passkey.sign_counter {
             return Err(invalid());
         }
         passkey.sign_counter = new_counter;
