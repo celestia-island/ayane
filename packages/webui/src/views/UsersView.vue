@@ -173,10 +173,6 @@ const createError = ref("");
 const accountDraft = ref({ address: "", display_name: "", password: "", confirm: "", quota_mib: "", admin: false });
 const domainDraft = ref({ name: "", catch_all: "", enabled: true });
 
-/** The window-visible form of a rejection (the toast's own extraction,
- *  INCLUDING its Session.Required silence — a dead session is already
- *  redirecting to the login page; an error line over that redirect is
- *  noise. The window closes instead: the redirect owns the surface). */
 usePageCreateAction({
   label: () => (activeModule.value === "domains" ? t("users.addDomain") : t("users.addAccount")),
   onCreate: () => {
