@@ -49,6 +49,7 @@
 //! as a new `ServerConfig`. The rendered files are a compatibility surface;
 //! the `ArcSwap` is the live one.
 
+use rustls_pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
 use std::sync::Arc;
 
 use ayane_smtpd::authn::PasswordVerifier;
@@ -810,18 +811,14 @@ pub fn load_tls(
     cert: &std::path::Path,
     key: &std::path::Path,
 ) -> Result<tokio_rustls::TlsAcceptor, MailError> {
-    let certs: Vec<_> = rustls_pemfile::certs(&mut std::io::BufReader::new(
-        std::fs::File::open(cert)
-            .map_err(|err| MailError::Tls(format!("{}: {err}", cert.display())))?,
-    ))
-    .collect::<Result<_, _>>()
-    .map_err(|err| MailError::Tls(format!("{}: {err}", cert.display())))?;
-    let key = rustls_pemfile::private_key(&mut std::io::BufReader::new(
-        std::fs::File::open(key)
-            .map_err(|err| MailError::Tls(format!("{}: {err}", key.display())))?,
-    ))
-    .map_err(|err| MailError::Tls(format!("{}: {err}", key.display())))?
-    .ok_or_else(|| MailError::Tls(format!("{}: no private key", key.display())))?;
+    // rustls-pemfile is unmaintained (RUSTSEC-2025-0134); the PEM
+    // decoding lives in pki-types itself now, against the same files.
+    let certs: Vec<_> = CertificateDer::pem_file_iter(cert)
+        .map_err(|err| MailError::Tls(format!("{}: {err}", cert.display())))?
+        .collect::<Result<_, _>>()
+        .map_err(|err| MailError::Tls(format!("{}: {err}", cert.display())))?;
+    let key: PrivateKeyDer = PrivateKeyDer::from_pem_file(key)
+        .map_err(|err| MailError::Tls(format!("{}: {err}", key.display())))?;
     let config = rustls::ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(certs, key)

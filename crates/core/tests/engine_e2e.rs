@@ -870,8 +870,7 @@ struct SubmissionClient {
 fn test_client_tls() -> rustls::ClientConfig {
     let mut roots = rustls::RootCertStore::empty();
     let pem = include_str!("fixtures/mx-test-cert.pem");
-    let mut reader = std::io::BufReader::new(pem.as_bytes());
-    for cert in rustls_pemfile::certs(&mut reader) {
+    for cert in rustls_pki_types::pem::PemObject::pem_slice_iter(pem.as_bytes()) {
         roots
             .add(cert.expect("fixture certificate"))
             .expect("add root");

@@ -97,7 +97,7 @@ arc-swap = "^1"
 # PEM / TLS for the submission listeners the control plane now binds itself
 rustls = { version = "^0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "^0.26", default-features = false, features = ["ring", "tls12"] }
-rustls-pemfile = "^2"
+rustls-pki-types = { version = "^1", features = ["std"] }
 
 # constant-time comparison for the one credential this crate checks itself
 # (a shared mailbox's machine password, which has no hash to verify against)
