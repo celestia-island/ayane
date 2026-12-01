@@ -235,7 +235,13 @@ mod tests {
         // service-wide per-minute series the visit chart aggregates.
         assert_eq!(reply["inbound"][0]["region"], "apnic", "203/8 is APNIC's");
         assert_eq!(reply["inbound"][0]["segment"], "203.0.113.*");
-        assert_eq!(reply["series"][0]["epoch"], reply["series"][0]["epoch"]);
+        // The epoch is the bucket mark the counters were stamped at — a
+        // real number on the bucket grid, not a string or a null.
+        let epoch = reply["series"][0]["epoch"]
+            .as_u64()
+            .expect("series epoch is a number");
+        assert_eq!(epoch % ayane_smtpd::metrics::BUCKET_SECONDS, 0);
+        assert!(epoch > 0);
         assert_eq!(reply["series"][0]["connects"], 2);
         assert_eq!(reply["series"][0]["messages_in"], 1);
         assert_eq!(reply["series"][0]["recipients_in"], 2);

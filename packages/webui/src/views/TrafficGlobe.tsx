@@ -353,6 +353,12 @@ export default defineComponent({
               minDistance={1.6}
               maxDistance={5}
               enablePan={false}
+              // The panel card is the backdrop: the canvas clears to
+              // transparent so the globe floats on the card surface. The
+              // map itself stays the picker's white-alpha tint trick —
+              // this flag only stops the board painting a SECOND
+              // background over the card's.
+              transparentBackground={true}
               initialPosition={start}
               onReady={onReady}
               onError={onBoardError}

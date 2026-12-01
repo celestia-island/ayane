@@ -92,15 +92,15 @@ export default defineComponent({
       void load();
     }
 
-    /** The chart's own window (bars read the loaded series; no refetch). */
+    /** The chart's own window (bars read the loaded series; no refetch).
+     *  The anchor is RENDER-TIME real time (see chartBars_): the bars'
+     *  buckets are absolute UTC marks, so an open page never drifts its
+     *  bars to zero and a reload can only shift them by real time. */
     const chartWindow = ref<ChartWindow>(DEFAULT_CHART);
     const chartPills = computed(() =>
       CHART_WINDOWS.map((w) => ({ value: w.value, label: t(w.labelKey) })),
     );
     const chartSelected = computed(() => new Set<string>([chartWindow.value]));
-    /** The series' own horizon (the ring reaches one day back) — the
-     *  anchor every bar window reads against. */
-    const seriesNow = ref<number>(0);
 
     /** The module IS the route segment, so a refresh or a deep link lands
      *  on it directly; anything but the three known names reads as the
@@ -118,7 +118,6 @@ export default defineComponent({
         report.value = await rpc.call<TrafficReport>("admin.net.traffic", {
           since: since.value,
         });
-        seriesNow.value = Math.floor(Date.now() / 1000);
       } catch (e) {
         toastError(e);
         error.value = t("err.adminFailed");
@@ -140,7 +139,10 @@ export default defineComponent({
 
     const chartBars_ = computed<ChartBar[]>(() => {
       const window = CHART_WINDOWS.find((w) => w.value === chartWindow.value) ?? CHART_WINDOWS[0];
-      const anchor = seriesNow.value || Math.floor(Date.now() / 1000);
+      // Render-time real time, not a load-time snapshot: the buckets are
+      // absolute UTC marks, so the same window renders the same bars
+      // whenever it re-renders, and an idle tail renders as zero bars.
+      const anchor = Math.floor(Date.now() / 1000);
       return chartBars(
         report.value.series,
         window,
@@ -190,6 +192,17 @@ export default defineComponent({
             selected={sinceSelected.value}
             onToggle={onWindowToggle}
           />
+          {/* The counter ring reaches one day back, so a wider pill is
+             answered honestly rather than silently: the note names how
+             far the numbers actually reach. */}
+          {report.value.requested_seconds > report.value.window_seconds &&
+            report.value.window_seconds > 0 && (
+              <span class="ay-dash-reach">
+                {t("net.dash.reach", {
+                  n: Math.round(report.value.window_seconds / 3600).toLocaleString(),
+                })}
+              </span>
+            )}
         </div>
         {error.value && <div class="ay-dash-error">{error.value}</div>}
         <div class="ay-dash-cards">

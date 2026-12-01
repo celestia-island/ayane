@@ -790,12 +790,31 @@ mod tests {
         metrics.record_peer("203.0.113.9", Counter::Connects, 1, now);
         let snapshot = metrics.snapshot(now, 24 * 3600);
         assert_eq!(snapshot.series.len(), 1);
-        assert_eq!(snapshot.series[0].connects, 1);
+        // The point is exact — whole-struct equality, so a mutation that
+        // injects any extra counter into the series mapping (the window
+        // filter cannot mask a same-bucket injection) turns red on the
+        // field, not silently on the count.
+        assert_eq!(
+            snapshot.series[0],
+            TrafficPoint {
+                epoch: bucket_of(now),
+                connects: 1,
+                ..Default::default()
+            }
+        );
         // The local-delivery counter never enters the series (it has no
         // series recording): `add` alone must not mint a point.
         metrics.add(Counter::DeliveredLocal, 5);
         let snapshot = metrics.snapshot(now + 10, 24 * 3600);
         assert_eq!(snapshot.series.len(), 1, "{:?}", snapshot.series);
+        assert_eq!(
+            snapshot.series[0],
+            TrafficPoint {
+                epoch: bucket_of(now),
+                connects: 1,
+                ..Default::default()
+            }
+        );
     }
 
     #[test]
