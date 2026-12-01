@@ -1,26 +1,28 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
-import { FileBraces, Globe, Users } from "lucide-vue-next";
+import { useRoute } from "vue-router";
+import { Globe, Users } from "lucide-vue-next";
 
 import {
+  HkAdaptiveDialog,
   HkAdminTablePage,
   HkBadge,
   HkButton,
   HkCardList,
   HkInput,
   HkListRow,
-  HkPageHeader,
   HkScrollContainer,
   HkSectionCard,
   HkSwitch,
   type BadgeVariant,
   type HkTableSection,
+  type ModalAction,
 } from "@celestia-island/hikari";
 
 import { rpc } from "../lib/rpc";
 import { t } from "../lib/i18n";
 import { toastError, toastSuccess } from "../lib/toast";
+import { usePageCreateAction } from "../lib/pageChrome";
 
 interface DnsCheck {
   check: string;
@@ -42,9 +44,11 @@ interface DomainRow {
   enabled: boolean;
 }
 
-/** The page's four modules — the footer switcher's pills and the route
- *  segment behind each one (`/admin/<module>`). */
-const MODULES = ["accounts", "domains", "dns", "advanced"] as const;
+/** The page's three modules — the footer switcher's pills and the route
+ *  segment behind each one (`/admin/<module>`). The old fourth module (the
+ *  raw desired-state JSON editor) is gone: every operation it carried now
+ *  has a real surface, so the "edit the server by hand" door is closed. */
+const MODULES = ["accounts", "domains", "dns"] as const;
 type Module = (typeof MODULES)[number];
 
 function isModule(value: unknown): value is Module {
@@ -56,18 +60,16 @@ const accounts = ref<AccountRow[]>([]);
 const domains = ref<DomainRow[]>([]);
 const loading = ref(true);
 const busy = ref(false);
-const stateText = ref("");
-const showAdvanced = ref(false);
 const dns = ref<DnsCheck[] | null>(null);
 const dnsLoading = ref(false);
 const dnsError = ref<string | undefined>(undefined);
 
 const route = useRoute();
-const router = useRouter();
 
 /** The module IS the route segment, so a refresh or a deep link lands on it
- *  directly; anything but the four known names reads as the first module
- *  (the legacy `/admin` path carries no segment at all). */
+ *  directly; anything but the three known names reads as the first module
+ *  (the legacy `/admin` path carries no segment at all — and the retired
+ *  `advanced` segment falls here the same way). */
 const activeModule = computed<Module>(() => {
   const value = route.params.module;
   return isModule(value) ? value : "accounts";
@@ -96,7 +98,6 @@ async function loadAll(): Promise<void> {
     }>("admin.state.get");
     accounts.value = state.accounts ?? [];
     domains.value = state.domains ?? [];
-    stateText.value = JSON.stringify(state, null, 2);
   } catch (e) {
     toastError(e);
   }
@@ -119,34 +120,6 @@ async function setAdmin(row: AccountRow, next: boolean): Promise<void> {
   }
 }
 
-async function saveState(): Promise<void> {
-  busy.value = true;
-  try {
-    const parsed = JSON.parse(stateText.value) as Record<string, unknown>;
-    await rpc.call("admin.state.put", parsed);
-    toastSuccess(t("admin.saved"));
-    await loadAll();
-  } catch (e) {
-    toastError(e);
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function apply(): Promise<void> {
-  busy.value = true;
-  try {
-    const report = await rpc.call<{ reloaded: { service: string; ok: boolean }[] }>("admin.apply");
-    const allOk = report.reloaded.every((r) => r.ok);
-    if (allOk) toastSuccess(t("admin.applied"));
-    else toastSuccess(t("admin.applyPartial"));
-  } catch (e) {
-    toastError(e);
-  } finally {
-    busy.value = false;
-  }
-}
-
 async function runDns(): Promise<void> {
   dnsLoading.value = true;
   dnsError.value = undefined;
@@ -161,13 +134,190 @@ async function runDns(): Promise<void> {
   }
 }
 
-// The DNS check is a module of its own now: entering it runs the check once
+// The DNS check is a module of its own: entering it runs the check once
 // (a table that waits for "re-run" would open empty — the cert page's DNS
 // table loads on entry too). The header action re-runs it at will, and a
 // failed check stays retryable because only a landed report counts as run.
 watch([activeModule, adminOk], ([mod, ok]) => {
   if (ok && mod === "dns" && dns.value === null && !dnsLoading.value) void runDns();
 }, { immediate: true });
+
+// ── the create window (the header "+") ────────────────────────────────
+// One plus, labelled by the module on stage: the accounts module mints an
+// account, the domains module adds a domain, the dns module has no create
+// (the plus hides). The FORM lives in the page's HkAdaptiveDialog — the
+// 2026-12-01 ruling — nothing expands in the page body.
+
+const createOpen = ref(false);
+const createBusy = ref(false);
+const createError = ref("");
+const accountDraft = ref({ address: "", display_name: "", password: "", confirm: "", quota_mib: "", admin: false });
+const domainDraft = ref({ name: "", catch_all: "", enabled: true });
+
+usePageCreateAction({
+  label: () => (activeModule.value === "domains" ? t("users.addDomain") : t("users.addAccount")),
+  onCreate: () => {
+    createError.value = "";
+    accountDraft.value = { address: "", display_name: "", password: "", confirm: "", quota_mib: "", admin: false };
+    domainDraft.value = { name: "", catch_all: "", enabled: true };
+    createOpen.value = true;
+  },
+  disabled: busy,
+  visible: () => activeModule.value !== "dns",
+});
+
+/** The create window's submit: one entity, written and applied by the
+ *  server in the same RPC, then the roster re-reads the server's truth. */
+async function submitCreate(): Promise<void> {
+  createError.value = "";
+  try {
+    if (activeModule.value === "domains") {
+      await rpc.call("admin.domains.put", {
+        name: domainDraft.value.name.trim(),
+        catch_all: domainDraft.value.catch_all.trim(),
+        enabled: domainDraft.value.enabled,
+      });
+    } else {
+      if (accountDraft.value.password !== accountDraft.value.confirm) {
+        createError.value = t("account.passwordMismatch");
+        return;
+      }
+      const mib = Number(accountDraft.value.quota_mib);
+      await rpc.call("admin.accounts.create", {
+        address: accountDraft.value.address.trim(),
+        display_name: accountDraft.value.display_name.trim(),
+        password: accountDraft.value.password,
+        quota_bytes: Number.isFinite(mib) && mib > 0 ? Math.round(mib * 1024 * 1024) : 0,
+        admin: accountDraft.value.admin,
+      });
+    }
+    createOpen.value = false;
+    toastSuccess(t("admin.applied"));
+    await loadAll();
+  } catch (e) {
+    toastError(e);
+  }
+}
+
+// ── the row windows (the tables' ⋯ manage column) ──────────────────────
+// One window per table, per the row-action standard: facts in the body,
+// EVERY command in the window's footerActions — never bare buttons on the
+// row, never hand-pinned mid-body.
+
+/** The per-row manage-window state machine (the family's
+ *  useRowManageWindow shape): open/row/anchor for one table's rows. */
+function useRowManage<Row>() {
+  const open = ref(false);
+  const row = ref<Row | null>(null);
+  /** The ⋯ trigger that opened the window — the focus-restore anchor. */
+  const anchor = ref<HTMLElement | null>(null);
+  function openForRow(target: Row, opener?: HTMLElement): void {
+    row.value = target;
+    anchor.value = opener ?? null;
+    open.value = true;
+  }
+  function close(): void {
+    open.value = false;
+    anchor.value = null;
+  }
+  return { open, row, anchor, openForRow, close };
+}
+
+const accountManage = useRowManage<AccountRow>();
+const domainManage = useRowManage<DomainRow>();
+
+/** The password-reset window: opened from the account window's footer
+ *  (a command, not a page surface). */
+const resetOpen = ref(false);
+const resetDraft = ref({ password: "", confirm: "" });
+const resetError = ref("");
+
+function openReset(): void {
+  resetDraft.value = { password: "", confirm: "" };
+  resetError.value = "";
+  resetOpen.value = true;
+}
+
+async function submitReset(): Promise<void> {
+  const target = accountManage.row.value;
+  if (!target) return;
+  if (resetDraft.value.password !== resetDraft.value.confirm) {
+    resetError.value = t("account.passwordMismatch");
+    return;
+  }
+  busy.value = true;
+  try {
+    await rpc.call("admin.accounts.setPassword", { address: target.address, password: resetDraft.value.password });
+    resetOpen.value = false;
+    accountManage.close();
+    toastSuccess(t("users.passwordReset"));
+  } catch (e) {
+    toastError(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function submitDomainEdit(): Promise<void> {
+  const target = domainManage.row.value;
+  if (!target) return;
+  busy.value = true;
+  try {
+    await rpc.call("admin.domains.put", {
+      name: target.name,
+      catch_all: domainEditDraft.value.catch_all.trim(),
+      enabled: domainEditDraft.value.enabled,
+    });
+    domainManage.close();
+    toastSuccess(t("admin.applied"));
+    await loadAll();
+  } catch (e) {
+    toastError(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function submitDomainDelete(): Promise<void> {
+  const target = domainManage.row.value;
+  if (!target) return;
+  busy.value = true;
+  try {
+    await rpc.call("admin.domains.delete", { name: target.name });
+    domainManage.close();
+    toastSuccess(t("users.domainDeleted"));
+    await loadAll();
+  } catch (e) {
+    toastError(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+const domainEditDraft = ref({ catch_all: "", enabled: true });
+const domainEditError = ref("");
+
+function openDomainManage(target: DomainRow, opener?: HTMLElement): void {
+  domainEditDraft.value = { catch_all: target.catch_all ?? "", enabled: target.enabled };
+  domainEditError.value = "";
+  domainManage.openForRow(target, opener);
+}
+
+const accountWindowActions = computed<ModalAction[]>(() => [
+  {
+    label: t("users.resetPassword"),
+    variant: "primary",
+    disabled: busy.value,
+    onClick: () => openReset(),
+  },
+  { label: t("admin.cancel"), variant: "ghost", disabled: busy.value, onClick: () => accountManage.close() },
+]);
+
+const domainWindowActions = computed<ModalAction[]>(() => [
+  { label: t("users.deleteDomain"), variant: "danger", disabled: busy.value, onClick: () => void submitDomainDelete() },
+  { label: t("admin.cancel"), variant: "ghost", disabled: busy.value, onClick: () => domainManage.close() },
+  { label: t("admin.edit"), variant: "primary", loading: busy.value, onClick: () => void submitDomainEdit() },
+]);
 
 const accountColumns = computed(() => [
   { key: "address", title: t("users.col.address") },
@@ -224,6 +374,8 @@ function quotaLabel(bytes: number): string {
           row-key="address"
           :loading="loading"
           :empty-title="t('users.noAccounts')"
+          manageable
+          @manage="(row, opener) => accountManage.openForRow(row as unknown as AccountRow, opener as HTMLElement)"
         >
           <template #cell-admin="{ row }">
             <HkSwitch
@@ -252,6 +404,8 @@ function quotaLabel(bytes: number): string {
           row-key="name"
           :loading="loading"
           :empty-title="t('users.noDomains')"
+          manageable
+          @manage="(row, opener) => openDomainManage(row as unknown as DomainRow, opener as HTMLElement)"
         >
           <template #cell-catch_all="{ row }">
             <span class="muted">{{ row.catch_all || "—" }}</span>
@@ -288,46 +442,150 @@ function quotaLabel(bytes: number): string {
           </template>
         </HkAdminTablePage>
 
-        <template v-else>
-          <HkPageHeader class="ay-card-col" :title="t('users.advanced')" />
-          <HkCardList class="ay-card-col">
-            <HkListRow :icon="FileBraces" icon-tone="muted" :title="t('admin.state')" :subtitle="t('users.advancedHint')">
-              <template #trailing>
-                <HkSwitch
-                  :model-value="showAdvanced"
-                  :aria-label="t('admin.state')"
-                  @update:model-value="(v: boolean) => { showAdvanced = v; if (v) void loadAll(); }"
-                />
-              </template>
-            </HkListRow>
-            <div v-if="showAdvanced" class="ay-row-editor">
-              <HkInput v-model="stateText" type="textarea" :rows="18" :spellcheck="false" />
-              <div class="ay-row-editor-actions">
-                <HkButton :disabled="busy" @click="saveState">{{ t("admin.save") }}</HkButton>
-                <HkButton variant="ghost" :disabled="busy" @click="apply">{{ t("admin.apply") }}</HkButton>
-              </div>
-            </div>
-          </HkCardList>
-        </template>
+        <!-- The create window: the header "+" opens it; the form lives here,
+         never in the page body. -->
+    <HkAdaptiveDialog v-model="createOpen" :title="activeModule === 'domains' ? t('users.addDomain') : t('users.addAccount')" width="30rem">
+      <div v-if="activeModule === 'domains'" class="ay-dialog-form">
+        <HkInput v-model="domainDraft.name" :label="t('users.col.domain')" placeholder="example.com" />
+        <HkInput
+          v-model="domainDraft.catch_all"
+          :label="t('users.col.catchAll')"
+          :placeholder="t('users.catchAllPlaceholder')"
+        />
+        <div class="ay-dialog-row">
+          <span>{{ t("users.col.enabled") }}</span>
+          <HkSwitch v-model="domainDraft.enabled" :aria-label="t('users.col.enabled')" />
+        </div>
+        <p v-if="createError" class="ay-dialog-error">{{ createError }}</p>
+      </div>
+      <div v-else class="ay-dialog-form">
+        <HkInput v-model="accountDraft.address" :label="t('users.col.address')" placeholder="you@example.com" />
+        <HkInput v-model="accountDraft.display_name" :label="t('users.col.name')" />
+        <HkInput v-model="accountDraft.password" type="password" :label="t('users.newPassword')" :hint="t('account.passwordShort')" />
+        <HkInput v-model="accountDraft.confirm" type="password" :label="t('users.confirmPassword')" />
+        <HkInput v-model="accountDraft.quota_mib" type="number" :label="t('users.quotaMib')" :hint="t('users.quotaHint')" />
+        <div class="ay-dialog-row">
+          <span>{{ t("users.col.role") }}</span>
+          <HkSwitch v-model="accountDraft.admin" :aria-label="t('users.col.role')" />
+        </div>
+        <p v-if="createError" class="ay-dialog-error">{{ createError }}</p>
+      </div>
+      <template #footerActions>
+        <HkButton variant="ghost" :disabled="createBusy" @click="createOpen = false">
+          {{ t("admin.cancel") }}
+        </HkButton>
+        <HkButton variant="primary" :loading="createBusy" @click="submitCreate">
+          {{ activeModule === "domains" ? t("users.addDomain") : t("users.addAccount") }}
+        </HkButton>
       </template>
-    </template>
+    </HkAdaptiveDialog>
 
+    <!-- The account's manage window: identity facts in the body, the one
+         command (reset password) in the footer. -->
+    <HkAdaptiveDialog
+      :model-value="accountManage.open.value"
+      :title="t('users.manageAccount')"
+      width="28rem"
+      @update:model-value="(v: boolean) => { if (!v) accountManage.close(); }"
+    >
+      <HkCardList>
+        <HkListRow :title="t('users.col.name')" :subtitle="accountManage.row.value?.display_name || '—'" />
+        <HkListRow :title="t('users.col.quota')" :subtitle="quotaLabel(Number(accountManage.row.value?.quota_bytes ?? 0))" />
+        <HkListRow :title="t('users.col.role')" :subtitle="accountManage.row.value?.admin ? t('users.roleAdmin') : t('users.roleUser')" />
+      </HkCardList>
+      <template #footerActions>
+        <HkButton variant="primary" :disabled="busy" @click="openReset">
+          {{ t("users.resetPassword") }}
+        </HkButton>
+        <HkButton variant="ghost" :disabled="busy" @click="accountManage.close()">
+          {{ t("admin.cancel") }}
+        </HkButton>
+      </template>
+    </HkAdaptiveDialog>
+
+    <!-- The password-reset window (opened from the manage window). -->
+    <HkAdaptiveDialog
+      v-model="resetOpen"
+      :title="t('users.resetPassword')"
+      width="28rem"
+    >
+      <div class="ay-dialog-form">
+        <p class="ay-dialog-entity">{{ accountManage.row.value?.address }}</p>
+        <HkInput v-model="resetDraft.password" type="password" :label="t('users.newPassword')" :hint="t('account.passwordShort')" />
+        <HkInput v-model="resetDraft.confirm" type="password" :label="t('users.confirmPassword')" />
+        <p v-if="resetError" class="ay-dialog-error">{{ resetError }}</p>
+      </div>
+      <template #footerActions>
+        <HkButton variant="ghost" :disabled="busy" @click="resetOpen = false">
+          {{ t("admin.cancel") }}
+        </HkButton>
+        <HkButton variant="primary" :loading="busy" @click="submitReset">
+          {{ t("users.resetPassword") }}
+        </HkButton>
+      </template>
+    </HkAdaptiveDialog>
+
+    <!-- The domain's manage window: name (the key, fixed) + the two
+         editable fields in the body; delete and save in the footer. -->
+    <HkAdaptiveDialog
+      :model-value="domainManage.open.value"
+      :title="t('users.manageDomain')"
+      width="28rem"
+      @update:model-value="(v: boolean) => { if (!v) domainManage.close(); }"
+    >
+      <div class="ay-dialog-form">
+        <p class="ay-dialog-entity">{{ domainManage.row.value?.name }}</p>
+        <HkInput
+          v-model="domainEditDraft.catch_all"
+          :label="t('users.col.catchAll')"
+          :placeholder="t('users.catchAllPlaceholder')"
+        />
+        <div class="ay-dialog-row">
+          <span>{{ t("users.col.enabled") }}</span>
+          <HkSwitch v-model="domainEditDraft.enabled" :aria-label="t('users.col.enabled')" />
+        </div>
+        <p v-if="domainEditError" class="ay-dialog-error">{{ domainEditError }}</p>
+      </div>
+      <template #footerActions>
+        <HkButton variant="danger" :disabled="busy" @click="submitDomainDelete">
+          {{ t("users.deleteDomain") }}
+        </HkButton>
+        <HkButton variant="ghost" :disabled="busy" @click="domainManage.close()">
+          {{ t("admin.cancel") }}
+        </HkButton>
+        <HkButton variant="primary" :loading="busy" @click="submitDomainEdit">
+          {{ t("admin.edit") }}
+        </HkButton>
+      </template>
+    </HkAdaptiveDialog>
+    </template>
+    </template>
   </HkScrollContainer>
 </template>
 
 <style scoped>
-/* Card-list module: the card-list width (lists are not tables). The page
-   header joins the same centered column, so the title keeps the list's
-   left edge. */
-
-/* Inline editor expanded under its list row: the row's own side inset and
-   the hairline that separates list rows. */
-.ay-row-editor {
+/* The secondary windows' field stack: one column; the manage windows'
+   subtitles name the entity under edit. */
+.ay-dialog-form {
   display: flex;
   flex-direction: column;
   gap: var(--space-12, 0.75rem);
-  padding: var(--space-12, 0.75rem) var(--space-16, 1rem);
-  border-top: 1px solid rgb(var(--color-border) / 10%);
 }
-.ay-row-editor-actions { display: flex; gap: 10px; }
+.ay-dialog-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12, 0.75rem);
+}
+.ay-dialog-entity {
+  margin: 0;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-xs, 0.75rem);
+  color: rgb(var(--color-muted));
+}
+.ay-dialog-error {
+  margin: 0;
+  color: rgb(var(--color-error));
+  font-size: var(--text-xs, 0.75rem);
+}
 </style>

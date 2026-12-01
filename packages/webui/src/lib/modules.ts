@@ -28,7 +28,6 @@ export const MODULE_PAGES = {
       { value: "accounts", labelKey: "admin.modules.accounts" },
       { value: "domains", labelKey: "admin.modules.domains" },
       { value: "dns", labelKey: "admin.modules.dns" },
-      { value: "advanced", labelKey: "admin.modules.advanced" },
     ],
   },
 } as const;

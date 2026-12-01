@@ -4,10 +4,10 @@ import { useRoute, useRouter } from "vue-router";
 import { KeyRound, Link2, Link2Off, ShieldCheck, Trash2, Upload, Usb } from "lucide-vue-next";
 
 import {
-  HkAddTile,
   HkAlert,
   HkAvatar,
   HkButton,
+  HkAdaptiveDialog,
   HkCardList,
   HkConfirmDialog,
   HkInput,
@@ -35,6 +35,7 @@ import { avatarUrl, compressToAvatar, removeAvatar, setAvatar } from "../lib/ava
 import { oauthErrorKey, t } from "../lib/i18n";
 import { rpc } from "../lib/rpc";
 import { toastError, toastSuccess, toastWarning } from "../lib/toast";
+import { usePageCreateAction } from "../lib/pageChrome";
 
 /**
  * The account page — identity, security and linked sign-ins in one
@@ -248,6 +249,17 @@ function openPasskeyEnroll(): void {
   closeEditors();
   passkeyEnrolling.value = true;
 }
+
+/** The header "+": this page's one create action — enrol a passkey —
+ *  visible only where a relying party is configured (the row and the
+ *  roster follow the same posture). The form lives in the enrolment
+ *  window (the 2026-12-01 ruling), never in the page body. */
+usePageCreateAction({
+  label: () => t("account.passkeyAdd"),
+  onCreate: () => openPasskeyEnroll(),
+  disabled: () => !canChange.value || passkeyBusy.value,
+  visible: () => passkeyReady.value && passkeyPlatformOk,
+});
 
 function closeEditors(): void {
   passwordOpen.value = false;
@@ -533,9 +545,7 @@ onMounted(async () => {
           </HkListRow>
         </template>
         <template #empty>
-          <div class="ay-row-editor">
-            <HkSkeletonList :count="1" />
-          </div>
+          <HkSkeletonList :count="1" />
         </template>
       </HkCardList>
     </section>
@@ -559,38 +569,6 @@ onMounted(async () => {
               />
             </template>
           </HkListRow>
-          <!-- The editor lives IN the card list, under its row: changing the
-               password never blocks the page behind a dialog. -->
-          <div v-if="passwordOpen" class="ay-row-editor">
-            <HkInput
-              v-model="currentPassword"
-              type="password"
-              :label="t('account.currentPassword')"
-              autocomplete="current-password"
-            />
-            <HkInput
-              v-model="newPassword"
-              type="password"
-              :label="t('account.newPassword')"
-              :hint="t('account.passwordShort')"
-              autocomplete="new-password"
-            />
-            <HkInput
-              v-model="confirmPassword"
-              type="password"
-              :label="t('account.confirmPassword')"
-              :error="passwordError || undefined"
-              autocomplete="new-password"
-            />
-            <div class="ay-row-editor-actions">
-              <HkButton variant="primary" :loading="passwordBusy" @click="changePassword">
-                {{ t("account.change") }}
-              </HkButton>
-              <HkButton variant="ghost" @click="passwordOpen = false">
-                {{ t("account.editorCollapse") }}
-              </HkButton>
-            </div>
-          </div>
 
           <HkListRow
             :icon="ShieldCheck"
@@ -615,60 +593,6 @@ onMounted(async () => {
               />
             </template>
           </HkListRow>
-          <!-- TOTP enrolment, inline: the QR, the secret and the code live
-               in the list until the first code proves the enrolment. -->
-          <div v-if="totpOpen" class="ay-row-editor">
-            <p class="muted ay-totp-scan">{{ t("account.totpScanHint") }}</p>
-            <div v-if="totpUri" class="ay-totp-qr">
-              <HkQrCode :value="totpUri" :size="168" />
-            </div>
-            <div v-if="totpSecret" class="ay-totp-secret">
-              <span class="muted">{{ t("account.totpSecretLabel") }}</span>
-              <code class="ay-totp-secret-code">{{ totpSecret }}</code>
-            </div>
-            <HkInput
-              v-model="totpCode"
-              inputmode="numeric"
-              :label="t('account.totpCodeLabel')"
-            />
-            <HkAlert v-if="totpError" variant="error" size="sm" :message="totpError" />
-            <div class="ay-row-editor-actions">
-              <HkButton
-                variant="primary"
-                :loading="totpBusy"
-                :disabled="!totpSecret || totpCode.trim().length !== 6"
-                @click="enableTotp"
-              >
-                {{ t("account.totpEnable") }}
-              </HkButton>
-              <HkButton variant="ghost" @click="totpOpen = false">
-                {{ t("account.editorCollapse") }}
-              </HkButton>
-            </div>
-          </div>
-          <!-- Disabling a factor re-proves the password, inline. -->
-          <div v-if="totpDisableOpen" class="ay-row-editor">
-            <p class="muted">{{ t("account.totpDisableHint") }}</p>
-            <HkInput
-              v-model="totpDisablePassword"
-              type="password"
-              :label="t('account.currentPassword')"
-              autocomplete="current-password"
-            />
-            <div class="ay-row-editor-actions">
-              <HkButton
-                variant="danger"
-                :loading="totpBusy"
-                :disabled="!totpDisablePassword"
-                @click="disableTotp"
-              >
-                <Trash2 :size="14" /> {{ t("account.totpDisable") }}
-              </HkButton>
-              <HkButton variant="ghost" @click="totpDisableOpen = false">
-                {{ t("account.editorCollapse") }}
-              </HkButton>
-            </div>
-          </div>
 
           <!-- Offered only where the deployment configured a relying
                party: the row (and the roster below) disappear otherwise,
@@ -694,9 +618,7 @@ onMounted(async () => {
           </HkListRow>
         </template>
         <template #empty>
-          <div class="ay-row-editor">
-            <HkSkeletonList :count="3" />
-          </div>
+          <HkSkeletonList :count="3" />
         </template>
       </HkCardList>
     </section>
@@ -729,58 +651,59 @@ onMounted(async () => {
               />
             </template>
           </HkListRow>
-          <!-- The rename editor rides under the row it relabels. -->
-          <div v-if="passkeyRenaming === entry.id" class="ay-row-editor">
-            <HkInput v-model="passkeyNewName" :label="t('account.passkeyName')" />
-            <div class="ay-row-editor-actions">
-              <HkButton :loading="passkeyBusy" @click="applyRename(renamingEntry)">
-                {{ t("admin.save") }}
-              </HkButton>
-              <HkButton variant="ghost" @click="passkeyRenaming = null">
-                {{ t("account.editorCollapse") }}
-              </HkButton>
-            </div>
-          </div>
         </template>
-        <!-- The list-end seat: the add tile at rest, the enrolment editor
-             once it opens — on the rows' own inset, so both line up. -->
-        <div class="ay-row-editor" role="listitem">
-          <HkAddTile
-            v-if="!passkeyEnrolling"
-            compact
-            @click="openPasskeyEnroll()"
-          >
-            {{ t("account.passkeyAdd") }}
-          </HkAddTile>
-          <template v-else>
-            <HkInput
-              v-model="passkeyAddName"
-              :label="t('account.passkeyName')"
-              :hint="t('account.passkeyNameHint')"
-            />
-            <HkAlert v-if="passkeyError" variant="error" size="sm" :message="passkeyError" />
-            <div class="ay-row-editor-actions">
-              <HkButton
-                variant="primary"
-                :loading="passkeyBusy"
-                :disabled="!canChange"
-                @click="enrollPasskey"
-              >
-                {{ t("account.passkeyAdd") }}
-              </HkButton>
-              <HkButton variant="ghost" @click="passkeyEnrolling = false">
-                {{ t("account.editorCollapse") }}
-              </HkButton>
-            </div>
-          </template>
-        </div>
         <template #empty>
-          <div class="ay-row-editor">
-            <HkSkeletonList :count="2" />
-          </div>
+          <HkSkeletonList :count="2" />
         </template>
       </HkCardList>
     </section>
+
+    <!-- The rename window: the row's ⋯ opens it, one credential at a
+         time. -->
+    <HkAdaptiveDialog
+      :model-value="passkeyRenaming !== null"
+      :title="t('account.passkeyRename')"
+      width="28rem"
+      @update:model-value="(v: boolean) => { if (!v) passkeyRenaming = null; }"
+    >
+      <div class="ay-dialog-form">
+        <HkInput v-model="passkeyNewName" :label="t('account.passkeyName')" />
+      </div>
+      <template #footerActions>
+        <HkButton variant="ghost" :disabled="passkeyBusy" @click="passkeyRenaming = null">
+          {{ t("admin.cancel") }}
+        </HkButton>
+        <HkButton :loading="passkeyBusy" @click="applyRename(renamingEntry)">
+          {{ t("admin.save") }}
+        </HkButton>
+      </template>
+    </HkAdaptiveDialog>
+
+    <!-- The enrolment window: the label, then the browser ceremony — the
+         header's "+" (the page's one create action) opens it. -->
+    <HkAdaptiveDialog v-model="passkeyEnrolling" :title="t('account.passkeyAdd')" width="28rem">
+      <div class="ay-dialog-form">
+        <HkInput
+          v-model="passkeyAddName"
+          :label="t('account.passkeyName')"
+          :hint="t('account.passkeyNameHint')"
+        />
+        <HkAlert v-if="passkeyError" variant="error" size="sm" :message="passkeyError" />
+      </div>
+      <template #footerActions>
+        <HkButton variant="ghost" :disabled="passkeyBusy" @click="passkeyEnrolling = false">
+          {{ t("admin.cancel") }}
+        </HkButton>
+        <HkButton
+          variant="primary"
+          :loading="passkeyBusy"
+          :disabled="!canChange"
+          @click="enrollPasskey"
+        >
+          {{ t("account.passkeyAdd") }}
+        </HkButton>
+      </template>
+    </HkAdaptiveDialog>
 
     <!-- ── Linked sign-ins ───────────────────────────────────────────── -->
     <section class="ay-section">
@@ -837,13 +760,106 @@ onMounted(async () => {
           </HkListRow>
         </template>
         <template #empty>
-          <div class="ay-row-editor">
-            <HkSkeletonList v-if="loading" :count="3" />
-            <p v-else class="muted">{{ t("account.linked.none") }}</p>
-          </div>
+          <HkSkeletonList v-if="loading" :count="3" />
+          <p v-else class="muted">{{ t("account.linked.none") }}</p>
         </template>
       </HkCardList>
     </section>
+
+    <!-- The password window: the fill-in form the row's ⋯ opens (the
+         2026-12-01 ruling folds every form into a secondary window). -->
+    <HkAdaptiveDialog v-model="passwordOpen" :title="t('account.password')" width="28rem">
+      <div class="ay-dialog-form">
+        <HkInput
+          v-model="currentPassword"
+          type="password"
+          :label="t('account.currentPassword')"
+          autocomplete="current-password"
+        />
+        <HkInput
+          v-model="newPassword"
+          type="password"
+          :label="t('account.newPassword')"
+          :hint="t('account.passwordShort')"
+          autocomplete="new-password"
+        />
+        <HkInput
+          v-model="confirmPassword"
+          type="password"
+          :label="t('account.confirmPassword')"
+          :error="passwordError || undefined"
+          autocomplete="new-password"
+        />
+      </div>
+      <template #footerActions>
+        <HkButton variant="ghost" :disabled="passwordBusy" @click="passwordOpen = false">
+          {{ t("admin.cancel") }}
+        </HkButton>
+        <HkButton variant="primary" :loading="passwordBusy" @click="changePassword">
+          {{ t("account.change") }}
+        </HkButton>
+      </template>
+    </HkAdaptiveDialog>
+
+    <!-- The TOTP enrolment window: the QR, the secret and the code live
+         in the window until the first code proves the enrolment. -->
+    <HkAdaptiveDialog v-model="totpOpen" :title="t('account.totpSetup')" width="28rem">
+      <div class="ay-dialog-form">
+        <p class="muted ay-totp-scan">{{ t("account.totpScanHint") }}</p>
+        <div v-if="totpUri" class="ay-totp-qr">
+          <HkQrCode :value="totpUri" :size="168" />
+        </div>
+        <div v-if="totpSecret" class="ay-totp-secret">
+          <span class="muted">{{ t("account.totpSecretLabel") }}</span>
+          <code class="ay-totp-secret-code">{{ totpSecret }}</code>
+        </div>
+        <HkInput
+          v-model="totpCode"
+          inputmode="numeric"
+          :label="t('account.totpCodeLabel')"
+        />
+        <HkAlert v-if="totpError" variant="error" size="sm" :message="totpError" />
+      </div>
+      <template #footerActions>
+        <HkButton variant="ghost" :disabled="totpBusy" @click="totpOpen = false">
+          {{ t("admin.cancel") }}
+        </HkButton>
+        <HkButton
+          variant="primary"
+          :loading="totpBusy"
+          :disabled="!totpSecret || totpCode.trim().length !== 6"
+          @click="enableTotp"
+        >
+          {{ t("account.totpEnable") }}
+        </HkButton>
+      </template>
+    </HkAdaptiveDialog>
+
+    <!-- Disabling the factor re-proves the password, in its window. -->
+    <HkAdaptiveDialog v-model="totpDisableOpen" :title="t('account.totpDisable')" width="28rem">
+      <div class="ay-dialog-form">
+        <p class="muted">{{ t("account.totpDisableHint") }}</p>
+        <HkInput
+          v-model="totpDisablePassword"
+          type="password"
+          :label="t('account.currentPassword')"
+          autocomplete="current-password"
+        />
+      </div>
+      <template #footerActions>
+        <HkButton variant="ghost" :disabled="totpBusy" @click="totpDisableOpen = false">
+          {{ t("admin.cancel") }}
+        </HkButton>
+        <HkButton
+          variant="danger"
+          :loading="totpBusy"
+          :disabled="!totpDisablePassword"
+          @click="disableTotp"
+        >
+          <Trash2 :size="14" /> {{ t("account.totpDisable") }}
+        </HkButton>
+      </template>
+    </HkAdaptiveDialog>
 
     <!-- Unlinking removes a way in (never the password): a destructive
          action is confirmed, the family principle. -->
@@ -939,8 +955,16 @@ onMounted(async () => {
   font-size: var(--text-xs, 0.75rem);
 }
 
+/* The secondary windows' field stack (password / TOTP / passkey windows).
+   HkAdaptiveDialog owns the window chrome; this is the body's rhythm. */
+.ay-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12, 0.75rem);
+}
+
 /* TOTP enrolment content: the scan hint, the QR plate and the manual
-   secret — the editor's own spacing comes from .ay-row-editor. */
+   secret — the window's field stack comes from .ay-dialog-form. */
 .ay-totp-scan {
   margin: 0;
 }

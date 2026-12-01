@@ -1463,3 +1463,336 @@ async fn the_audit_slice_refuses_a_non_admin_session() {
         );
     }
 }
+
+// ── the accounts/domains windows' narrow channels ────────────────────────
+//
+// The 用户管理 page's create/edit windows write ONE entity and hand the
+// engine its apply in the same RPC. These pins hold the channels to their
+// contract: create mints a usable sign-in (hash + apply, not just a state
+// row), reset swaps the hash under the old account, the domain window
+// never disturbs what it does not carry, and the gates hold.
+
+#[tokio::test]
+async fn an_account_window_creates_a_working_signin() {
+    let (surface, _root) = surface("account-create").await;
+    let token = admin_token(&surface).await;
+    let reply = call(
+        &surface,
+        rpc_request(
+            "admin.accounts.create",
+            json!({
+                "token": token,
+                "address": "newbie@example.test",
+                "display_name": "  Newbie  ",
+                "password": "brand-new-passphrase",
+                "quota_bytes": 1048576,
+            }),
+            json!(1),
+        ),
+    )
+    .await;
+    assert_eq!(
+        reply["result"]["created"],
+        json!("newbie@example.test"),
+        "{reply}"
+    );
+    // Submit means EFFECT: the create's own apply report rides the reply.
+    assert!(reply["result"]["applied"]["reloaded"].is_array(), "{reply}");
+
+    // The roster carries the account with its trimmed display name…
+    let state = call(
+        &surface,
+        rpc_request("admin.state.get", json!({ "token": token }), json!(2)),
+    )
+    .await;
+    let rows = state["result"]["accounts"].as_array().expect("accounts");
+    let row = rows
+        .iter()
+        .find(|row| row["address"] == json!("newbie@example.test"))
+        .expect("created account in the roster");
+    assert_eq!(row["display_name"], json!("Newbie"), "{state}");
+    assert_eq!(row["quota_bytes"], json!(1048576), "{state}");
+    assert_eq!(row["admin"], json!(false), "{state}");
+
+    // …and the minted password signs in — the hash and the apply are real.
+    let sign_in = call(
+        &surface,
+        rpc_request(
+            "session.login",
+            json!({ "address": "newbie@example.test", "password": "brand-new-passphrase" }),
+            json!(3),
+        ),
+    )
+    .await;
+    assert!(
+        sign_in["result"]["token"].is_string(),
+        "the created account signs in: {sign_in}"
+    );
+
+    // A duplicate address is refused, not upserted.
+    let again = call(
+        &surface,
+        rpc_request(
+            "admin.accounts.create",
+            json!({
+                "token": token,
+                "address": "newbie@example.test",
+                "password": "another-passphrase",
+            }),
+            json!(4),
+        ),
+    )
+    .await;
+    assert_eq!(again["error"]["code"], json!(-32000), "{again}");
+    assert!(
+        again["error"]["message"]
+            .as_str()
+            .expect("error message")
+            .contains("already exists"),
+        "{again}"
+    );
+
+    // The self-service password rule holds for admin-minted ones too.
+    let weak = call(
+        &surface,
+        rpc_request(
+            "admin.accounts.create",
+            json!({
+                "token": token,
+                "address": "weak@example.test",
+                "password": "short",
+            }),
+            json!(5),
+        ),
+    )
+    .await;
+    assert_eq!(
+        weak["error"]["message"],
+        json!("Account.WeakPassword: the password must be at least 8 characters"),
+        "{weak}"
+    );
+}
+
+#[tokio::test]
+async fn a_password_reset_swaps_the_hash_under_the_live_account() {
+    let (surface, _root) = surface("account-reset").await;
+    let token = admin_token(&surface).await;
+    let reply = call(
+        &surface,
+        rpc_request(
+            "admin.accounts.setPassword",
+            json!({
+                "token": token,
+                "address": "test@example.test",
+                "password": "rotated-passphrase",
+            }),
+            json!(1),
+        ),
+    )
+    .await;
+    assert_eq!(reply["result"]["saved"], json!(true), "{reply}");
+
+    // The OLD password no longer signs in; the NEW one does.
+    let old = call(
+        &surface,
+        rpc_request(
+            "session.login",
+            json!({ "address": "test@example.test", "password": PASSWORD }),
+            json!(2),
+        ),
+    )
+    .await;
+    assert!(old["error"].is_object(), "old password refused: {old}");
+    let fresh = call(
+        &surface,
+        rpc_request(
+            "session.login",
+            json!({ "address": "test@example.test", "password": "rotated-passphrase" }),
+            json!(3),
+        ),
+    )
+    .await;
+    assert!(
+        fresh["result"]["token"].is_string(),
+        "new password signs in: {fresh}"
+    );
+
+    // An unknown account is refused (the window cannot mint by accident).
+    let ghost = call(
+        &surface,
+        rpc_request(
+            "admin.accounts.setPassword",
+            json!({ "token": token, "address": "ghost@example.test", "password": "whatever-passphrase" }),
+            json!(4),
+        ),
+    )
+    .await;
+    assert!(
+        ghost["error"]["message"]
+            .as_str()
+            .expect("error message")
+            .contains("no such account"),
+        "{ghost}"
+    );
+}
+
+#[tokio::test]
+async fn a_domain_window_write_completes_and_preserves() {
+    let (surface, _root) = surface("domain-put").await;
+    let token = admin_token(&surface).await;
+    // Bare local part completes against the domain being written.
+    let put = call(
+        &surface,
+        rpc_request(
+            "admin.domains.put",
+            json!({
+                "token": token,
+                "name": "Second.Example.test",
+                "catch_all": "postmaster",
+                "enabled": true,
+            }),
+            json!(1),
+        ),
+    )
+    .await;
+    assert_eq!(put["result"]["saved"], json!(true), "{put}");
+    assert_eq!(
+        put["result"]["domain"],
+        json!("second.example.test"),
+        "{put}"
+    );
+
+    let state = call(
+        &surface,
+        rpc_request("admin.state.get", json!({ "token": token }), json!(2)),
+    )
+    .await;
+    let domains = state["result"]["domains"].as_array().expect("domains");
+    let row = domains
+        .iter()
+        .find(|row| row["name"] == json!("second.example.test"))
+        .expect("domain normalised to lower case");
+    assert_eq!(
+        row["catch_all"],
+        json!("postmaster@second.example.test"),
+        "{state}"
+    );
+    assert_eq!(row["enabled"], json!(true), "{state}");
+
+    // An update carries only what the window shows: enabled flips, the
+    // catch-all is replaced, and nothing else about the row moves.
+    let flip = call(
+        &surface,
+        rpc_request(
+            "admin.domains.put",
+            json!({
+                "token": token,
+                "name": "second.example.test",
+                "catch_all": "",
+                "enabled": false,
+            }),
+            json!(3),
+        ),
+    )
+    .await;
+    assert_eq!(flip["result"]["saved"], json!(true), "{flip}");
+    let state = call(
+        &surface,
+        rpc_request("admin.state.get", json!({ "token": token }), json!(4)),
+    )
+    .await;
+    let domains = state["result"]["domains"].as_array().expect("domains");
+    let row = domains
+        .iter()
+        .find(|row| row["name"] == json!("second.example.test"))
+        .expect("domain still present");
+    assert_eq!(row["enabled"], json!(false), "{state}");
+    assert_eq!(row["catch_all"], json!(null), "cleared catch-all: {state}");
+
+    // The seed's FIRST domain is untouched by the second domain's writes.
+    assert!(
+        domains
+            .iter()
+            .any(|row| row["name"] == json!("example.test")),
+        "{state}"
+    );
+
+    // Deleting an unknown domain is refused; deleting a real one lands.
+    let ghost = call(
+        &surface,
+        rpc_request(
+            "admin.domains.delete",
+            json!({ "token": token, "name": "ghost.example.test" }),
+            json!(5),
+        ),
+    )
+    .await;
+    assert!(
+        ghost["error"]["message"]
+            .as_str()
+            .expect("error message")
+            .contains("no such domain"),
+        "{ghost}"
+    );
+    let gone = call(
+        &surface,
+        rpc_request(
+            "admin.domains.delete",
+            json!({ "token": token, "name": "second.example.test" }),
+            json!(6),
+        ),
+    )
+    .await;
+    assert_eq!(
+        gone["result"]["deleted"],
+        json!("second.example.test"),
+        "{gone}"
+    );
+    let state = call(
+        &surface,
+        rpc_request("admin.state.get", json!({ "token": token }), json!(7)),
+    )
+    .await;
+    let domains = state["result"]["domains"].as_array().expect("domains");
+    assert!(
+        domains
+            .iter()
+            .all(|row| row["name"] != json!("second.example.test")),
+        "deleted domain leaves the roster: {state}"
+    );
+}
+
+#[tokio::test]
+async fn the_account_and_domain_windows_refuse_a_non_admin() {
+    let (surface, _root) = surface("entity-gate").await;
+    let login = call(
+        &surface,
+        rpc_request(
+            "session.login",
+            json!({ "address": "test@example.test", "password": PASSWORD }),
+            json!(1),
+        ),
+    )
+    .await;
+    let token = login["result"]["token"].as_str().expect("token").to_owned();
+    for (method, params) in [
+        (
+            "admin.accounts.create",
+            json!({ "address": "x@example.test", "password": "whatever-passphrase" }),
+        ),
+        (
+            "admin.accounts.setPassword",
+            json!({ "address": "test@example.test", "password": "whatever-passphrase" }),
+        ),
+        ("admin.domains.put", json!({ "name": "x.example.test" })),
+        ("admin.domains.delete", json!({ "name": "example.test" })),
+    ] {
+        let mut body = params;
+        body["token"] = json!(token);
+        let reply = call(&surface, rpc_request(method, body, json!(2))).await;
+        assert!(
+            reply.to_string().contains("Admin.Forbidden"),
+            "{method} must refuse a non-admin: {reply}"
+        );
+    }
+}

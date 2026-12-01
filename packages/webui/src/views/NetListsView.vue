@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, type Directive } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { Ban, Check, Trash2, type LucideIcon } from "lucide-vue-next";
 
 import {
-  HkAddTile,
+  HkAdaptiveDialog,
   HkButton,
   HkCardList,
   HkInput,
@@ -12,6 +12,7 @@ import {
   HkRowActions,
   HkScrollContainer,
   HkSectionHeader,
+  HkSelect,
   HkSkeletonList,
   HkSwitch,
   type HkMenuItem,
@@ -20,6 +21,7 @@ import {
 import { rpc } from "../lib/rpc";
 import { t } from "../lib/i18n";
 import { toastError, toastSuccess } from "../lib/toast";
+import { usePageCreateAction } from "../lib/pageChrome";
 
 /** The four independent switches the backend stores under `policy.variants`. */
 interface AddressVariants {
@@ -72,12 +74,12 @@ function ruleNote(rule: string): string {
   return t(rule.startsWith("@") ? "net.lists.ruleDomain" : "net.lists.ruleAddress");
 }
 
-/** The rows' one action — the ⋯ menu, where a destructive step lives. */
+/** The rows' one action — the ⋯ menu, where the remove lives. */
 const removeItems = computed<HkMenuItem[]>(() => [
   { key: "remove", label: t("net.lists.remove"), icon: Trash2, danger: true },
 ]);
 
-onMounted(async () => {
+async function load(): Promise<void> {
   try {
     const result = await rpc.call<{
       allowlist: string[];
@@ -94,86 +96,84 @@ onMounted(async () => {
   } finally {
     loading.value = false;
   }
-});
-
-function payload(): Record<string, unknown> {
-  return {
-    allowlist: rules.allowlist,
-    denylist: rules.denylist,
-    variants: { ...variants },
-  };
 }
+onMounted(load);
 
-async function save(): Promise<void> {
+/** Submit means EFFECT: every write lands in the policy AND hands the
+ *  engine its reload in the same breath (the list page's own hint, now
+ *  one action instead of Save-then-Apply). No local-until-Save state
+ *  remains on the page: what a row shows is what the server holds. */
+async function persist(): Promise<void> {
   busy.value = true;
   try {
-    await rpc.call("admin.policy.put", payload());
-    toastSuccess(t("admin.saved"));
-  } catch (e) {
-    toastError(e);
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function apply(): Promise<void> {
-  busy.value = true;
-  try {
-    await rpc.call("admin.policy.put", payload());
+    await rpc.call("admin.policy.put", {
+      allowlist: rules.allowlist,
+      denylist: rules.denylist,
+      variants: { ...variants },
+    });
     const report = await rpc.call<{ reloaded: { service: string; ok: boolean }[] }>("admin.apply");
     const allOk = report.reloaded.every((r) => r.ok);
-    if (allOk) toastSuccess(t("admin.applied"));
-    else toastSuccess(t("admin.applyPartial"));
+    toastSuccess(allOk ? t("admin.applied") : t("admin.applyPartial"));
+    await load();
   } catch (e) {
     toastError(e);
+    // A refused write re-reads the server's truth, so the page can never
+    // quietly disagree with it.
+    await load();
   } finally {
     busy.value = false;
   }
 }
 
-/** The list whose inline add field is open — one at a time. */
-const adding = ref<ListKey | null>(null);
-const draft = ref("");
+// ── the create window (the header "+") ────────────────────────────────
 
-/** Focus the field of an inline editor the moment it mounts (the native
- *  `autofocus` attribute only fires on a document's first load). */
-const vFocus: Directive<HTMLElement> = {
-  mounted: (el) => el.querySelector("input")?.focus(),
-};
+const createOpen = ref(false);
+const createKind = ref<ListKey>("denylist");
+const createDraft = ref("");
 
-function openAdd(key: ListKey): void {
-  draft.value = "";
-  adding.value = key;
-}
+/** The header "+": the page's only add affordance. The form lives in the
+ *  secondary window; nothing expands in the page body. */
+usePageCreateAction({
+  label: () => t("net.lists.addRule"),
+  onCreate: () => {
+    createKind.value = "denylist";
+    createDraft.value = "";
+    createOpen.value = true;
+  },
+  disabled: busy,
+});
 
-/** Enter in the inline field: the rule joins its list, where the page's
- *  Save picks it up. A repeat is dropped, as HkTagInput never duplicated a
- *  tag; the server validates the syntax on Save. */
-function commitAdd(key: ListKey): void {
-  const rule = draft.value.trim();
-  draft.value = "";
+async function submitCreate(): Promise<void> {
+  const rule = createDraft.value.trim();
   if (!rule) return;
-  if (rules[key].some((r) => r.toLowerCase() === rule.toLowerCase())) return;
+  const key = createKind.value;
+  if (rules[key].some((r) => r.toLowerCase() === rule.toLowerCase())) {
+    createOpen.value = false;
+    createDraft.value = "";
+    return;
+  }
   rules[key].push(rule);
+  createOpen.value = false;
+  createDraft.value = "";
+  await persist();
 }
 
-/** The rows' one action: drop the rule from its list. A local edit like the
- *  add — the page's Save is the write, so nothing is confirmed here. */
-function removeRule(key: ListKey, rule: string): void {
+/** The rows' one row action: drop the rule. Immediate write, no confirm —
+ *  a rule re-add is one "+" away. */
+async function removeRule(key: ListKey, rule: string): Promise<void> {
   rules[key] = rules[key].filter((r) => r !== rule);
+  await persist();
+}
+
+async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<void> {
+  variants[key] = on;
+  await persist();
 }
 </script>
 
 <template>
   <HkScrollContainer class="ay-page" dock-mode="pin" :keyboard-scroll="false">
-    <HkPageHeader :title="t('sidebar.net.lists')" :subtitle="t('net.lists.hint')">
-      <template #actions>
-        <HkButton :disabled="busy || loading" @click="save">{{ t("admin.save") }}</HkButton>
-        <HkButton variant="ghost" :disabled="busy || loading" @click="apply">
-          {{ t("admin.apply") }}
-        </HkButton>
-      </template>
-    </HkPageHeader>
+    <HkPageHeader :title="t('sidebar.net.lists')" :subtitle="t('net.lists.hint')" />
 
     <section v-for="list in LISTS" :key="list.key" class="ay-section">
       <HkSectionHeader level="h2" :title="t(list.title)" :description="t(list.note)" />
@@ -191,26 +191,9 @@ function removeRule(key: ListKey, rule: string): void {
               <HkRowActions :items="removeItems" @select="removeRule(list.key, rule)" />
             </template>
           </HkListRow>
-          <!-- The list-end seat: the add tile at rest, the inline field once
-               it opens — on the rows' own inset, so the field lines up. -->
-          <div class="ay-row-editor" role="listitem">
-            <HkAddTile v-if="adding !== list.key" compact @click="openAdd(list.key)">
-              {{ t("net.lists.placeholder") }}
-            </HkAddTile>
-            <HkInput
-              v-else
-              v-focus
-              v-model="draft"
-              :placeholder="t('net.lists.placeholder')"
-              :submit-on-enter="() => commitAdd(list.key)"
-              @keydown.esc="adding = null"
-            />
-          </div>
         </template>
         <template #empty>
-          <div class="ay-row-editor">
-            <HkSkeletonList :count="2" />
-          </div>
+          <HkSkeletonList :count="2" />
         </template>
       </HkCardList>
     </section>
@@ -230,16 +213,68 @@ function removeRule(key: ListKey, rule: string): void {
             :subtitle="t(row.note)"
           >
             <template #trailing>
-              <HkSwitch v-model="variants[row.key]" :aria-label="t(row.label)" />
+              <HkSwitch
+                :model-value="variants[row.key]"
+                :aria-label="t(row.label)"
+                :disabled="busy"
+                @update:model-value="(v: boolean) => toggleVariant(row.key, v)"
+              />
             </template>
           </HkListRow>
         </template>
         <template #empty>
-          <div class="ay-row-editor">
-            <HkSkeletonList :count="SWITCHES.length" />
-          </div>
+          <HkSkeletonList :count="SWITCHES.length" />
         </template>
       </HkCardList>
     </section>
+
+    <!-- The add-rule window: the fill-in form the header "+" opens. -->
+    <HkAdaptiveDialog
+      v-model="createOpen"
+      :title="t('net.lists.addRule')"
+      width="28rem"
+    >
+      <div class="ay-dialog-form">
+        <HkSelect
+          v-model="createKind"
+          :label="t('net.lists.kind')"
+          :options="[
+            { value: 'denylist', label: t('net.lists.deny') },
+            { value: 'allowlist', label: t('net.lists.allow') },
+          ]"
+        />
+        <HkInput
+          v-model="createDraft"
+          :label="t('net.lists.rule')"
+          :placeholder="t('net.lists.placeholder')"
+          :submit-on-enter="() => submitCreate()"
+        />
+        <p class="muted ay-dialog-note">{{ t("net.lists.ruleHint") }}</p>
+      </div>
+      <template #footerActions>
+        <HkButton
+          variant="primary"
+          :loading="busy"
+          :disabled="!createDraft.trim()"
+          @click="submitCreate"
+        >
+          {{ t("admin.create") }}
+        </HkButton>
+      </template>
+    </HkAdaptiveDialog>
   </HkScrollContainer>
 </template>
+
+<style scoped>
+/* The secondary window's field stack: one column, the note under the
+   input, mirroring the family's dialog forms. */
+.ay-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12, 0.75rem);
+}
+.ay-dialog-note {
+  margin: 0;
+  font-size: var(--text-xs, 0.75rem);
+}
+</style>

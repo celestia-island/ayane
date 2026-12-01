@@ -1,4 +1,4 @@
-import { computed, defineComponent, onMounted, ref } from "vue";
+import { computed, defineComponent, onMounted, ref, type VNode } from "vue";
 import { RouterView, useRoute, useRouter } from "vue-router";
 import { Globe, Mail, PenLine, Plug, ScanSearch, Send, Settings, ShieldAlert, SquarePen, Star, Trash2, UserRound, Users } from "lucide-vue-next";
 
@@ -434,6 +434,23 @@ export default defineComponent({
       return rows;
     });
 
+    /** The shell's own chrome: the settings gear trails every page
+     *  registration in the header's action cluster (canonical slots
+     *  first — the pages' + create buttons lead — customs after). */
+    const gearAction = () => (
+      <HkIconButton
+        key="settings"
+        variant="ghost"
+        size={32}
+        {...{ title: t("settings.title"), "aria-label": t("settings.title") }}
+        onClick={() => {
+          settingsOpen.value = true;
+        }}
+      >
+        <Settings size={16} />
+      </HkIconButton>
+    );
+
     return () => (
       <>
         <HkAdminShell
@@ -443,7 +460,7 @@ export default defineComponent({
           contentMode={contentMode.value}
         >
           {{
-            header: () => (
+            header: (shellParams: { actions?: VNode[] }) => (
               <HkAdminHeader
                 title={pageTitle.value}
                 username={displayName.value}
@@ -456,19 +473,10 @@ export default defineComponent({
                 currentLocale={appLocale()}
                 onLocaleSelect={onLocaleSelect}
                 onLogout={logout}
-                actions={[
-                  <HkIconButton
-                    key="settings"
-                    variant="ghost"
-                    size={32}
-                    {...{ title: t("settings.title"), "aria-label": t("settings.title") }}
-                    onClick={() => {
-                      settingsOpen.value = true;
-                    }}
-                  >
-                    <Settings size={16} />
-                  </HkIconButton>,
-                ]}
+                // The action bar's registrations (the pages' + create
+                // buttons and window openers) ride the shell slot
+                // params; the shell's own gear trails them.
+                actions={[...(shellParams.actions ?? []), gearAction()]}
                 v-slots={{
                   // The page-owned header centre zone: the mailbox
                   // identity picker sits on the true viewport centre —

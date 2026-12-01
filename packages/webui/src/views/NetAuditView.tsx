@@ -2,6 +2,7 @@ import { computed, defineComponent, onMounted, ref, type CSSProperties } from "v
 import { ScanSearch, Sparkles, Tags } from "lucide-vue-next";
 
 import {
+  HkAdaptiveDialog,
   HkAdminTablePage,
   HkBadge,
   HkButton,
@@ -38,9 +39,6 @@ interface AuditSlice {
   ai: { enabled: boolean; endpoint: string; model: string; hasToken: boolean };
 }
 
-/** Which row's editor is unfolded under it. */
-type Editor = "keywords" | "ai" | null;
-
 interface AuditReport {
   scanned: number;
   flagged: number;
@@ -69,8 +67,11 @@ export default defineComponent({
     const aiEndpoint = ref("");
     const aiModel = ref("");
     const aiHasToken = ref(false);
-    /** Which row's editor is open, if any. */
-    const editor = ref<Editor>(null);
+    /** The two fill-in windows (the rows' ⋯ open them; the 2026-12-01
+     *  ruling folds every form into a secondary window — nothing unfolds
+     *  in the page body). */
+    const keywordsOpen = ref(false);
+    const aiOpen = ref(false);
     const draftKeywords = ref("");
     const draftAiEnabled = ref(false);
     const draftAiEndpoint = ref("");
@@ -106,16 +107,21 @@ export default defineComponent({
       }
     }
 
-    /** One editor at a time, unfolded under its own row. */
-    function toggleEditor(which: Editor): void {
-      editor.value = editor.value === which ? null : which;
+    /** The rows' ⋯ open the windows; each opens prefilled from the
+     *  server's slice, never from a stale draft. */
+    function openKeywords(): void {
       draftError.value = "";
-      if (editor.value === "keywords") draftKeywords.value = keywords.value.join(", ");
-      if (editor.value === "ai") {
-        draftAiEnabled.value = aiEnabled.value;
-        draftAiEndpoint.value = aiEndpoint.value;
-        draftAiModel.value = aiModel.value;
-      }
+      draftKeywords.value = keywords.value.join(", ");
+      keywordsOpen.value = true;
+    }
+
+    function openAi(): void {
+      draftError.value = "";
+      draftAiEnabled.value = aiEnabled.value;
+      draftAiEndpoint.value = aiEndpoint.value;
+      draftAiModel.value = aiModel.value;
+      draftAiToken.value = "";
+      aiOpen.value = true;
     }
 
     async function saveKeywords(): Promise<void> {
@@ -147,7 +153,8 @@ export default defineComponent({
       try {
         await rpc.call("admin.audit.put", body);
         await load();
-        editor.value = null;
+        keywordsOpen.value = false;
+        aiOpen.value = false;
         draftAiToken.value = "";
         toastSuccess(t("admin.saved"));
       } catch (e) {
@@ -240,94 +247,13 @@ export default defineComponent({
                                 />
                                 <HkRowActions
                                   size={28}
-                                  items={[
-                                    {
-                                      key: "edit",
-                                      label: editor.value === "keywords" ? t("account.editorCollapse") : t("admin.edit"),
-                                    },
-                                  ]}
-                                  onSelect={() => toggleEditor("keywords")}
+                                  items={[{ key: "edit", label: t("admin.edit") }]}
+                                  onSelect={() => openKeywords()}
                                 />
                               </>
                             ),
                           }}
                         </HkListRow>
-                        {/* The editor unfolds under ITS row (constitution
-                            §4), one at a time. */}
-                        {editor.value === "keywords" && (
-                          <div class="ay-row-editor">
-                            <HkInput
-                              modelValue={draftKeywords.value}
-                              onUpdate:modelValue={(v: string) => (draftKeywords.value = v)}
-                              label={t("net.audit.keywords")}
-                              hint={t("net.audit.keywordsHint")}
-                            />
-                            {draftError.value && <div class="ay-row-editor-error">{draftError.value}</div>}
-                            <div class="ay-row-editor-actions">
-                              <HkButton variant="primary" size="sm" loading={busy.value} onClick={() => void saveKeywords()}>
-                                {t("admin.save")}
-                              </HkButton>
-                              <HkButton variant="ghost" size="sm" onClick={() => toggleEditor("keywords")}>
-                                {t("account.editorCollapse")}
-                              </HkButton>
-                            </div>
-                          </div>
-                        )}
-                        <HkListRow
-                          icon={Sparkles} iconTone="muted"
-                          title={t("net.audit.ai")}
-                          subtitle={aiSubtitle.value}
-                        >
-                          {{
-                            trailing: () => (
-                              <HkRowActions
-                                size={28}
-                                items={[
-                                  {
-                                    key: "edit",
-                                    label: editor.value === "ai" ? t("account.editorCollapse") : t("admin.edit"),
-                                  },
-                                ]}
-                                onSelect={() => toggleEditor("ai")}
-                              />
-                            ),
-                          }}
-                        </HkListRow>
-                        {editor.value === "ai" && (
-                          <div class="ay-row-editor">
-                            <HkSwitch
-                              modelValue={draftAiEnabled.value}
-                              onUpdate:modelValue={(v: boolean) => (draftAiEnabled.value = v)}
-                              label={t("net.audit.aiEnabled")}
-                            />
-                            <HkInput
-                              modelValue={draftAiEndpoint.value}
-                              onUpdate:modelValue={(v: string) => (draftAiEndpoint.value = v)}
-                              label={t("net.audit.aiEndpoint")}
-                            />
-                            <HkInput
-                              modelValue={draftAiModel.value}
-                              onUpdate:modelValue={(v: string) => (draftAiModel.value = v)}
-                              label={t("net.audit.aiModel")}
-                            />
-                            <HkInput
-                              modelValue={draftAiToken.value}
-                              onUpdate:modelValue={(v: string) => (draftAiToken.value = v)}
-                              type="password"
-                              label={t("net.audit.aiToken")}
-                              hint={aiHasToken.value ? t("net.audit.aiTokenStored") : t("net.audit.aiTokenHint")}
-                            />
-                            {draftError.value && <div class="ay-row-editor-error">{draftError.value}</div>}
-                            <div class="ay-row-editor-actions">
-                              <HkButton variant="primary" size="sm" loading={busy.value} onClick={() => void saveAi()}>
-                                {t("admin.save")}
-                              </HkButton>
-                              <HkButton variant="ghost" size="sm" onClick={() => toggleEditor("ai")}>
-                                {t("account.editorCollapse")}
-                              </HkButton>
-                            </div>
-                          </div>
-                        )}
                         <HkListRow
                           icon={ScanSearch} iconTone="muted"
                           title={t("net.audit.lastScan")}
@@ -342,6 +268,80 @@ export default defineComponent({
                   ),
                 }}
               </HkCardList>
+              {/* The fill-in windows (the rows' ⋯): the form lives in the
+                  secondary window, never in the page body. */}
+              <HkAdaptiveDialog
+                modelValue={keywordsOpen.value}
+                onUpdate:modelValue={(v: boolean) => (keywordsOpen.value = v)}
+                title={t("net.audit.keywords")}
+                width="28rem"
+              >
+                <div class="ay-dialog-form">
+                  <HkInput
+                    modelValue={draftKeywords.value}
+                    onUpdate:modelValue={(v: string) => (draftKeywords.value = v)}
+                    label={t("net.audit.keywords")}
+                    hint={t("net.audit.keywordsHint")}
+                  />
+                  {draftError.value && <div class="ay-dialog-error">{draftError.value}</div>}
+                </div>
+                {{
+                  footerActions: () => (
+                    <>
+                      <HkButton variant="ghost" disabled={busy.value} onClick={() => (keywordsOpen.value = false)}>
+                        {t("admin.cancel")}
+                      </HkButton>
+                      <HkButton variant="primary" size="sm" loading={busy.value} onClick={() => void saveKeywords()}>
+                        {t("admin.save")}
+                      </HkButton>
+                    </>
+                  ),
+                }}
+              </HkAdaptiveDialog>
+              <HkAdaptiveDialog
+                modelValue={aiOpen.value}
+                onUpdate:modelValue={(v: boolean) => (aiOpen.value = v)}
+                title={t("net.audit.ai")}
+                width="30rem"
+              >
+                <div class="ay-dialog-form">
+                  <HkSwitch
+                    modelValue={draftAiEnabled.value}
+                    onUpdate:modelValue={(v: boolean) => (draftAiEnabled.value = v)}
+                    label={t("net.audit.aiEnabled")}
+                  />
+                  <HkInput
+                    modelValue={draftAiEndpoint.value}
+                    onUpdate:modelValue={(v: string) => (draftAiEndpoint.value = v)}
+                    label={t("net.audit.aiEndpoint")}
+                  />
+                  <HkInput
+                    modelValue={draftAiModel.value}
+                    onUpdate:modelValue={(v: string) => (draftAiModel.value = v)}
+                    label={t("net.audit.aiModel")}
+                  />
+                  <HkInput
+                    modelValue={draftAiToken.value}
+                    onUpdate:modelValue={(v: string) => (draftAiToken.value = v)}
+                    type="password"
+                    label={t("net.audit.aiToken")}
+                    hint={aiHasToken.value ? t("net.audit.aiTokenStored") : t("net.audit.aiTokenHint")}
+                  />
+                  {draftError.value && <div class="ay-dialog-error">{draftError.value}</div>}
+                </div>
+                {{
+                  footerActions: () => (
+                    <>
+                      <HkButton variant="ghost" disabled={busy.value} onClick={() => (aiOpen.value = false)}>
+                        {t("admin.cancel")}
+                      </HkButton>
+                      <HkButton variant="primary" size="sm" loading={busy.value} onClick={() => void saveAi()}>
+                        {t("admin.save")}
+                      </HkButton>
+                    </>
+                  ),
+                }}
+              </HkAdaptiveDialog>
               {report.value && (
                 <div style={RESULTS_STYLE}>
                   {/* A section of THIS page, not a second one: the table
