@@ -748,7 +748,7 @@ onMounted(async () => {
           <HkAddTile
             v-if="!passkeyEnrolling"
             compact
-            @click="passkeyEnrolling = true"
+            @click="openPasskeyEnroll()"
           >
             {{ t("account.passkeyAdd") }}
           </HkAddTile>
