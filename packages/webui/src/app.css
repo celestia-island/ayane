@@ -400,3 +400,213 @@ body {
   color: rgb(var(--color-error));
   font-size: var(--text-xs, 0.75rem);
 }
+
+/* ── 流量统计仪表盘 ──────────────────────────────────────────────────
+ * The dashboard module: a four-card KPI row, then the world map (two
+ * thirds) beside the visit chart (one third). Panels carry the standard
+ * card surface; the globe stage owns a definite height (the board's
+ * canvas fills it), and the whole row folds to one column on narrow
+ * screens. */
+
+.ay-dash {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16, 1rem);
+}
+
+.ay-dash-toolbar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.ay-dash-error {
+  padding: var(--space-8, 0.5rem) var(--space-12, 0.75rem);
+  border: 1px solid rgb(var(--color-error) / 0.4);
+  border-radius: var(--radius-md, 0.5rem);
+  color: rgb(var(--color-error));
+  font-size: var(--text-sm, 0.875rem);
+}
+
+.ay-dash-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-12, 0.75rem);
+}
+
+@media (max-width: 1023px) {
+  .ay-dash-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 599px) {
+  .ay-dash-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ay-dash-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--space-12, 0.75rem);
+  align-items: stretch;
+}
+
+@media (max-width: 1023px) {
+  .ay-dash-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ay-dash-panel {
+  border: 1px solid rgb(var(--color-border));
+  border-radius: var(--radius-lg, 0.75rem);
+  background: rgb(var(--color-surface));
+  padding: var(--space-16, 1rem);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12, 0.75rem);
+  min-width: 0;
+}
+
+.ay-dash-panel-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8, 0.5rem);
+  min-width: 0;
+}
+
+.ay-dash-panel-head h2 {
+  font-size: var(--text-base, 1rem);
+  font-weight: 600;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.ay-dash-panel-head svg {
+  color: rgb(var(--color-muted));
+  flex-shrink: 0;
+}
+
+.ay-dash-panel-note {
+  margin-inline-start: auto;
+  color: rgb(var(--color-muted));
+  font-size: var(--text-xs, 0.75rem);
+  /* The mask note yields its space before the title ever wraps. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ay-dash-loading {
+  display: grid;
+  place-items: center;
+  min-height: 18rem;
+}
+
+/* The globe panel: the stage owns a definite height — the board's
+ * canvas, its CSS2D chip layer and the fallback list all fill it. */
+.ay-globe {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8, 0.5rem);
+  min-height: 0;
+}
+
+.ay-globe-stage {
+  position: relative;
+  height: clamp(320px, 44vh, 460px);
+  border-radius: var(--radius-md, 0.5rem);
+  overflow: hidden;
+}
+
+.ay-globe-stage .ay-globe-board,
+.ay-globe-board canvas {
+  width: 100%;
+  height: 100%;
+}
+
+/* A region's cluster chip: the hikari tags the chips mount render at
+ * their own sizes; the cluster only stacks them over the map. */
+.ay-globe-cluster {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.ay-globe-cluster-region,
+.ay-globe-cluster-tag {
+  pointer-events: auto;
+}
+
+.ay-globe-cluster-tags {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.ay-globe-cluster-more {
+  color: rgb(var(--color-muted));
+  font-size: var(--text-2xs, 0.6875rem);
+  padding-inline: 4px;
+}
+
+/* The globe's own fallback list (no WebGL): the same clusters flat. */
+.ay-globe-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8, 0.5rem);
+  padding: var(--space-8, 0.5rem);
+}
+
+.ay-globe-fallback-region {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8, 0.5rem);
+  flex-wrap: wrap;
+}
+
+.ay-globe-fallback-name {
+  font-weight: 600;
+  font-size: var(--text-sm, 0.875rem);
+}
+
+.ay-globe-fallback-count {
+  color: rgb(var(--color-muted));
+  font-variant-numeric: tabular-nums;
+}
+
+.ay-globe-fallback-tags {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+}
+
+/* The peers with no geography: a quiet tag row under the globe. */
+.ay-globe-unanchored {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.ay-dash-chart {
+  width: 100%;
+}
+
+.ay-dash-readout {
+  margin: 0;
+  color: rgb(var(--color-muted));
+  font-size: var(--text-xs, 0.75rem);
+  font-variant-numeric: tabular-nums;
+  min-height: 1.2em;
+}
+
+.ay-dash-reach {
+  color: rgb(var(--color-muted));
+  font-size: var(--text-xs, 0.75rem);
+}

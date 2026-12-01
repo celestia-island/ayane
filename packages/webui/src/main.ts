@@ -6,13 +6,23 @@ import "@celestia-island/hikari/styles/index.scss";
 // The theme engine: emits the --color-* token sheet every hikari component
 // reads. Without initTheme() the tokens are undefined and components fall
 // back to light defaults (the un-themed gray-card / white-band renders).
-import { createErrorReporting, initTheme, setLocale } from "@celestia-island/hikari";
+import {
+  createErrorReporting,
+  initTheme,
+  installHkTooltipBridge,
+  setLocale,
+} from "@celestia-island/hikari";
 
 import { locale as appLocale } from "./lib/i18n";
 
 import App from "./App.vue";
 
 initTheme();
+// Native `title` tooltips upgrade to the house tooltip document-wide (the
+// bridge reads `title=` wherever it appears — today the globe's visitor
+// tags and region chips, tomorrow any call site — with zero per-component
+// wiring). Installing once at boot; idempotent per document.
+installHkTooltipBridge();
 // Dark-first SEED: the mail surface reads best dark, but the choice is the
 // user's — the theme panel (HkThemePanelContent) owns `hikari-theme-mode`
 // from its first change, and this pin must never override it again.
@@ -85,7 +95,7 @@ const router = createRouter({
         { path: "admin/:module", component: () => import("./views/UsersView.vue") },
         { path: "net-cert", redirect: "/net-cert/tls" },
         { path: "net-cert/:module", component: () => import("./views/NetCertView.tsx") },
-        { path: "net-traffic", redirect: "/net-traffic/inbound" },
+        { path: "net-traffic", redirect: "/net-traffic/dashboard" },
         { path: "net-traffic/:module", component: () => import("./views/NetTrafficView.tsx") },
 
         { path: "net-lists", component: () => import("./views/NetListsView.vue") },
