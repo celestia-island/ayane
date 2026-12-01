@@ -8,16 +8,13 @@ import {
   HkBadge,
   HkButton,
   HkCardList,
-  HkDockBar,
   HkInput,
   HkListRow,
   HkPageHeader,
-  HkPillToggleGroup,
   HkScrollContainer,
   HkSectionCard,
   HkSwitch,
   type BadgeVariant,
-  type HkPillToggleGroupOption,
   type HkTableSection,
 } from "@celestia-island/hikari";
 
@@ -45,8 +42,8 @@ interface DomainRow {
   enabled: boolean;
 }
 
-/** The page's four modules — the bottom dock's single-choice pills, and the
- *  route segment behind each one (`/admin/<module>`). */
+/** The page's four modules — the footer switcher's pills and the route
+ *  segment behind each one (`/admin/<module>`). */
 const MODULES = ["accounts", "domains", "dns", "advanced"] as const;
 type Module = (typeof MODULES)[number];
 
@@ -75,23 +72,6 @@ const activeModule = computed<Module>(() => {
   const value = route.params.module;
   return isModule(value) ? value : "accounts";
 });
-
-const moduleOptions = computed<HkPillToggleGroupOption[]>(() => [
-  { value: "accounts", label: t("admin.modules.accounts") },
-  { value: "domains", label: t("admin.modules.domains") },
-  { value: "dns", label: t("admin.modules.dns") },
-  { value: "advanced", label: t("admin.modules.advanced") },
-]);
-
-// HkPillToggleGroup is multi-select by contract: this host keeps exactly
-// ONE module in the set and a toggle replaces it (the traffic page's
-// window strip is the same usage). Re-pressing the active pill is a no-op.
-const moduleSelected = computed(() => new Set<string>([activeModule.value]));
-
-function onModuleToggle(value: string): void {
-  if (value === activeModule.value) return;
-  void router.replace(`/admin/${value}`).catch(() => undefined);
-}
 
 onMounted(async () => {
   try {
@@ -332,16 +312,6 @@ function quotaLabel(bytes: number): string {
       </template>
     </template>
 
-    <template v-if="adminOk" #dockBottom>
-      <HkDockBar anchor="plane" surface="glass">
-        <HkPillToggleGroup
-          :label="t('admin.modules')"
-          :options="moduleOptions"
-          :selected="moduleSelected"
-          @toggle="onModuleToggle"
-        />
-      </HkDockBar>
-    </template>
   </HkScrollContainer>
 </template>
 

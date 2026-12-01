@@ -1,5 +1,6 @@
 import { createApp } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
+import { MODULE_PAGES } from "./lib/modules";
 
 import "@celestia-island/hikari/styles/index.scss";
 // The theme engine: emits the --color-* token sheet every hikari component
@@ -25,11 +26,12 @@ void setLocale(appLocale());
 
 /** Each module page's modules, first one first: an unknown segment in the
  *  address falls back to the first (the page's landing module). */
-const MODULE_FALLBACK: Record<string, readonly string[]> = {
-  "/net-cert/:module": ["tls", "dns"],
-  "/net-traffic/:module": ["inbound", "outbound"],
-  "/admin/:module": ["accounts", "domains", "dns", "advanced"],
-};
+const MODULE_FALLBACK: Record<string, readonly string[]> = Object.fromEntries(
+  Object.entries(MODULE_PAGES).map(([pattern, page]) => [
+    pattern,
+    page.modules.map((m) => m.value),
+  ]),
+);
 
 const router = createRouter({
   history: createWebHistory(),
