@@ -308,7 +308,11 @@ async function submitDomainEdit(): Promise<void> {
     toastApplied(result);
     await loadAll();
   } catch (e) {
-    domainEditError.value = errText(e);
+    if (isSessionDeath(e)) {
+      domainManage.close();
+    } else {
+      domainEditError.value = errText(e);
+    }
   } finally {
     busy.value = false;
   }
