@@ -94,8 +94,10 @@ export default defineComponent({
 
     /** The chart's own window (bars read the loaded series; no refetch).
      *  The anchor is RENDER-TIME real time (see chartBars_): the bars'
-     *  buckets are absolute UTC marks, so an open page never drifts its
-     *  bars to zero and a reload can only shift them by real time. */
+     *  buckets are absolute UTC marks, so every recomputation draws the
+     *  true current window — a reload can only shift bars by real time —
+     *  while an idle open page keeps its last render (nothing here
+     *  self-refreshes; there is no ticker). */
     const chartWindow = ref<ChartWindow>(DEFAULT_CHART);
     const chartPills = computed(() =>
       CHART_WINDOWS.map((w) => ({ value: w.value, label: t(w.labelKey) })),
