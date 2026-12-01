@@ -4,7 +4,6 @@ import { ArrowDownLeft, ArrowUpRight } from "lucide-vue-next";
 
 import {
   HkAdminTablePage,
-  HkDockBar,
   HkPillToggleGroup,
   HkScrollContainer,
 } from "@celestia-island/hikari";
@@ -139,26 +138,6 @@ export default defineComponent({
                   ),
                 }}
               </HkAdminTablePage>
-            ),
-            // `anchor="plane"` — the in-flow anchor, the one hikari's dock
-            // slot is documented for (chest DockBar.tsx: "plane: … hikari's
-            // container dock slot"). The pin slot measures THIS wrapper and
-            // shrinks the viewport by its full box, so the table never runs
-            // under the dock. The compass `bottom` anchor is position:
-            // absolute: inside the slot it yields a zero-height wrapper and
-            // floats the surface over the last rows with nothing reserved.
-            dockBottom: () => (
-              <HkDockBar anchor="plane" surface="glass">
-                <HkPillToggleGroup
-                  label={t("net.modules")}
-                  options={[
-                    { value: "inbound", label: t("net.traffic.in") },
-                    { value: "outbound", label: t("net.traffic.out") },
-                  ]}
-                  selected={moduleSelected.value}
-                  onToggle={onModuleToggle}
-                />
-              </HkDockBar>
             ),
           }}
         </HkScrollContainer>

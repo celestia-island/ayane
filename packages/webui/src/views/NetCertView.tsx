@@ -7,11 +7,9 @@ import {
   HkBadge,
   HkButton,
   HkCardList,
-  HkDockBar,
   HkEmptyState,
   HkListRow,
   HkPageHeader,
-  HkPillToggleGroup,
   HkScrollContainer,
   HkSkeletonList,
   type BadgeVariant,
@@ -59,16 +57,6 @@ export default defineComponent({
     const currentModule = computed<NetCertModule>(() =>
       route.params.module === "dns" ? "dns" : "tls",
     );
-
-    /** HkPillToggleGroup is multi-select by contract: this host keeps exactly
-     *  ONE module in the set — a toggle replaces it (the traffic page's
-     *  window strip precedent). */
-    const moduleSelected = computed(() => new Set<string>([currentModule.value]));
-
-    function onModuleToggle(value: string): void {
-      if (value === currentModule.value) return;
-      void router.replace(`/net-cert/${value}`);
-    }
 
     // ── TLS certificate (admin.net.cert) ──
     const cert = ref<CertStatus | null>(null);
@@ -218,23 +206,12 @@ export default defineComponent({
       );
     }
 
+    // The module switcher lives in the shell footer's centre zone
+    // (2026-12-01 user ruling) — this page only renders its module.
     return () => (
       <HkScrollContainer class="ay-page" dockMode="pin">
         {{
           default: () => (currentModule.value === "dns" ? renderDns() : renderTls()),
-          dockBottom: () => (
-            <HkDockBar anchor="plane" surface="glass">
-              <HkPillToggleGroup
-                label={t("net.modules")}
-                options={[
-                  { value: "tls", label: t("net.cert") },
-                  { value: "dns", label: t("admin.dns") },
-                ]}
-                selected={moduleSelected.value}
-                onToggle={onModuleToggle}
-              />
-            </HkDockBar>
-          ),
         }}
       </HkScrollContainer>
     );

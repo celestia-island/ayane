@@ -13,6 +13,7 @@ import {
   HkMenu,
   HkSelect,
   HkSettingsDialog,
+  HkPillToggleGroup,
   HkStatusBar,
   HkThemePanelContent,
   HSidebar,
@@ -36,6 +37,7 @@ import {
   type Locale,
 } from "../lib/i18n";
 import { onSessionRequired, rpc, sessionToken, setSessionToken, type ConnectionState } from "../lib/rpc";
+import { MODULE_PAGES, modulePageOf, modulesOf, moduleOf } from "../lib/modules";
 import { inboxUnread } from "../lib/mailbox";
 import {
   currentIdentity,
@@ -531,23 +533,53 @@ export default defineComponent({
               </HSidebar>
             ),
             content: () => (sessionKnown.value ? <RouterView /> : null),
-            footer: () => (
-              <HkStatusBar
-                version={__AYANE_VERSION__}
-                engineVersion={engineVersion.value}
-                connectionStatus={connState.value}
-                connectionInfo={{
-                  ...info,
-                  region: region.value,
-                  state:
-                    connState.value === "connected"
-                      ? "connected"
-                      : connState.value === "reconnecting"
-                        ? "reconnecting"
-                        : "disconnected",
-                }}
-              />
-            ),
+            footer: () => {
+              // The band's three zones (hikari admin-tokens): status left,
+              // the module switcher CENTRE on the three module pages —
+              // the user's footer-slot ruling (2026-12-01) — filler right.
+              // HkStatusBar rides `standalone: false`: it renders the pill
+              // only, the band element is the shell's own.
+              const page = modulePageOf(route.path);
+              const modules = page ? modulesOf(page) : [];
+              const picked = moduleOf(route.path);
+              const label = page ? MODULE_PAGES[page].labelKey : "";
+              return (
+                <>
+                  <div class="s-status-bar-left">
+                    <HkStatusBar
+                      standalone={false}
+                      version={__AYANE_VERSION__}
+                      engineVersion={engineVersion.value}
+                      connectionStatus={connState.value}
+                      connectionInfo={{
+                        ...info,
+                        region: region.value,
+                        state:
+                          connState.value === "connected"
+                            ? "connected"
+                            : connState.value === "reconnecting"
+                              ? "reconnecting"
+                              : "disconnected",
+                      }}
+                    />
+                  </div>
+                  <div class="s-status-bar-center">
+                    {page && modules.length > 0 && (
+                      <HkPillToggleGroup
+                        label={t(label)}
+                        options={modules.map((m) => ({ value: m.value, label: t(m.labelKey) }))}
+                        selected={new Set<string>([picked])}
+                        onToggle={(value: string) => {
+                          if (value === picked) return;
+                          void router.replace(route.path.replace(/^(\/[^/]+\/)[^/]+/, `$1${value}`));
+                        }}
+                      />
+                    )}
+                  </div>
+                  <div class="s-status-bar-right" />
+                </>
+              );
+            },
           }}
         </HkAdminShell>
         <HkSettingsDialog
