@@ -56,12 +56,15 @@ describe("groupVisitors", () => {
   });
 
   it("breaks a connects tie on messages, then on the label", () => {
-    // Two rungs, each pinned by a fixture the other cannot satisfy.
+    // The messages fixture puts the LATER label on the busier segment, so
+    // the label rung cannot reach the same answer (review R2 caught the
+    // first version: `busy` < `quiet` alphabetically, so dropping the
+    // messages rung still produced ["busy","quiet"] and shipped green).
     const byMessages = groupVisitors([
-      peer({ segment: "quiet", region: "apnic", connects: 4 }),
-      peer({ segment: "busy", region: "apnic", connects: 4, messages: 2 }),
+      peer({ segment: "aaa", region: "apnic", connects: 4, messages: 1 }),
+      peer({ segment: "zzz", region: "apnic", connects: 4, messages: 9 }),
     ]);
-    expect(byMessages.get("apnic")!.segments.map((s) => s.segment)).toEqual(["busy", "quiet"]);
+    expect(byMessages.get("apnic")!.segments.map((s) => s.segment)).toEqual(["zzz", "aaa"]);
     // Equal on both: the label decides, so two runs render the same order.
     const byLabel = groupVisitors([
       peer({ segment: "zzz", region: "apnic", connects: 4 }),

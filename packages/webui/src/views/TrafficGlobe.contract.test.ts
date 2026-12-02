@@ -37,7 +37,7 @@ describe("TrafficGlobe's unanchored-region contract", () => {
     // a stray sibling `&& null`. Requiring the conjunction to close
     // straight into the div leaves both of those red.
     const guarded =
-      /\{props\.unanchored\.length > 0 && !webglFailed\.value && \(\s*<div\s+class="ay-globe-unanchored"/;
+      /^\s*\{props\.unanchored\.length > 0 && !webglFailed\.value && \(\s*<div\s+class="ay-globe-unanchored"/m;
     expect(source).toMatch(guarded);
   });
 
@@ -51,7 +51,9 @@ describe("TrafficGlobe's unanchored-region contract", () => {
       .join("\n");
     const unanchoredMaps = code.split("props.unanchored.map(").length - 1;
     expect(unanchoredMaps).toBe(2);
-    // Each of the two surfaces builds its rows from a tags map.
-    expect(code).toContain("region.segments.map(");
+    // Both surfaces build their rows from a tags map: counting (rather
+    // than a `toContain`) means deleting either one reds, which a
+    // toContain did not (the canvas path satisfied it alone).
+    expect(code.split("region.segments.map(").length - 1).toBe(2);
   });
 });
