@@ -27,7 +27,7 @@ const identity = (step: number) => String(step);
 const plainHint = (label: string, n: number) => `${label}:${n}`;
 
 describe("groupVisitors", () => {
-  it("folds rows sharing a region AND segment into one tag, busiest first", () => {
+  it("folds rows sharing a region AND segment into one tag", () => {
     const grouped = groupVisitors([
       peer({ segment: "62.60.134.*", region: "ripe", connects: 2, messages: 1 }),
       peer({ segment: "62.60.134.*", region: "ripe", connects: 3, refused: 1 }),
@@ -35,14 +35,39 @@ describe("groupVisitors", () => {
     ]);
     const ripe = grouped.get("ripe");
     expect(ripe).toBeDefined();
+    // The sums, not the row count: .134 arrives as two rows of 2 and 3.
     expect(ripe!.connects).toBe(10);
     expect(ripe!.messages).toBe(1);
     expect(ripe!.refused).toBe(1);
-    // Busiest segment first: .130 (5) and .134 (2+3 = 5) tie on connects,
-    // and the tie breaks on messages (.134 carries 1) — the SUM is what
-    // ranks, not the row count.
-    expect(ripe!.segments.map((s) => s.segment)).toEqual(["62.60.134.*", "62.60.130.*"]);
+    expect(ripe!.segments).toHaveLength(2);
     expect(ripe!.segments.find((s) => s.segment === "62.60.134.*")!.connects).toBe(5);
+  });
+
+  it("orders the segments by connects — the primary rung", () => {
+    // Review round R1 proved the earlier fixture could not fail: both its
+    // segments summed to 5 connects, so ONLY the messages tie-break
+    // decided, and an ASCENDING sort shipped green. Here the quieter
+    // segment carries far more messages and must still rank second.
+    const grouped = groupVisitors([
+      peer({ segment: "louder", region: "apnic", connects: 9 }),
+      peer({ segment: "chattier", region: "apnic", connects: 5, messages: 99 }),
+    ]);
+    expect(grouped.get("apnic")!.segments.map((s) => s.segment)).toEqual(["louder", "chattier"]);
+  });
+
+  it("breaks a connects tie on messages, then on the label", () => {
+    // Two rungs, each pinned by a fixture the other cannot satisfy.
+    const byMessages = groupVisitors([
+      peer({ segment: "quiet", region: "apnic", connects: 4 }),
+      peer({ segment: "busy", region: "apnic", connects: 4, messages: 2 }),
+    ]);
+    expect(byMessages.get("apnic")!.segments.map((s) => s.segment)).toEqual(["busy", "quiet"]);
+    // Equal on both: the label decides, so two runs render the same order.
+    const byLabel = groupVisitors([
+      peer({ segment: "zzz", region: "apnic", connects: 4 }),
+      peer({ segment: "aaa", region: "apnic", connects: 4 }),
+    ]);
+    expect(byLabel.get("apnic")!.segments.map((s) => s.segment)).toEqual(["aaa", "zzz"]);
   });
 
   it("keys segments by the (region, segment) PAIR — a shared label never merges across regions", () => {
@@ -134,10 +159,14 @@ describe("chartBars", () => {
     expect(bars.at(-1)!.value).toBe(9);
   });
 
-  it("excludes a point exactly one step past the window's far edge", () => {
-    // The boundary is `step > newest - seconds` (strict): the oldest bar's
-    // own step is inside, the step before it is out. `>=` would admit one
-    // extra column and silently widen the window by a bar.
+  it("keeps the window's far edge out of the bars and aligns steps to the grid", () => {
+    // What this pins: the anchor rounds DOWN to a step boundary, so a
+    // point one step past the oldest bar lands outside while the oldest
+    // bar's own step lands inside. It does NOT pin `>` vs `>=` — because
+    // the loop is grid-stepped, the widened predicate admits nothing
+    // extra (review round R1 brute-forced 3 windows x ~108 anchors and
+    // found zero observable difference). Anchor alignment is the
+    // load-bearing half and it does red when unstepped.
     const anchor = 1_700_000_000;
     const newest = Math.floor(anchor / day.stepSeconds) * day.stepSeconds;
     const oldest = newest - day.seconds + day.stepSeconds;

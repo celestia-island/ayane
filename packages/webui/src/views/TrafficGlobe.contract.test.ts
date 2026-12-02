@@ -29,19 +29,29 @@ describe("TrafficGlobe's unanchored-region contract", () => {
     // Both surfaces render the same tags, so an ungated strip doubled
     // every private/unknown row in the degraded state. The strip now
     // renders only while the canvas is alive.
-    const strip = source.indexOf('class="ay-globe-unanchored"');
-    expect(strip, "the canvas-mode strip must exist").toBeGreaterThan(-1);
-    // The guard sits in the same JSX conditional as the strip.
-    const guard = source.lastIndexOf("props.unanchored.length > 0", strip);
-    expect(guard).toBeGreaterThan(-1);
-    const condition = source.slice(guard, strip);
-    expect(condition).toContain("!webglFailed.value");
+    //
+    // The assertion is the FULL conditional expression immediately before
+    // the element, not a "contains" search: review round R1 showed the
+    // loose form passes for `v-show={!webglFailed.value}` — a real
+    // regression, since v-show still RUNS props.unanchored.map — and for
+    // a stray sibling `&& null`. Requiring the conjunction to close
+    // straight into the div leaves both of those red.
+    const guarded =
+      /\{props\.unanchored\.length > 0 && !webglFailed\.value && \(\s*<div\s+class="ay-globe-unanchored"/;
+    expect(source).toMatch(guarded);
   });
 
-  it("keeps the unanchored map to exactly one per surface", () => {
-    // A third render site (or a dropped one) is the regression this class
-    // produces; counting makes it visible.
-    const occurrences = source.split("props.unanchored.map(").length - 1;
-    expect(occurrences).toBe(2);
+  it("renders the tags from one map per surface, in code (not comments)", () => {
+    // A third render site is the regression this class produces. Comment
+    // lines are stripped first so a prose mention cannot satisfy the
+    // count, and the fallback's own tag map is asserted separately below.
+    const code = source
+      .split("\n")
+      .filter((line) => !line.trim().startsWith("//") && !line.trim().startsWith("*"))
+      .join("\n");
+    const unanchoredMaps = code.split("props.unanchored.map(").length - 1;
+    expect(unanchoredMaps).toBe(2);
+    // Each of the two surfaces builds its rows from a tags map.
+    expect(code).toContain("region.segments.map(");
   });
 });
