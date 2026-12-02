@@ -23,8 +23,13 @@
 //! Configuration (no hardcoded domains): config keys `ayane.webauthn_rp_id`
 //! and `ayane.webauthn_origins` (env fallbacks `AYANE_WEBAUTHN_RP_ID` /
 //! `AYANE_WEBAUTHN_ORIGINS`). Unset ⇒ every passkey RPC
-//! answers `Passkey.NotConfigured`; the login page reads the flag from
-//! `session.loginPolicy` and simply offers no passkey entry.
+//! answers `Passkey.NotConfigured`.
+//!
+//! 2026-12-02 user ruling: the sign-in page offers exactly TWO credentials
+//! (the mailbox and Celestia ID), so the login-policy discovery document no
+//! longer carries a passkey descriptor — an enrolled account's passkey
+//! remains a real sign-in through this module's RPC surface, but it is not
+//! a login lane the sign-in page offers.
 
 use crate::state::AppState;
 use ayane_proto::Address;
@@ -43,39 +48,6 @@ pub const ERR_INVALID: &str = "Passkey.Invalid";
 
 /// The ceremony configuration, `None` when this deployment offers no
 /// passkeys at all.
-/// The login-policy discovery document both surfaces serve (`GET
-/// /api/auth/login-methods` and `session.loginPolicy`), with the
-/// deployment's passkey descriptor appended when an RP id is configured
-/// and nothing added otherwise — an unconfigured deployment must not
-/// surface a dead entrance.
-pub fn with_passkey_entry(app: &AppState, policy: &mut kirino::auth::mode::LoginPolicy) {
-    if ceremony_config(app).is_none() {
-        return;
-    }
-    // Do not duplicate: a catalog that already speaks passkeys keeps its
-    // own entry.
-    if policy.methods.iter().any(|method| {
-        matches!(
-            method,
-            kirino::auth::mode::LoginMethodDescriptor::Passkey { .. }
-        )
-    }) {
-        return;
-    }
-    policy
-        .methods
-        .push(kirino::auth::mode::LoginMethodDescriptor::Passkey {
-            id: "passkey".to_owned(),
-            label: "passkey".to_owned(),
-            // The descriptor REQUIRES an href (kirino's shape): this
-            // names where a hypothetical HTTP ceremony would start. The
-            // webui intercepts the channel and runs the WS RPC instead —
-            // nothing navigates here.
-            href: "/api/auth/passkey/login".to_owned(),
-            icon: None,
-        });
-}
-
 fn ceremony_config(app: &AppState) -> Option<(String, Vec<String>)> {
     let rp_id = app.config.webauthn_rp_id.clone()?;
     let mut origins = if app.config.webauthn_origins.is_empty() {

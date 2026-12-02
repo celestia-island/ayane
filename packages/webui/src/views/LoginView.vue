@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, h, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import {
@@ -18,9 +18,8 @@ import { oauthErrorKey, t } from "../lib/i18n";
 import { toastError, toastSuccess } from "../lib/toast";
 
 import { RpcError, rpc, setSessionToken } from "../lib/rpc";
-import { PasskeyCancelled, passkeySupported, startPasskeyLogin } from "../utils/passkey";
-
 import logoUrl from "../res/ayane.webp";
+import celestiaLogoUrl from "../res/celestia.webp";
 
 /**
  * The sign-in channels come from the server's login policy (the family
@@ -104,9 +103,6 @@ let totpStage = false;
 let attemptGeneration = 0;
 /** The provider row whose sign-in is being started (it stays disabled). */
 const starting = ref<string | null>(null);
-const passkeyFailures = ref(0);
-const passkeyDisabled = ref(false);
-
 type Phase = "form" | "completing" | "failed";
 /** `completing` and `failed` are the hand-off screens (no form at all). */
 const phase = ref<Phase>("form");
@@ -170,23 +166,13 @@ const channels = computed<HkLoginChannel[]>(() => {
   const plan = hkLoginPlanFromDiscovery(policy.value ?? LOCAL_POLICY, {
     credentialsKey: "credentials",
   });
-  // The passkey channel is host-offered first, then hidden after three
-  // failed ceremonies on this visit: a broken platform provider must not
-  // wedge the visitor out of the password tab.
-  const passkey = !passkeyDisabled.value && passkeySupported() && plan.channels.some((entry) => entry.key === "passkey")
-    ? [{
-        key: "passkey",
-        mode: "sso" as const,
-        label: t("login.passkey"),
-        buttonLabel: t("login.passkey"),
-      }]
-    : [];
-  const rows = [
-    ...passkey,
-    ...plan.channels.filter(
-      (entry): entry is HkLoginSsoChannel => entry.mode === "sso" && entry.key !== "passkey",
-    ),
-  ];
+  // 2026-12-02 user ruling: the login page offers TWO credentials — the
+  // mailbox and Celestia ID. The passkey sign-in is a capability of
+  // enrolled accounts (the account page enrolls; the RPC stays), not a
+  // third peer lane on this page.
+  const rows = plan.channels.filter(
+    (entry): entry is HkLoginSsoChannel => entry.mode === "sso",
+  );
   const peer = rows.find((row) => row.key === PEER_PROVIDER);
   const others = rows.filter((row) => row !== peer);
 
@@ -204,11 +190,11 @@ const channels = computed<HkLoginChannel[]>(() => {
     passwordField: false,
   };
 
-  // One tab per provider: the peer keeps its named tab, the rest get the
-  // row copy on the card button and the app's tab word (or the neutral
-  // one) on the segment. No href — the target needs a server ticket, so
-  // the click starts the sign-in and navigates. No icon — the wire
-  // carries an icon URL, and the row renders vnodes, not strings.
+  // One tab per provider: the peer keeps its named tab (branded with the
+  // family IdP's mark), the rest get the row copy on the card button and
+  // the app's tab word (or the neutral one) on the segment. No href — the
+  // target needs a server ticket, so the click starts the sign-in and
+  // navigates.
   const list: HkLoginChannel[] = [mailbox];
   if (peer !== undefined) {
     list.push({
@@ -217,23 +203,21 @@ const channels = computed<HkLoginChannel[]>(() => {
       label: t("login.provider.celestia"),
       title: t("login.title"),
       subtitle: t("login.subtitle"),
-      icon: undefined,
+      // The family IdP signs in under its own brand: the Celestia mark
+      // rides the channel row's framed square.
+      icon: h("img", { src: celestiaLogoUrl, alt: "" }),
       buttonLabel: providerLabel(peer.key),
     });
   }
   for (const row of others) {
-    // One copy source for the passkey row (the host's login.passkey, for
-    // both the tab and the card button) — the provider rows keep their
-    // label chains.
-    const copy = row.key === "passkey" ? t("login.passkey") : null;
     list.push({
       key: row.key,
       mode: "sso",
-      label: copy ?? providerTabLabel(row.key),
+      label: providerTabLabel(row.key),
       title: t("login.title"),
       subtitle: t("login.subtitle"),
       icon: undefined,
-      buttonLabel: copy ?? providerLabel(row.key),
+      buttonLabel: providerLabel(row.key),
       // While a provider sign-in is starting, every provider tab rests.
       disabled: starting.value !== null,
     });
@@ -303,41 +287,7 @@ async function claim(code: string): Promise<void> {
 /** A provider tab was picked: ask for a ticket and leave. The tab's
  *  channel key IS the provider id, so every provider tab lands here. */
 function onSsoClick(provider: string): void {
-  // The passkey channel is its own ceremony: the assertion mints the
-  // session directly, no oauth ticket and no navigation.
-  if (provider === "passkey") {
-    void startPasskey();
-    return;
-  }
   void startProvider(provider);
-}
-
-async function startPasskey(): Promise<void> {
-  if (starting.value !== null) return;
-  starting.value = "passkey";
-  try {
-    const result = await startPasskeyLogin();
-    setSessionToken(result.token);
-    // The identity the shell shows must be THIS account's, not whatever
-    // a previous login left in localStorage.
-    remember(result.address, "");
-    toastSuccess(t("login.passkeyWelcome"));
-    await router.push(landingPath());
-  } catch (err) {
-    passkeyFailures.value += 1;
-    if (err instanceof PasskeyCancelled) {
-      // A cancel is the visitor's own choice: no strike, no toast.
-      return;
-    }
-    // A cancel is the visitor's own choice (handled above); everything
-    // else shares one voice — never WHICH step failed.
-    toastError(t("login.passkeyFailed"));
-    if (passkeyFailures.value >= 3) {
-      passkeyDisabled.value = true;
-    }
-  } finally {
-    starting.value = null;
-  }
 }
 
 async function startProvider(provider: string): Promise<void> {

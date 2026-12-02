@@ -7,8 +7,11 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use axum::body::{to_bytes, Body};
+use axum::http::StatusCode;
 use axum::Router;
 use serde_json::{json, Value};
+use tower::ServiceExt;
 
 use ayane::state::AppState;
 use ayane::transport::RpcSurface;
@@ -1802,5 +1805,146 @@ async fn the_account_and_domain_windows_refuse_a_non_admin() {
                 .starts_with("Admin.Forbidden"),
             "{method} must refuse at the GATE (before any write or apply): {reply}"
         );
+    }
+}
+
+// ── the login-policy contract (2026-12-02 ruling) ────────────────────────
+//
+// The sign-in page offers exactly TWO credentials — the mailbox and
+// Celestia ID. The discovery document therefore carries NO passkey
+// descriptor, EVEN WHEN the deployment has a relying-party configuration
+// (an enrolled account's passkey still signs in through the ceremony
+// RPCs; it is just not a login lane the sign-in page offers). This is the
+// executable pin for that ruling: a reversal that re-adds the descriptor
+// turns this red.
+
+#[tokio::test]
+async fn the_discovery_names_celestia_and_never_a_passkey_lane() {
+    // THE production shape: a catalog WITH the family IdP (login_policy's
+    // empty-catalog early return cannot shadow this pin) and a relying
+    // party configured (the ceremony genuinely works). The 2026-12-02
+    // ruling: methods name celestia and NEVER passkey — on both faces.
+    let root = temp_dir("policy-two-lanes");
+    let store = Arc::new(RedbStateStore::open(root.join("store.redb")).expect("store"));
+    let mut hashes = std::collections::HashMap::new();
+    for account in demo_accounts() {
+        hashes.insert(
+            account.address.to_string(),
+            password::hash_password(PASSWORD).expect("hash"),
+        );
+    }
+    store
+        .save(&StoredState {
+            desired: ayane_proto::DesiredState::default(),
+            password_hashes: hashes,
+            external_identities: Vec::new(),
+        })
+        .expect("seed");
+    let catalog = ayane::auth::ProviderCatalog::from_env_with(|name| match name {
+        ayane::auth::CELESTIA_CLIENT_ID_ENV => Some("cid-celestia".to_owned()),
+        ayane::auth::CELESTIA_CLIENT_SECRET_ENV => Some("secret-celestia".to_owned()),
+        ayane::auth::PUBLIC_BASE_URL_ENV => Some("https://mail.example.test".to_owned()),
+        _ => None,
+    })
+    .expect("catalog");
+    struct NeverFetch;
+
+    // The trait's own #[async_trait] attribute carries over: implementing
+    // without it would need the exact desugared signature. Mirror the
+    // federated fixture's attribute usage via the full path.
+    #[async_trait::async_trait]
+    impl kirino::auth::passport::oauth::HttpFetcher for NeverFetch {
+        async fn post_form(
+            &self,
+            _url: &url::Url,
+            _params: &[(&str, &str)],
+        ) -> anyhow::Result<Value> {
+            Err(anyhow::anyhow!("the policy probe never fetches"))
+        }
+        async fn post_json(&self, _url: &url::Url, _body: &Value) -> anyhow::Result<Value> {
+            Err(anyhow::anyhow!("the policy probe never fetches"))
+        }
+        async fn get_bearer(&self, _url: &url::Url, _access_token: &str) -> anyhow::Result<Value> {
+            Err(anyhow::anyhow!("the policy probe never fetches"))
+        }
+    }
+    let config = ayane::config::Config {
+        webauthn_rp_id: Some(RP_ID.to_owned()),
+        webauthn_origins: vec![ORIGIN.to_owned()],
+        webauthn_rp_name: None,
+        listen: "127.0.0.1:3023".parse().expect("listen"),
+        log_filter: String::new(),
+        state_dir: root.join("state"),
+        admin_token: Some(ADMIN.to_owned()),
+        compose_file: root.join("docker-compose.yml"),
+        cert_file: None,
+        mail: ayane::config::MailConfig::default(),
+    };
+    let app = AppState {
+        store: store.clone(),
+        driver: Arc::new(QuietDriver),
+        config: Arc::new(config),
+        auth: Arc::new(ayane::auth::AuthState::new(
+            catalog,
+            Arc::new(NeverFetch) as Arc<dyn kirino::auth::passport::oauth::HttpFetcher>,
+        )),
+        mail_health: None,
+        pending_totp: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+    };
+    let surface = RpcSurface {
+        app: app.clone(),
+        sessions: Arc::new(ayane::session::SessionStore::new()),
+    };
+
+    let reply = call(
+        &surface,
+        rpc_request("session.loginPolicy", json!({}), json!(1)),
+    )
+    .await;
+    let policy = &reply["result"];
+    assert_eq!(policy["password"], json!(true), "{reply}");
+    let methods = policy["methods"].as_array().expect("methods list");
+    assert_eq!(methods.len(), 1, "exactly the celestia lane: {reply}");
+    assert_eq!(methods[0]["provider"], json!("celestia"), "{reply}");
+    assert_eq!(methods[0]["kind"], json!("oauth"), "{reply}");
+
+    // The HTTP face serves the same document (one contract, two faces) —
+    // same entries, same absence.
+    let router = ayane::api::full_router(surface.clone());
+    let response = router
+        .oneshot(
+            axum::http::Request::builder()
+                .uri("/api/auth/login-methods")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let http: Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(http, *policy, "the two surfaces must agree");
+    assert!(
+        !http.to_string().contains("passkey"),
+        "no passkey lane anywhere in the document: {http}"
+    );
+}
+
+/// The policy probe's driver: a reload that never happens (the pin writes
+/// state and answers discovery; nothing renders or reloads).
+struct QuietDriver;
+
+impl ayane::driver::EngineDriver for QuietDriver {
+    fn reload(&self) -> Result<Vec<ayane::driver::ServiceReload>, String> {
+        Ok(vec![])
+    }
+
+    fn traffic_snapshot(
+        &self,
+        _since: &str,
+    ) -> Result<ayane_smtpd::metrics::TrafficSnapshot, String> {
+        Ok(Default::default())
     }
 }
