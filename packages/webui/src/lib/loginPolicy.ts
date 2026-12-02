@@ -33,7 +33,22 @@ export const LOCAL_LOGIN_POLICY: HkLoginDiscovery = {
 };
 
 /** The shared state: the policy once settled, else the local fallback. */
-export const loginPolicy: Ref<HkLoginDiscovery> = ref(LOCAL_LOGIN_POLICY);
+const CACHE_KEY = "ayane.loginPolicy";
+
+export const loginPolicy: Ref<HkLoginDiscovery> = ref((() => {
+  // Same-session re-entry: the last settled policy, read synchronously at
+  // import — the channel strip is complete on the FIRST frame instead of
+  // re-growing after the probe (2026-12-02 user report: the strip appeared
+  // "after a while").
+  try {
+    const cached = JSON.parse(sessionStorage.getItem(CACHE_KEY) ?? "null");
+    if (cached && typeof cached === "object" && "methods" in cached) return cached;
+  } catch {
+    // Storage unavailable: the local fallback below applies.
+  }
+  return LOCAL_LOGIN_POLICY;
+})()) as Ref<HkLoginDiscovery>;
+
 
 let inflight: Promise<void> | null = null;
 
@@ -44,6 +59,14 @@ async function probe(): Promise<void> {
     });
   } catch {
     // Fail-open: the local shape IS the settled value already.
+  } finally {
+    // Same-visit re-entries read the settled shape from cache at import
+    // time — the strip is complete on the FIRST frame, not grown later.
+    try {
+      sessionStorage.setItem(CACHE_KEY, JSON.stringify(loginPolicy.value));
+    } catch {
+      // Storage unavailable (private mode): the in-memory ref still holds.
+    }
   }
 }
 
