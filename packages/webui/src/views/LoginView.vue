@@ -9,12 +9,12 @@ import {
   hkLoginPlanFromDiscovery,
   type HkLoginChannel,
   type HkLoginCredentialsChannel,
-  type HkLoginDiscovery,
   type HkLoginSsoChannel,
   type HkMfaFactor,
 } from "@celestia-island/hikari";
 
 import { oauthErrorKey, t } from "../lib/i18n";
+import { ensureLoginPolicy, loginPolicy } from "../lib/loginPolicy";
 import { toastError, toastSuccess } from "../lib/toast";
 
 import { RpcError, rpc, setSessionToken } from "../lib/rpc";
@@ -31,10 +31,6 @@ import celestiaLogoUrl from "../res/celestia.webp";
  * (the navigation target needs a server ticket, so the tab carries no
  * href — the click starts the sign-in instead).
  */
-const policy = ref<HkLoginDiscovery | null>(null);
-
-const LOCAL_POLICY: HkLoginDiscovery = { version: 1, mode: "local", password: true, methods: [] };
-
 /** The server localises nothing: a provider row is named by its id, here. */
 function providerLabel(id: string): string {
   const key = `login.provider.${id}`;
@@ -145,12 +141,10 @@ onMounted(async () => {
     account.value = unlockAddress.value;
     verifyOpen.value = true;
   }
-  try {
-    policy.value = await rpc.call<HkLoginDiscovery>("session.loginPolicy", { token: null });
-  } catch {
-    // The probe is an enhancement, not a gate: credentials always work.
-    policy.value = LOCAL_POLICY;
-  }
+  // The channel strip's data: the module-level flight was kicked at
+  // import time, so this joins it — the request races the first paint
+  // instead of starting after the mount.
+  await ensureLoginPolicy();
 });
 
 /**
@@ -163,7 +157,7 @@ onMounted(async () => {
 const PEER_PROVIDER = "celestia";
 
 const channels = computed<HkLoginChannel[]>(() => {
-  const plan = hkLoginPlanFromDiscovery(policy.value ?? LOCAL_POLICY, {
+  const plan = hkLoginPlanFromDiscovery(loginPolicy.value, {
     credentialsKey: "credentials",
   });
   // 2026-12-02 user ruling: the login page offers TWO credentials — the
@@ -227,8 +221,8 @@ const channels = computed<HkLoginChannel[]>(() => {
 
 // The active segment follows the policy once it arrives (the plan names
 // the default channel; it is the password card in every mode ayane serves).
-watch(policy, (discovered) => {
-  const plan = hkLoginPlanFromDiscovery(discovered ?? LOCAL_POLICY, {
+watch(loginPolicy, (discovered) => {
+  const plan = hkLoginPlanFromDiscovery(discovered, {
     credentialsKey: "credentials",
   });
   channel.value = plan.defaultChannel ?? "credentials";
