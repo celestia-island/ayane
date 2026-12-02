@@ -111,12 +111,6 @@ async function onAvatarFile(e: Event): Promise<void> {
   }
 }
 
-/** A locked session's one way forward: the verify card on the sign-in
- *  page, with this page carried back so the unlock lands here again. */
-function openUnlockCard(): void {
-  void router.push(unlockRedirect(route.fullPath));
-}
-
 /* ── the password ─────────────────────────────────────────────────── */
 
 const passwordOpen = ref(false);
@@ -489,13 +483,15 @@ onMounted(async () => {
     />
     <!-- A provider-minted session owes the mailbox password: the second
          factor for the account's ways in. The shell sends such a session
-         to the verify card; the actions are disabled here regardless. -->
+         to the verify card; the actions are disabled here regardless. The
+         button carries this page's address along, so the unlock lands
+         back here instead of on the inbox. -->
     <div
       v-if="locked === true"
       class="ay-card-col ay-account-band ay-account-locked"
     >
       <HkAlert variant="warning" :message="t('account.linked.locked')" />
-      <HkButton size="sm" variant="secondary" @click="openUnlockCard">
+      <HkButton size="sm" variant="secondary" @click="router.push(unlockRedirect(route.fullPath))">
         {{ t("login.unlock.title") }}
       </HkButton>
     </div>

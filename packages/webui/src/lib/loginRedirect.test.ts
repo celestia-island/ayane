@@ -29,6 +29,17 @@ describe("loginRedirect — the guard's answer for an anonymous visitor", () => 
     });
   });
 
+  it("keeps BOTH the query and the hash — the hash half has no server-side pin", () => {
+    // The Rust test pins `safe_return_to("/inbox?box=Sent")`: the query
+    // half only. The hash survives here or nowhere — the whole address
+    // always travels, `#msg-7` included.
+    // MUT:drop-query
+    expect(loginRedirect("/inbox?box=Sent#msg-7")).toEqual({
+      path: "/login",
+      query: { returnTo: "/inbox?box=Sent#msg-7" },
+    });
+  });
+
   it("names the bare sign-in page when the address is the sign-in page itself", () => {
     // A carried `/login` would land the hand-off on the sign-in page again,
     // now signed in, with nowhere left to go: the sign-in page never names
