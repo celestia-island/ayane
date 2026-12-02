@@ -470,7 +470,6 @@ where
 /// `GET /api/auth/login-methods` serves.
 fn login_policy(app: &AppState) -> Value {
     let mut policy = app.auth.catalog.login_policy();
-    crate::passkey::with_passkey_entry(app, &mut policy);
     serde_json::to_value(policy).unwrap_or(Value::Null)
 }
 

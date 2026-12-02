@@ -306,9 +306,6 @@ const en: Table = {
   "login.provider.google": "Google",
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
-  "login.passkey": "Use a passkey",
-  "login.passkeyFailed": "The passkey ceremony failed",
-  "login.passkeyWelcome": "Signed in with your passkey",
   "login.unlock.title": "Unlock your mailbox",
   "login.unlock.subtitle": "{name}: enter your mailbox password once to read your mail.",
   "login.error.denied": "The sign-in was cancelled at the provider.",
@@ -647,9 +644,6 @@ const zhHans: Table = {
   "login.provider.google": "Google",
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
-  "login.passkey": "使用通行密钥登录",
-  "login.passkeyFailed": "通行密钥验证失败",
-  "login.passkeyWelcome": "已用通行密钥登录",
   "login.unlock.title": "解锁邮箱",
   "login.unlock.subtitle": "{name}：输入一次邮箱密码即可读取邮件。",
   "login.error.denied": "登录已在提供方处取消。",
@@ -988,9 +982,6 @@ const zhHant: Table = {
   "login.provider.google": "Google",
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
-  "login.passkey": "使用通行金鑰登入",
-  "login.passkeyFailed": "通行金鑰驗證失敗",
-  "login.passkeyWelcome": "已用通行金鑰登入",
   "login.unlock.title": "解鎖信箱",
   "login.unlock.subtitle": "{name}：輸入一次信箱密碼即可讀取郵件。",
   "login.error.denied": "登入已在提供者處取消。",
@@ -1329,9 +1320,6 @@ const ja: Table = {
   "login.provider.google": "Google",
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
-  "login.passkey": "パスキーでサインイン",
-  "login.passkeyFailed": "パスキー認証に失敗しました",
-  "login.passkeyWelcome": "パスキーでサインインしました",
   "login.unlock.title": "メールボックスのロックを解除",
   "login.unlock.subtitle": "{name}：メールボックスのパスワードを一度入力するとメールを読めます。",
   "login.error.denied": "プロバイダー側でサインインがキャンセルされました。",
@@ -1670,9 +1658,6 @@ const ko: Table = {
   "login.provider.google": "Google",
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
-  "login.passkey": "패스키로 로그인",
-  "login.passkeyFailed": "패스키 인증에 실패했어요",
-  "login.passkeyWelcome": "패스키로 로그인했어요",
   "login.unlock.title": "메일함 잠금 해제",
   "login.unlock.subtitle": "{name}: 메일함 비밀번호를 한 번 입력하면 메일을 읽을 수 있습니다.",
   "login.error.denied": "제공업체에서 로그인이 취소되었습니다.",
@@ -2011,9 +1996,6 @@ const de: Table = {
   "login.provider.google": "Google",
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
-  "login.passkey": "Mit Passkey anmelden",
-  "login.passkeyFailed": "Die Passkey-Anmeldung ist fehlgeschlagen",
-  "login.passkeyWelcome": "Mit Passkey angemeldet",
   "login.unlock.title": "Postfach entsperren",
   "login.unlock.subtitle": "{name}: Gib einmal das Postfach-Passwort ein, um deine Mails zu lesen.",
   "login.error.denied": "Die Anmeldung wurde beim Anbieter abgebrochen.",
@@ -2352,9 +2334,6 @@ const fr: Table = {
   "login.provider.google": "Google",
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
-  "login.passkey": "Se connecter avec une passkey",
-  "login.passkeyFailed": "La vérification de la passkey a échoué",
-  "login.passkeyWelcome": "Connecté avec votre passkey",
   "login.unlock.title": "Déverrouiller votre boîte",
   "login.unlock.subtitle": "{name} : saisissez une fois le mot de passe de votre boîte pour lire vos messages.",
   "login.error.denied": "La connexion a été annulée chez le fournisseur.",
@@ -2693,9 +2672,6 @@ const es: Table = {
   "login.provider.google": "Google",
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
-  "login.passkey": "Iniciar sesión con passkey",
-  "login.passkeyFailed": "La verificación de la passkey falló",
-  "login.passkeyWelcome": "Sesión iniciada con tu passkey",
   "login.unlock.title": "Desbloquear tu buzón",
   "login.unlock.subtitle": "{name}: introduce una vez la contraseña del buzón para leer tu correo.",
   "login.error.denied": "El inicio de sesión se canceló en el proveedor.",
@@ -3034,9 +3010,6 @@ const ru: Table = {
   "login.provider.google": "Google",
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
-  "login.passkey": "Войти с пассключом",
-  "login.passkeyFailed": "Не удалось подтвердить пассключ",
-  "login.passkeyWelcome": "Вход выполнен пассключом",
   "login.unlock.title": "Разблокировать ящик",
   "login.unlock.subtitle": "{name}: один раз введите пароль ящика, чтобы читать почту.",
   "login.error.denied": "Вход был отменён у провайдера.",
