@@ -14,7 +14,20 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const source = readFileSync(join(here, "TrafficGlobe.tsx"), "utf-8");
+const raw = readFileSync(join(here, "TrafficGlobe.tsx"), "utf-8");
+
+/** The source with every comment removed.
+ *
+ *  Every assertion here is a structural claim about CODE, so the text has
+ *  to be comment-free first: an anchored regex still accepted a block
+ *  comment carrying the shape (review round R3 demonstrated it end to
+ *  end), and a count satisfied by prose is not a pin at all. Stripping
+ *  once, at module scope, is what makes the three assertions read code. */
+const source = raw
+  .replace(/\/\*[\s\S]*?\*\//g, "")
+  .split("\n")
+  .filter((line) => !line.trim().startsWith("//"))
+  .join("\n");
 
 describe("TrafficGlobe's unanchored-region contract", () => {
   it("renders the unanchored regions in the fallback list (F16)", () => {
@@ -41,19 +54,11 @@ describe("TrafficGlobe's unanchored-region contract", () => {
     expect(source).toMatch(guarded);
   });
 
-  it("renders the tags from one map per surface, in code (not comments)", () => {
-    // A third render site is the regression this class produces. Comment
-    // lines are stripped first so a prose mention cannot satisfy the
-    // count, and the fallback's own tag map is asserted separately below.
-    const code = source
-      .split("\n")
-      .filter((line) => !line.trim().startsWith("//") && !line.trim().startsWith("*"))
-      .join("\n");
-    const unanchoredMaps = code.split("props.unanchored.map(").length - 1;
-    expect(unanchoredMaps).toBe(2);
-    // Both surfaces build their rows from a tags map: counting (rather
-    // than a `toContain`) means deleting either one reds, which a
-    // toContain did not (the canvas path satisfied it alone).
-    expect(code.split("region.segments.map(").length - 1).toBe(2);
+  it("renders the tags from exactly two maps per surface, in code (not comments)", () => {
+    // A third render site is the regression this class produces, and
+    // deleting either surface's tag map is the other. Both counts read
+    // the comment-stripped source, so prose cannot satisfy them.
+    expect(source.split("props.unanchored.map(").length - 1).toBe(2);
+    expect(source.split("region.segments.map(").length - 1).toBe(2);
   });
 });
