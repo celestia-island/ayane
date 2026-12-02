@@ -242,10 +242,22 @@ export function chartBars(
 }
 
 /** The bar label: minute steps read HH:MM, hour steps read HH:00 — UTC,
- *  the clock the server's buckets live on. */
-export function barLabel(stepStart: number, stepSeconds: number): string {
+ *  the clock the server's buckets live on.
+ *
+ *  A step that falls on a DIFFERENT calendar day than `dayOf` carries the
+ *  day as a prefix (`14 09:00`): the 24-hour window always spans two
+ *  dates, so a bare `HH:00` would name two bars identically — and the hot
+ *  bar is remembered by its label (registered review note F20). The
+ *  prefix appears only where it disambiguates, so the other windows keep
+ *  their short labels. */
+export function barLabel(stepStart: number, stepSeconds: number, dayOf = stepStart): string {
   const d = new Date(stepStart * 1000);
-  return stepSeconds >= 3600
+  const hhmm = stepSeconds >= 3600
     ? `${pad2(d.getUTCHours())}:00`
     : `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+  const anchor = new Date(dayOf * 1000);
+  if (d.getUTCDate() === anchor.getUTCDate() && d.getUTCMonth() === anchor.getUTCMonth()) {
+    return hhmm;
+  }
+  return `${d.getUTCDate()} ${hhmm}`;
 }

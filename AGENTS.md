@@ -27,7 +27,11 @@
 ## 门禁
 
 `just gate` = `cargo fmt --check` → `cargo clippy --workspace --all-targets -- -D warnings` →
-`cargo test --workspace` → `cargo deny check licenses bans sources`。
+`cargo test --workspace` → `cargo deny check licenses bans sources` → `just web`。
+
+`just web` = `pnpm --dir packages/webui typecheck` → `pnpm --dir packages/webui test`（vitest +
+happy-dom；2026-12-02 起 webui 有测试车道，此前该包没有任何可执行 pin）。该腿需要
+`packages/webui/node_modules`（pnpm 会按需自动安装，离线不可用）。
 
 CI 不在 PR 上跑（工作区口径）：`ci.yml` 仅 `workflow_dispatch`；`depspec-lint` / `family-versions` /
 `verify-versions` 只在 `master` 推送时跑。
