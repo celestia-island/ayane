@@ -39,6 +39,7 @@ import {
 import { onSessionRequired, rpc, sessionToken, setSessionToken, type ConnectionState } from "../lib/rpc";
 import { MODULE_PAGES, modulePageOf, modulesOf, moduleOf } from "../lib/modules";
 import { inboxUnread } from "../lib/mailbox";
+import { unlockRedirect } from "../lib/loginRedirect";
 import {
   currentIdentity,
   identityList,
@@ -407,9 +408,11 @@ export default defineComponent({
           // cannot read mail until the verify card proves it once (the
           // token stays; only the page changes). It goes there on this
           // very mount — the content below is still withheld, and stays
-          // so: `sessionKnown` is never set for a locked session.
+          // so: `sessionKnown` is never set for a locked session. The
+          // page it leaves is carried back: the unlock is a detour, and
+          // the landing returns to the address that was asked for.
           if (who.needs_mailbox_password) {
-            void router.replace("/login?unlock=1");
+            void router.replace(unlockRedirect(route.fullPath));
             return;
           }
           sessionKnown.value = true;

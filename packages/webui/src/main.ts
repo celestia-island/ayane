@@ -14,6 +14,7 @@ import {
 } from "@celestia-island/hikari";
 
 import { locale as appLocale } from "./lib/i18n";
+import { loginRedirect } from "./lib/loginRedirect";
 
 import App from "./App.vue";
 
@@ -158,8 +159,12 @@ router.beforeEach((to) => {
       };
     }
   }
+  // The sign-in carries the address the visitor asked for (query and hash
+  // included), so the hand-off brings them back to it instead of the
+  // inbox. Guards run on the location AFTER record redirects, so a bare
+  // `/net-traffic` is already `/net-traffic/dashboard` here.
   if (to.path !== "/login" && !localStorage.getItem("ayane.session")) {
-    return "/login";
+    return loginRedirect(to.fullPath);
   }
 });
 

@@ -36,6 +36,7 @@ import { oauthErrorKey, t } from "../lib/i18n";
 import { rpc } from "../lib/rpc";
 import { toastError, toastSuccess, toastWarning } from "../lib/toast";
 import { usePageCreateAction } from "../lib/pageChrome";
+import { unlockRedirect } from "../lib/loginRedirect";
 
 /**
  * The account page — identity, security and linked sign-ins in one
@@ -482,13 +483,15 @@ onMounted(async () => {
     />
     <!-- A provider-minted session owes the mailbox password: the second
          factor for the account's ways in. The shell sends such a session
-         to the verify card; the actions are disabled here regardless. -->
+         to the verify card; the actions are disabled here regardless. The
+         button carries this page's address along, so the unlock lands
+         back here instead of on the inbox. -->
     <div
       v-if="locked === true"
       class="ay-card-col ay-account-band ay-account-locked"
     >
       <HkAlert variant="warning" :message="t('account.linked.locked')" />
-      <HkButton size="sm" variant="secondary" @click="router.push('/login?unlock=1')">
+      <HkButton size="sm" variant="secondary" @click="router.push(unlockRedirect(route.fullPath))">
         {{ t("login.unlock.title") }}
       </HkButton>
     </div>
