@@ -166,7 +166,7 @@ const channels = computed<HkLoginChannel[]>(() => {
   const plan = hkLoginPlanFromDiscovery(policy.value ?? LOCAL_POLICY, {
     credentialsKey: "credentials",
   });
-  // 2026-12-01 user ruling: the login page offers TWO credentials — the
+  // 2026-12-02 user ruling: the login page offers TWO credentials — the
   // mailbox and Celestia ID. The passkey sign-in is a capability of
   // enrolled accounts (the account page enrolls; the RPC stays), not a
   // third peer lane on this page.
@@ -190,11 +190,11 @@ const channels = computed<HkLoginChannel[]>(() => {
     passwordField: false,
   };
 
-  // One tab per provider: the peer keeps its named tab, the rest get the
-  // row copy on the card button and the app's tab word (or the neutral
-  // one) on the segment. No href — the target needs a server ticket, so
-  // the click starts the sign-in and navigates. No icon — the wire
-  // carries an icon URL, and the row renders vnodes, not strings.
+  // One tab per provider: the peer keeps its named tab (branded with the
+  // family IdP's mark), the rest get the row copy on the card button and
+  // the app's tab word (or the neutral one) on the segment. No href — the
+  // target needs a server ticket, so the click starts the sign-in and
+  // navigates.
   const list: HkLoginChannel[] = [mailbox];
   if (peer !== undefined) {
     list.push({

@@ -7,8 +7,11 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use axum::body::{to_bytes, Body};
+use axum::http::{Request, StatusCode};
 use axum::Router;
 use serde_json::{json, Value};
+use tower::ServiceExt;
 
 use ayane::state::AppState;
 use ayane::transport::RpcSurface;
@@ -1803,4 +1806,59 @@ async fn the_account_and_domain_windows_refuse_a_non_admin() {
             "{method} must refuse at the GATE (before any write or apply): {reply}"
         );
     }
+}
+
+// ── the login-policy contract (2026-12-02 ruling) ────────────────────────
+//
+// The sign-in page offers exactly TWO credentials — the mailbox and
+// Celestia ID. The discovery document therefore carries NO passkey
+// descriptor, EVEN WHEN the deployment has a relying-party configuration
+// (an enrolled account's passkey still signs in through the ceremony
+// RPCs; it is just not a login lane the sign-in page offers). This is the
+// executable pin for that ruling: a reversal that re-adds the descriptor
+// turns this red.
+
+#[tokio::test]
+async fn the_discovery_never_advertises_a_passkey_lane() {
+    // The RP id IS configured (the ceremony works) — and still the sign-in
+    // page's discovery carries no passkey lane (the 2026-12-02 ruling).
+    let (surface, _root) = seeded_surface("policy-no-passkey", demo_accounts(), true).await;
+    let reply = call(
+        &surface,
+        rpc_request("session.loginPolicy", json!({}), json!(1)),
+    )
+    .await;
+    let policy = &reply["result"];
+    assert_eq!(policy["password"], json!(true), "{reply}");
+    let methods = policy["methods"].as_array().expect("methods list");
+    for method in methods {
+        let kind = method["kind"].as_str().expect("method kind");
+        assert_ne!(
+            kind, "passkey",
+            "the discovery must not advertise a passkey lane: {reply}"
+        );
+    }
+    // The HTTP face serves the same document (one contract, two faces) —
+    // same shape, same absence.
+    let router = ayane::api::full_router(surface.clone());
+    let response = router
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .uri("/api/auth/login-methods")
+                .body(axum::body::Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let http: Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(http, *policy, "the two surfaces must agree: {http}");
+    assert!(
+        http.to_string().contains("passkey") == false,
+        "no passkey lane anywhere in the document: {http}"
+    );
 }

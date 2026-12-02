@@ -469,7 +469,7 @@ where
 /// `session.loginPolicy` — the discovery document, the same value
 /// `GET /api/auth/login-methods` serves.
 fn login_policy(app: &AppState) -> Value {
-    let mut policy = app.auth.catalog.login_policy();
+    let policy = app.auth.catalog.login_policy();
     serde_json::to_value(policy).unwrap_or(Value::Null)
 }
 

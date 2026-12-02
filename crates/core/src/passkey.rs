@@ -25,7 +25,7 @@
 //! `AYANE_WEBAUTHN_ORIGINS`). Unset ⇒ every passkey RPC
 //! answers `Passkey.NotConfigured`.
 //!
-//! 2026-12-01 user ruling: the sign-in page offers exactly TWO credentials
+//! 2026-12-02 user ruling: the sign-in page offers exactly TWO credentials
 //! (the mailbox and Celestia ID), so the login-policy discovery document no
 //! longer carries a passkey descriptor — an enrolled account's passkey
 //! remains a real sign-in through this module's RPC surface, but it is not
@@ -48,7 +48,6 @@ pub const ERR_INVALID: &str = "Passkey.Invalid";
 
 /// The ceremony configuration, `None` when this deployment offers no
 /// passkeys at all.
-
 fn ceremony_config(app: &AppState) -> Option<(String, Vec<String>)> {
     let rp_id = app.config.webauthn_rp_id.clone()?;
     let mut origins = if app.config.webauthn_origins.is_empty() {

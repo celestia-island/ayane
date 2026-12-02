@@ -1442,7 +1442,7 @@ pub fn router() -> Router<AppState> {
 
 /// `GET /api/auth/login-methods` — the discovery document.
 async fn login_methods(State(app): State<AppState>) -> Json<LoginPolicy> {
-    let mut policy = app.auth.catalog.login_policy();
+    let policy = app.auth.catalog.login_policy();
     Json(policy)
 }
 
