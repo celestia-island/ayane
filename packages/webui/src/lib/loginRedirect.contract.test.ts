@@ -90,8 +90,11 @@ const NODE = { INTERPOLATION: 5, DIRECTIVE: 7 } as const;
 /**
  * The shape of a template AST node the walk reads. Every node carries
  * `loc.source` — the exact text it was parsed from — which is what the
- * walk hands the script stripper: a directive's `exp` may be a compound
- * node (`v-for="item in list"`) with no `content` string of its own.
+ * walk hands the script stripper, so the count reads the file text
+ * verbatim. (`exp.content` would behave the same for the directives in
+ * this repo: on this Vue the parser yields a simple expression node for
+ * every directive, `v-for` included; a compound node appears only in
+ * transforms.)
  */
 interface AstNode {
   type: number;
@@ -216,6 +219,16 @@ describe("the stripper: only code survives", () => {
     expect(count('const s = "unlockRedirect(route.fullPath)";')).toBe(0);
     expect(count("const s = `unlockRedirect(route.fullPath)`;")).toBe(0);
     expect(count("const s = `${unlockRedirect(route.fullPath)}`;")).toBe(1);
+  });
+
+  it("blanks a string literal and a trailing comment on the SAME statement, in any visit order", () => {
+    // The ranges are merged assuming start order. Visited out of order,
+    // the trailing comment's range would swallow the literal's without
+    // moving its start, and the literal would count.
+    // MUT:unsorted-ranges
+    const both = 'const s = "unlockRedirect(route.fullPath)"; // unlockRedirect(route.fullPath)';
+    expect(count(both)).toBe(0);
+    expect(count(`${both}\nrouter.push(unlockRedirect(route.fullPath));`)).toBe(1);
   });
 
   it("does not count a call spelled inside a regex literal", () => {
