@@ -391,7 +391,11 @@ export default defineComponent({
               }}
             </HkBoard3D>
           </div>
-          {props.unanchored.length > 0 && (
+          {/* The strip is the CANVAS-mode companion: when the board fell
+              back to its list, that list already carries the unanchored
+              regions (registered review note F19 — the two rendered the
+              same tags twice in the degraded state). */}
+          {props.unanchored.length > 0 && !webglFailed.value && (
             <div class="ay-globe-unanchored">
               {props.unanchored.map((region) => (
                 <span

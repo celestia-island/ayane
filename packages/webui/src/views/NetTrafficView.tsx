@@ -149,7 +149,9 @@ export default defineComponent({
         report.value.series,
         window,
         anchor,
-        (step, stepSeconds) => barLabel(step, stepSeconds),
+        // The anchor is the newest bar's day: a step on an earlier date
+        // carries the day prefix so two bars never share a label (F20).
+        (step, stepSeconds) => barLabel(step, stepSeconds, anchor),
         (label, connects) =>
           `${label} — ${t("net.dash.tag.connects", { n: connects.toLocaleString() })}`,
       );

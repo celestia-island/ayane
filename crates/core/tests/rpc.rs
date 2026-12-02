@@ -1847,27 +1847,6 @@ async fn the_discovery_names_celestia_and_never_a_passkey_lane() {
         _ => None,
     })
     .expect("catalog");
-    struct NeverFetch;
-
-    // The trait's own #[async_trait] attribute carries over: implementing
-    // without it would need the exact desugared signature. Mirror the
-    // federated fixture's attribute usage via the full path.
-    #[async_trait::async_trait]
-    impl kirino::auth::passport::oauth::HttpFetcher for NeverFetch {
-        async fn post_form(
-            &self,
-            _url: &url::Url,
-            _params: &[(&str, &str)],
-        ) -> anyhow::Result<Value> {
-            Err(anyhow::anyhow!("the policy probe never fetches"))
-        }
-        async fn post_json(&self, _url: &url::Url, _body: &Value) -> anyhow::Result<Value> {
-            Err(anyhow::anyhow!("the policy probe never fetches"))
-        }
-        async fn get_bearer(&self, _url: &url::Url, _access_token: &str) -> anyhow::Result<Value> {
-            Err(anyhow::anyhow!("the policy probe never fetches"))
-        }
-    }
     let config = ayane::config::Config {
         webauthn_rp_id: Some(RP_ID.to_owned()),
         webauthn_origins: vec![ORIGIN.to_owned()],
@@ -1884,9 +1863,11 @@ async fn the_discovery_names_celestia_and_never_a_passkey_lane() {
         store: store.clone(),
         driver: Arc::new(QuietDriver),
         config: Arc::new(config),
+        // The crate's own inert fetcher: a sign-in that never leaves the
+        // process (the probe asks discovery, not a provider).
         auth: Arc::new(ayane::auth::AuthState::new(
             catalog,
-            Arc::new(NeverFetch) as Arc<dyn kirino::auth::passport::oauth::HttpFetcher>,
+            Arc::new(ayane::auth::NoFetcher),
         )),
         mail_health: None,
         pending_totp: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),

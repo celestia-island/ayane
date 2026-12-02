@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
-    "typecheck": "vue-tsc --noEmit"
+    "typecheck": "vue-tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@celestia-island/hikari": "^0.55",
@@ -20,9 +21,11 @@
     "@types/three": "^0.185",
     "@vitejs/plugin-vue": "^6",
     "@vitejs/plugin-vue-jsx": "^5",
+    "happy-dom": "^20",
     "sass": "^1",
     "typescript": "^5",
     "vite": "^8",
+    "vitest": "^5",
     "vue-tsc": "^3"
   }
 }

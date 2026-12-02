@@ -27,8 +27,16 @@ fmt-write:
 licenses:
     cargo deny check licenses bans sources
 
+# The webui's own lane: type-check, then the unit tests that pin the pure
+# modules and the surfaces happy-dom can reach. A package with no runner had
+# NO executable pin at all (registered as F18; a guard could be deleted with
+# every Rust leg still green).
+web:
+    pnpm --dir packages/webui typecheck
+    pnpm --dir packages/webui test
+
 # One-shot gate.
-gate: fmt lint test licenses
+gate: fmt lint test licenses web
 
 # ── deployment artifact ────────────────────────────────────────────────────
 
