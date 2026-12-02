@@ -36,6 +36,7 @@ import { oauthErrorKey, t } from "../lib/i18n";
 import { rpc } from "../lib/rpc";
 import { toastError, toastSuccess, toastWarning } from "../lib/toast";
 import { usePageCreateAction } from "../lib/pageChrome";
+import { unlockRedirect } from "../lib/loginRedirect";
 
 /**
  * The account page — identity, security and linked sign-ins in one
@@ -108,6 +109,12 @@ async function onAvatarFile(e: Event): Promise<void> {
   } finally {
     avatarBusy.value = false;
   }
+}
+
+/** A locked session's one way forward: the verify card on the sign-in
+ *  page, with this page carried back so the unlock lands here again. */
+function openUnlockCard(): void {
+  void router.push(unlockRedirect(route.fullPath));
 }
 
 /* ── the password ─────────────────────────────────────────────────── */
@@ -488,7 +495,7 @@ onMounted(async () => {
       class="ay-card-col ay-account-band ay-account-locked"
     >
       <HkAlert variant="warning" :message="t('account.linked.locked')" />
-      <HkButton size="sm" variant="secondary" @click="router.push('/login?unlock=1')">
+      <HkButton size="sm" variant="secondary" @click="openUnlockCard">
         {{ t("login.unlock.title") }}
       </HkButton>
     </div>
