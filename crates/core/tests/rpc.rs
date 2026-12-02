@@ -56,6 +56,25 @@ async fn seeded_surface(
     accounts: Vec<ayane_proto::Account>,
     webauthn: bool,
 ) -> (RpcSurface, PathBuf) {
+    // The default posture: no provider catalog (`AuthState::local`). The
+    // sign-in surfaces that need REAL provider entries go through the
+    // catalog-taking variant below instead of hand-building a surface.
+    seeded_surface_with_catalog(tag, accounts, webauthn, None).await
+}
+
+/// [`seeded_surface`], plus the provider catalog the deployment would read
+/// from its environment. `None` keeps the local (provider-less) posture.
+///
+/// Extracted for the login-policy pin (2026-12-02 review): that test used
+/// to inline the whole seed + config + `AppState` + `RpcSurface` block just
+/// to hand `AuthState` a catalog, which duplicated this function's setup and
+/// drifted from it the moment either changed.
+async fn seeded_surface_with_catalog(
+    tag: &str,
+    accounts: Vec<ayane_proto::Account>,
+    webauthn: bool,
+    catalog: Option<ayane::auth::ProviderCatalog>,
+) -> (RpcSurface, PathBuf) {
     let root = temp_dir(tag);
     let store = RedbStateStore::open(root.join("store.redb")).expect("store");
     let mut hashes = std::collections::HashMap::new();
@@ -116,7 +135,12 @@ async fn seeded_surface(
             root.join("docker-compose.yml"),
         )),
         config: Arc::new(config),
-        auth: Arc::new(ayane::auth::AuthState::local()),
+        // The crate's own inert fetcher: discovery never leaves the
+        // process (a provider sign-in would, and these tests do not).
+        auth: Arc::new(match catalog {
+            None => ayane::auth::AuthState::local(),
+            Some(catalog) => ayane::auth::AuthState::new(catalog, Arc::new(ayane::auth::NoFetcher)),
+        }),
         mail_health: None,
         pending_totp: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
     };
@@ -125,6 +149,18 @@ async fn seeded_surface(
         sessions: Arc::new(ayane::session::SessionStore::new()),
     };
     (surface, root)
+}
+
+/// A catalog carrying the family IdP alone — the production shape the
+/// login page serves (Celestia ID is the one provider lane).
+fn celestia_catalog() -> ayane::auth::ProviderCatalog {
+    ayane::auth::ProviderCatalog::from_env_with(|name| match name {
+        ayane::auth::CELESTIA_CLIENT_ID_ENV => Some("cid-celestia".to_owned()),
+        ayane::auth::CELESTIA_CLIENT_SECRET_ENV => Some("secret-celestia".to_owned()),
+        ayane::auth::PUBLIC_BASE_URL_ENV => Some("https://mail.example.test".to_owned()),
+        _ => None,
+    })
+    .expect("catalog")
 }
 
 async fn call(surface: &RpcSurface, request: Value) -> Value {
@@ -1824,58 +1860,13 @@ async fn the_discovery_names_celestia_and_never_a_passkey_lane() {
     // empty-catalog early return cannot shadow this pin) and a relying
     // party configured (the ceremony genuinely works). The 2026-12-02
     // ruling: methods name celestia and NEVER passkey — on both faces.
-    let root = temp_dir("policy-two-lanes");
-    let store = Arc::new(RedbStateStore::open(root.join("store.redb")).expect("store"));
-    let mut hashes = std::collections::HashMap::new();
-    for account in demo_accounts() {
-        hashes.insert(
-            account.address.to_string(),
-            password::hash_password(PASSWORD).expect("hash"),
-        );
-    }
-    store
-        .save(&StoredState {
-            desired: ayane_proto::DesiredState::default(),
-            password_hashes: hashes,
-            external_identities: Vec::new(),
-        })
-        .expect("seed");
-    let catalog = ayane::auth::ProviderCatalog::from_env_with(|name| match name {
-        ayane::auth::CELESTIA_CLIENT_ID_ENV => Some("cid-celestia".to_owned()),
-        ayane::auth::CELESTIA_CLIENT_SECRET_ENV => Some("secret-celestia".to_owned()),
-        ayane::auth::PUBLIC_BASE_URL_ENV => Some("https://mail.example.test".to_owned()),
-        _ => None,
-    })
-    .expect("catalog");
-    let config = ayane::config::Config {
-        webauthn_rp_id: Some(RP_ID.to_owned()),
-        webauthn_origins: vec![ORIGIN.to_owned()],
-        webauthn_rp_name: None,
-        listen: "127.0.0.1:3023".parse().expect("listen"),
-        log_filter: String::new(),
-        state_dir: root.join("state"),
-        admin_token: Some(ADMIN.to_owned()),
-        compose_file: root.join("docker-compose.yml"),
-        cert_file: None,
-        mail: ayane::config::MailConfig::default(),
-    };
-    let app = AppState {
-        store: store.clone(),
-        driver: Arc::new(QuietDriver),
-        config: Arc::new(config),
-        // The crate's own inert fetcher: a sign-in that never leaves the
-        // process (the probe asks discovery, not a provider).
-        auth: Arc::new(ayane::auth::AuthState::new(
-            catalog,
-            Arc::new(ayane::auth::NoFetcher),
-        )),
-        mail_health: None,
-        pending_totp: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-    };
-    let surface = RpcSurface {
-        app: app.clone(),
-        sessions: Arc::new(ayane::session::SessionStore::new()),
-    };
+    let (surface, _root) = seeded_surface_with_catalog(
+        "policy-two-lanes",
+        demo_accounts(),
+        true,
+        Some(celestia_catalog()),
+    )
+    .await;
 
     let reply = call(
         &surface,
@@ -1911,21 +1902,4 @@ async fn the_discovery_names_celestia_and_never_a_passkey_lane() {
         !http.to_string().contains("passkey"),
         "no passkey lane anywhere in the document: {http}"
     );
-}
-
-/// The policy probe's driver: a reload that never happens (the pin writes
-/// state and answers discovery; nothing renders or reloads).
-struct QuietDriver;
-
-impl ayane::driver::EngineDriver for QuietDriver {
-    fn reload(&self) -> Result<Vec<ayane::driver::ServiceReload>, String> {
-        Ok(vec![])
-    }
-
-    fn traffic_snapshot(
-        &self,
-        _since: &str,
-    ) -> Result<ayane_smtpd::metrics::TrafficSnapshot, String> {
-        Ok(Default::default())
-    }
 }
