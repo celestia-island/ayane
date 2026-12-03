@@ -6,7 +6,7 @@ import {
   HkAlert,
   HkAuthHandoff,
   HkButton,
-  HkCard,
+  HkAuthCard,
   HkLoginFlow,
   hkIsSameOriginPath,
   hkLoginPlanFromDiscovery,
@@ -129,6 +129,10 @@ const providerReturnTo = ref("");
  * the session. Nothing is created here — the mailbox already exists.
  */
 const claimCode = ref("");
+/** The matched mailbox split for the form: the LOCAL part is editable
+ *  (2026-12-03 ruling), the domain is the server's and shows read-only. */
+const claimLocal = ref("");
+const claimDomain = ref("");
 const claimAddress = ref("");
 const claimName = ref("");
 const claimPending = ref(false);
@@ -151,6 +155,9 @@ onMounted(async () => {
   // card always rendered an empty mailbox).
   const address = String(route.query.address ?? "");
   const name = String(route.query.name ?? "");
+  const at = address.indexOf("@");
+  const claimLocalPart = at > 0 ? address.slice(0, at) : "";
+  const claimDomainPart = at > 0 ? address.slice(at) : "";
   if (code || reason || claimToken || unlock !== undefined) {
     // Strip the query after reading it: a handoff code must not survive a
     // refresh, and a failure must not loop.
@@ -165,6 +172,8 @@ onMounted(async () => {
     // The registration form: the address is the one the server matched, so
     // the visitor confirms rather than types it.
     claimCode.value = claimToken;
+    claimLocal.value = claimLocalPart;
+    claimDomain.value = claimDomainPart;
     claimAddress.value = address;
     claimName.value = name;
     phase.value = "claim";
@@ -324,6 +333,11 @@ async function claim(code: string): Promise<void> {
   }
 }
 
+/** The local part as the callback matched it (the "no edit" baseline). */
+function claimLocalPart0(): string {
+  return claimAddress.value.slice(0, claimAddress.value.indexOf("@"));
+}
+
 /**
  * The registration form's submit: link the identity that just signed in to
  * the pre-created mailbox and mint the session in the same call. A failure
@@ -343,6 +357,9 @@ async function submitClaim(): Promise<void> {
       return_to: string | null;
     }>("session.claimMailbox", {
       code: claimCode.value,
+      // An edited local part is the registration form's point: the server
+      // claims that mailbox, or provisions it when it does not exist.
+      local_part: claimLocal.value.trim() === claimLocalPart0() ? undefined : claimLocal.value.trim(),
       display_name: claimName.value.trim() || undefined,
     });
     setSessionToken(result.token);
@@ -519,13 +536,26 @@ function onHandoffBack(): void {
       :logo-src="logoUrl"
       @back="onHandoffBack"
     />
-    <HkCard v-else-if="phase === 'claim'" class="claim-card">
-      <form class="claim-form" @submit.prevent="submitClaim">
-        <h1 class="claim-title">{{ t("claim.title") }}</h1>
-        <p class="claim-desc">{{ t("claim.desc") }}</p>
+    <HkAuthCard
+      v-else-if="phase === 'claim'"
+      :title="t('claim.title')"
+      :subtitle="t('claim.desc')"
+      :logo-src="logoUrl"
+    >
+      <form class="s-auth-form" @submit.prevent="submitClaim">
         <label class="claim-field">
           <span>{{ t("claim.addressLabel") }}</span>
-          <input :value="claimAddress" type="email" readonly autocomplete="username" />
+          <span class="claim-mailbox">
+            <input
+              v-model="claimLocal"
+              type="text"
+              maxlength="64"
+              autocomplete="username"
+              spellcheck="false"
+              required
+            />
+            <span class="claim-domain">{{ claimDomain }}</span>
+          </span>
         </label>
         <label class="claim-field">
           <span>{{ t("claim.nameLabel") }}</span>
@@ -536,7 +566,7 @@ function onHandoffBack(): void {
           {{ claimPending ? t("claim.pending") : t("claim.submit") }}
         </HkButton>
       </form>
-    </HkCard>
+    </HkAuthCard>
     <HkLoginFlow
       v-else
       v-model="channel"

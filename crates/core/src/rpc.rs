@@ -24,6 +24,7 @@
 
 use serde_json::{json, Value};
 
+use ayane_proto::Address;
 use ayane_store::{password, totp, StoredState};
 
 use kirino::auth::identity::external::ExternalIdentityStore;
@@ -643,10 +644,63 @@ async fn claim_mailbox(
             "the sign-in claim is unknown, spent or expired",
         )
     })?;
-    // The mailbox must still exist and must STILL be unlinked: the
-    // administrator may have removed it, or the identity got linked from
-    // an authenticated session in the meantime, between the callback and
-    // this submit. Either way the claim is stale.
+    // The visitor may edit the mailbox's LOCAL part (2026-12-03 ruling):
+    // the claim matched a mailbox under the IdP handle, and the form lets
+    // them keep it or pick another name on the SAME hosted domain. The
+    // edited name either names an existing mailbox (claimed) or — if no
+    // such mailbox exists — is provisioned right here (JIT, the ruled
+    // "registration form"). The DOMAIN is never the visitor's to choose:
+    // it is always the matched claim's domain.
+    let local_part = params
+        .get("local_part")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    let target_address = match &local_part {
+        Some(local) => {
+            // MUT:claim-local-part-charset — an own-domain mailbox name is
+            // letters/digits/dot/dash/underscore, 1..=64 bytes (RFC 5321's
+            // local-part practical bound); anything else is a rejection,
+            // not a sanitization.
+            let ok = !local.is_empty()
+                && local.len() <= 64
+                && local
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+                && !local.starts_with('.')
+                && !local.ends_with('.')
+                && !local.contains("..");
+            if !ok {
+                return Err(AppError::new(
+                    "Session.ClaimInvalid",
+                    "the mailbox name may use letters, digits, dots, dashes and underscores",
+                ));
+            }
+            let domain = claim
+                .address
+                .as_str()
+                .split_once('@')
+                .map(|(_, domain)| domain.to_owned())
+                .ok_or_else(|| {
+                    AppError::new("Session.ClaimInvalid", "the claim's address is malformed")
+                })?;
+            format!("{local}@{domain}")
+        }
+        None => claim.address.as_str().to_owned(),
+    };
+    let target = Address::parse(&target_address).map_err(|_| {
+        AppError::new(
+            "Session.ClaimInvalid",
+            "the mailbox name is not a valid address",
+        )
+    })?;
+    // Two different "not found" meanings, kept apart:
+    // - The visitor did NOT edit the name and the matched mailbox is gone:
+    //   the administrator withdrew it. Refused — JIT must not resurrect a
+    //   mailbox someone deleted on purpose.
+    // - The visitor DID edit the name to something that does not exist:
+    //   that is the registration form doing its job (JIT below, same
+    //   hosted domain, no password, never an admin).
     let stored = app
         .store
         .load()
@@ -655,22 +709,85 @@ async fn claim_mailbox(
         .desired
         .accounts
         .iter()
-        .find(|row| row.address == claim.address)
-        .ok_or_else(|| AppError::new("Session.ClaimInvalid", "the mailbox no longer exists"))?
-        .clone();
-    let passwordless = stored.password_hash(&claim.address).is_none();
+        .find(|row| row.address == target);
+    if row.is_none() && local_part.is_none() {
+        return Err(AppError::new(
+            "Session.ClaimInvalid",
+            "the mailbox no longer exists",
+        ));
+    }
+    // MUT:claim-jit-bounded-domain — the provisioned address is the
+    // matched claim's DOMAIN with the visitor's local part; nothing else
+    // about it is theirs to choose.
+    let provision_address = row.is_none();
+    if provision_address {
+        tracing::info!(address = %target, "first sign-in provisioned a mailbox");
+    }
+    let row = row.cloned();
+    let passwordless = row
+        .as_ref()
+        .map(|row| stored.password_hash(&row.address).is_none())
+        .unwrap_or(true);
     let links = crate::auth::IdentityLinks::new(app.store.clone());
     // The link runs under the store's own lock: a second claim racing this
     // one finds the identity already linked and is refused by the store.
     // MUT:claim-link-refusal — a refusal from the store (the identity got
     // linked elsewhere between the callback and this submit) surfaces as
     // an error, never as a silent success with no link written.
-    links.link(&claim.identity, row.id).await.map_err(|e| {
-        AppError::new(
-            "Session.ClaimStale",
-            format!("the identity could not be linked: {e}"),
-        )
-    })?;
+    // JIT provisioning runs first, in one locked update: the account the
+    // link below will resolve MUST exist by the time that update runs.
+    // A claimed (existing) mailbox skips it. The provisioned shape is
+    // fixed: no password (federated sign-in is the only way in), no
+    // quota override, never an admin — everything else about the mailbox
+    // the visitor does not choose.
+    if provision_address {
+        let address = target.clone();
+        let name = display_name
+            .clone()
+            .unwrap_or_else(|| target.local().to_owned());
+        app.store
+            .update(&mut |state| {
+                if state
+                    .desired
+                    .accounts
+                    .iter()
+                    .any(|account| account.address == address)
+                {
+                    // Lost a race with a concurrent provisioning of the
+                    // same name: the link below resolves THIS account now.
+                    return Ok(());
+                }
+                state.desired.accounts.push(ayane_proto::Account {
+                    id: uuid::Uuid::new_v4(),
+                    address: address.clone(),
+                    display_name: name.clone(),
+                    quota_bytes: 0,
+                    totp: None,
+                    passkeys: Vec::new(),
+                    passkey_user_handle: None,
+                    admin: false,
+                });
+                Ok(())
+            })
+            .map_err(|e| AppError::new("Session.Store", format!("mailbox not provisioned: {e}")))?;
+    }
+    // The link resolves the address afresh (existing mailbox, or the one
+    // just provisioned).
+    let link_target = match row.as_ref() {
+        Some(row) => row.id,
+        None => links
+            .account_id_of(&target)
+            .map_err(|_| AppError::new("Session.ClaimInvalid", "the mailbox no longer exists"))?,
+    };
+    links
+        .link(&claim.identity, link_target)
+        .await
+        .map_err(|e| {
+            AppError::new(
+                "Session.ClaimStale",
+                format!("the identity could not be linked: {e}"),
+            )
+        })?;
     if let Some(ref name) = display_name {
         app.store
             .update(&mut |state| {
@@ -678,7 +795,7 @@ async fn claim_mailbox(
                     .desired
                     .accounts
                     .iter_mut()
-                    .find(|account| account.id == row.id)
+                    .find(|account| account.address == target)
                 {
                     account.display_name = name.clone();
                 }
@@ -688,10 +805,14 @@ async fn claim_mailbox(
     }
     let (token, session) = sessions
         .mint_provider(
-            claim.address.clone(),
-            display_name.unwrap_or_else(|| claim.display_name.clone()),
-            claim.admin,
-            stored.cached_credential(&claim.address),
+            target.clone(),
+            display_name.unwrap_or_else(|| {
+                row.as_ref()
+                    .map(|row| row.display_name.clone())
+                    .unwrap_or_else(|| target.local().to_owned())
+            }),
+            row.as_ref().map(|row| row.admin).unwrap_or(false),
+            stored.cached_credential(&target),
             passwordless,
         )
         .map_err(|_| AppError::new("Session.InvalidCredentials", "session could not be minted"))?;

@@ -77,12 +77,17 @@ describe("the first-sign-in registration form", () => {
     expect(template).toContain("submitClaim");
   });
 
-  it("shows the mailbox the server matched, and does not invent one", () => {
-    // The address is the pre-created mailbox the server matched: the form
-    // displays it read-only rather than asking the visitor to type it
-    // (typing it would be a self-service claim of any address).
-    expect(template).toContain(":value=\"claimAddress\"");
-    expect(template).toContain("readonly");
+  it("lets the visitor edit the mailbox NAME but never the domain", () => {
+    // 2026-12-03 ruling: the local part is editable (it can even name a
+    // mailbox that will then be provisioned), while the DOMAIN is the
+    // server's — matched, shown read-only beside the editable handle.
+    expect(template).toContain("v-model=\"claimLocal\"");
+    expect(template).toContain('class="claim-domain"');
+    expect(template).toContain("{{ claimDomain }}");
+    // The server re-derives the domain from the claim; the form sends
+    // only the local part.
+    expect(scriptCode).toContain("local_part: claimLocal.value.trim()");
+    expect(scriptCode.includes("domain:")).toBe(false);
   });
 
   it("gates the credentials card on the server's password flag", () => {

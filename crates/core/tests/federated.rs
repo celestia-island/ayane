@@ -3191,3 +3191,127 @@ async fn claiming_a_passworded_mailbox_starts_locked() {
     .await;
     assert!(mail["error"].is_null(), "{mail}");
 }
+
+// ── The editable local part (2026-12-03 ruling) ─────────────────────────
+
+#[tokio::test]
+async fn the_local_part_is_editable_and_provisions_a_new_mailbox() {
+    // The ruling: the form's mailbox NAME is the visitor's to edit. The
+    // claim matched `langyo@…` under the IdP handle; the visitor submits
+    // `langyo-mail@…` — a mailbox that does not exist — and it is
+    // provisioned right there (same hosted domain, no password, never an
+    // admin), then linked and signed in.
+    let fx = fixture("claim-edit");
+    seed_precreated(&fx, "langyo@acgsyzx.me", "Langyo", true);
+    *fx.http.username.lock().expect("username mutex") = "langyo".to_owned();
+    fx.http.subject.store(UNLINKED_SUBJECT, Ordering::SeqCst);
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
+    let code = claim_code_of(&landed);
+    let claimed = call(
+        &fx.surface,
+        "session.claimMailbox",
+        json!({ "code": code, "local_part": "langyo-mail" }),
+    )
+    .await;
+    assert!(claimed["error"].is_null(), "{claimed}");
+    assert_eq!(
+        claimed["result"]["address"], "langyo-mail@acgsyzx.me",
+        "{claimed}"
+    );
+    let state = fx.store.load().expect("load");
+    // MUT:claim-jit-provisions — the edited name became a real mailbox…
+    assert!(
+        state
+            .desired
+            .accounts
+            .iter()
+            .any(|account| account.address.as_str() == "langyo-mail@acgsyzx.me"),
+        "the provisioned mailbox exists: {:?}",
+        state.desired.accounts
+    );
+    // …passwordless, non-admin…
+    assert!(
+        !state.password_hashes.contains_key("langyo-mail@acgsyzx.me"),
+        "no password was invented"
+    );
+    assert!(
+        !state
+            .desired
+            .accounts
+            .iter()
+            .find(|account| account.address.as_str() == "langyo-mail@acgsyzx.me")
+            .expect("account")
+            .admin,
+        "provisioning never grants admin"
+    );
+    // …and the identity is linked to it.
+    assert!(
+        state
+            .external_identities
+            .iter()
+            .any(|link| link.address.as_str() == "langyo-mail@acgsyzx.me"),
+        "the identity is linked to it"
+    );
+}
+
+#[tokio::test]
+async fn the_local_part_can_name_another_precreated_mailbox() {
+    // Editing is also how a visitor picks a DIFFERENT pre-created mailbox
+    // (the administrator made more than one).
+    let fx = fixture("claim-edit-existing");
+    seed_precreated(&fx, "langyo@acgsyzx.me", "Langyo", true);
+    seed_precreated(&fx, "hi@acgsyzx.me", "Hi", true);
+    *fx.http.username.lock().expect("username mutex") = "langyo".to_owned();
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
+    let code = claim_code_of(&landed);
+    let claimed = call(
+        &fx.surface,
+        "session.claimMailbox",
+        json!({ "code": code, "local_part": "hi" }),
+    )
+    .await;
+    assert!(claimed["error"].is_null(), "{claimed}");
+    assert_eq!(claimed["result"]["address"], "hi@acgsyzx.me", "{claimed}");
+    let links = fx.store.load().expect("load").external_identities;
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].address.as_str(), "hi@acgsyzx.me");
+}
+
+#[tokio::test]
+async fn an_invalid_local_part_is_refused_without_linking() {
+    let fx = fixture("claim-edit-bad");
+    seed_precreated(&fx, "langyo@acgsyzx.me", "Langyo", true);
+    // The handle match needs the IdP to name the username (the production
+    // IdP always does).
+    *fx.http.username.lock().expect("username mutex") = "langyo".to_owned();
+    fx.http.subject.store(UNLINKED_SUBJECT, Ordering::SeqCst);
+    // MUT:claim-local-part-charset — each rejection SPENDS the code (the
+    // take runs before validation by design: a claim is single-use even to
+    // a rejected edit), so every case walks its own fresh round trip.
+    // An EMPTY submission means "keep the matched address" (the form
+    // always sends the local part; clearing it reads as no edit), so the
+    // refusal list is every INVALID shape.
+    let bad_names: Vec<String> = vec![
+        ".dot".to_owned(),
+        "dot.".to_owned(),
+        "dou..ble".to_owned(),
+        "sp ace".to_owned(),
+        "ex!claim".to_owned(),
+        "a".repeat(65),
+    ];
+    for bad in bad_names {
+        let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
+        let code = claim_code_of(&landed);
+        let claimed = call(
+            &fx.surface,
+            "session.claimMailbox",
+            json!({ "code": code, "local_part": bad }),
+        )
+        .await;
+        assert_eq!(
+            claimed["error"]["message"],
+            "Session.ClaimInvalid: the mailbox name may use letters, digits, dots, dashes and underscores",
+            "{bad:?}: {claimed}"
+        );
+    }
+}
