@@ -77,15 +77,15 @@ describe("the first-sign-in registration form", () => {
     expect(template).toContain("submitClaim");
   });
 
-  it("lets the visitor edit the mailbox NAME but never the domain", () => {
-    // 2026-12-03 ruling: the local part is editable (it can even name a
-    // mailbox that will then be provisioned), while the DOMAIN is the
-    // server's — matched, shown read-only beside the editable handle.
-    expect(template).toContain("v-model=\"claimLocal\"");
-    expect(template).toContain('class="claim-domain"');
+  it("edits the mailbox NAME through HkInput's suffix, never the domain", () => {
+    // 2026-12-03 ruling + review: the name is editable through the family
+    // input's SUFFIX slot (the domain is the server's, matched), and the
+    // submit sends only the local part — the server re-derives the domain
+    // from the claim.
+    expect(template).toContain("<HkInput");
+    expect(template).toContain('v-model="claimLocal"');
+    expect(template).toContain("#suffix");
     expect(template).toContain("{{ claimDomain }}");
-    // The server re-derives the domain from the claim; the form sends
-    // only the local part.
     expect(scriptCode).toContain("local_part: claimLocal.value.trim()");
     expect(scriptCode.includes("domain:")).toBe(false);
   });
