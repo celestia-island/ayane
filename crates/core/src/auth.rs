@@ -95,7 +95,7 @@ use kirino::auth::mode::{AuthMode, LoginMethodDescriptor, LoginPolicy, LOGIN_POL
 use kirino::auth::passport::oauth::{
     authorize_url, begin_with_binding, finish, Callback, CallbackProblem, CallbackQuery,
     ClientAuth, HttpFetcher, InMemoryLoginAttemptStore, LoginAttempt, LoginAttemptStore,
-    ProviderMetadata, TokenBody,
+    ProviderMetadata, RelayLogin, TokenBody,
 };
 use kirino::auth::relay::{origin_of, safe_return_path};
 use kirino::error::KirinoError;
@@ -1176,6 +1176,58 @@ pub enum PurposeTaken {
     Missing,
 }
 
+/// A first sign-in waiting for the registration form (the 2026-12-02
+/// ruling, option 1): a Celestia identity that is NOT linked yet, whose
+/// verified email names a mailbox the administrator pre-created and left
+/// passwordless. The callback parks this instead of refusing
+/// (`oauth_error=unlinked`); the SPA shows the form, and
+/// `session.claimMailbox` turns it into a link + a session in one step.
+///
+/// Nothing here opens a mailbox: an identity whose email matches no
+/// pre-created account is still refused, exactly as before.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Claim {
+    /// The identity that signed in.
+    pub identity: ExternalIdentity,
+    /// The pre-created mailbox it may claim.
+    pub address: Address,
+    /// The mailbox's current display name (the form may change it).
+    pub display_name: String,
+    /// Whether the account administers the service.
+    pub admin: bool,
+    /// Where the browser asked to land.
+    pub return_to: Option<String>,
+    expires: Instant,
+}
+
+impl Claim {
+    /// Park a claim for [`HANDOFF_TTL`] — the one place that lifetime is
+    /// stamped for claims.
+    #[must_use]
+    pub fn new(
+        identity: ExternalIdentity,
+        address: Address,
+        display_name: String,
+        admin: bool,
+        return_to: Option<String>,
+    ) -> Self {
+        Self {
+            identity,
+            address,
+            display_name,
+            admin,
+            return_to,
+            expires: Instant::now() + HANDOFF_TTL,
+        }
+    }
+
+    /// Whether the claim may still be turned into a session.
+    #[must_use]
+    pub fn is_live(&self) -> bool {
+        self.expires > Instant::now()
+    }
+}
+
 /// The in-memory side of federated sign-in: kirino's one-time attempt
 /// store, the tickets that unlock an attempt, the purpose parked behind
 /// each `state` (the browser only carries the state back) and the
@@ -1188,6 +1240,8 @@ pub struct AttemptStore {
     tickets: Mutex<HashMap<String, Ticket>>,
     purposes: Mutex<HashMap<String, (AttemptPurpose, Instant)>>,
     handoffs: Mutex<HashMap<String, Handoff>>,
+    /// First-sign-in claims waiting for the SPA's registration form.
+    claims: Mutex<HashMap<String, Claim>>,
 }
 
 impl AttemptStore {
@@ -1316,6 +1370,25 @@ impl AttemptStore {
         // MUT:handoff-expiry — the sweep only runs when a map grows, so
         // this check is what refuses a code that outlived HANDOFF_TTL: it
         // is taken out and answers nothing, as if it never existed.
+        (taken.expires > Instant::now()).then_some(taken)
+    }
+
+    /// Park a first-sign-in claim and return the one-time code the
+    /// registration form submits. Same lifetime discipline as a handoff.
+    #[must_use]
+    pub fn park_claim(&self, claim: Claim) -> String {
+        let code = random_code().unwrap_or_else(|_| uuid::Uuid::new_v4().simple().to_string());
+        self.claims
+            .lock()
+            .expect("claims mutex")
+            .insert(code.clone(), claim);
+        code
+    }
+
+    /// Take a first-sign-in claim: exactly once, never an expired one.
+    pub fn take_claim(&self, code: &str) -> Option<Claim> {
+        let taken = self.claims.lock().expect("claims mutex").remove(code)?;
+        // MUT:claim-expiry — same shape as the handoff check above.
         (taken.expires > Instant::now()).then_some(taken)
     }
 }
@@ -1532,6 +1605,12 @@ fn log_identity(provider: &str, purpose: &'static str, outcome: &CallbackOutcome
             purpose,
             "provider sign-in identity"
         ),
+        CallbackOutcome::Claimable { .. } => tracing::info!(
+            provider,
+            outcome = "claimable",
+            purpose,
+            "provider sign-in identity"
+        ),
         CallbackOutcome::Linked { .. } => tracing::info!(
             provider,
             outcome = "linked",
@@ -1586,6 +1665,18 @@ pub enum CallbackOutcome {
     Handoff {
         /// The one-time code.
         code: String,
+    },
+    /// First sign-in, not linked yet, and the identity's verified email
+    /// names a pre-created mailbox: the SPA shows the registration form
+    /// and submits this code (see [`Claim`]).
+    Claimable {
+        /// The one-time code.
+        code: String,
+        /// The pre-created mailbox the form confirms (not a secret — it is
+        /// the visitor's own address — so it rides the URL for display).
+        address: String,
+        /// Its current display name, as the form's starting value.
+        display_name: String,
     },
     /// Linked: the account page confirms the provider.
     Linked {
@@ -1695,21 +1786,18 @@ pub async fn complete(
         AttemptPurpose::Link { address } => {
             link_identity(app, &login.identity, &address, provider).await
         }
-        AttemptPurpose::Login { .. } => {
-            sign_in(app, &login.identity, login.return_to.as_deref()).await
-        }
+        AttemptPurpose::Login { .. } => sign_in(app, &login).await,
     };
     log_identity(provider, purpose_label, &outcome);
     outcome
 }
 
-/// The sign-in leg: the identity must already be linked; the session is
-/// parked behind a handoff for the SPA to claim.
-async fn sign_in(
-    app: &AppState,
-    identity: &ExternalIdentity,
-    return_to: Option<&str>,
-) -> CallbackOutcome {
+/// The sign-in leg: the identity must already be linked, OR name a
+/// pre-created mailbox through its verified email (the registration-form
+/// path). The session is parked behind a handoff for the SPA to claim.
+async fn sign_in(app: &AppState, login: &RelayLogin) -> CallbackOutcome {
+    let identity = &login.identity;
+    let return_to = login.return_to.as_deref();
     let failed = |reason| CallbackOutcome::Failed {
         reason,
         link: false,
@@ -1717,9 +1805,16 @@ async fn sign_in(
     let links = IdentityLinks::new(app.store.clone());
     let account = match links.find_user(identity).await {
         Ok(Some(account)) => account,
-        // MUT:link-only-first-sign-in — a provider identity nobody linked
-        // is refused; it never opens a mailbox and never provisions one.
-        Ok(None) => return failed(OAuthError::Unlinked),
+        // MUT:link-only-first-sign-in — an identity nobody linked is NOT
+        // signed in and never provisions a mailbox. Since the 2026-12-02
+        // ruling (option 1) the one thing it may do is CLAIM a mailbox the
+        // administrator pre-created under the email the provider verified
+        // — nothing is created here, and a mismatch is still refused.
+        Ok(None) => {
+            return claimable(app, login)
+                .await
+                .unwrap_or_else(|| failed(OAuthError::Unlinked))
+        }
         Err(_) => return failed(OAuthError::Store),
     };
     let Ok(stored) = app.store.load() else {
@@ -1748,6 +1843,50 @@ async fn sign_in(
     let code = app.auth.attempts.park_handoff(handoff);
     let _ = links.record_login(identity).await;
     CallbackOutcome::Handoff { code }
+}
+
+/// Percent-encode one query value (the `url` crate's form encoding).
+fn encode(value: &str) -> String {
+    url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
+}
+
+/// The registration-form path: an UNLINKED identity may claim a mailbox
+/// the administrator pre-created under the email the provider verified.
+/// `None` when nothing matches — the caller refuses as before.
+///
+/// The match is on the provider's `email` claim, and only when the
+/// provider marked it `email_verified` (an unverified address is a
+/// assertion, not an identity — matching on it would let anyone claim a
+/// mailbox by typing its address at the IdP). Case-insensitive on the
+/// local part's domain and exact on the address's normal form.
+async fn claimable(app: &AppState, login: &RelayLogin) -> Option<CallbackOutcome> {
+    // MUT:claim-requires-verified-email — the provider must have verified
+    // the address; `None`/`false` never matches.
+    if login.profile.email_verified != Some(true) {
+        return None;
+    }
+    let email = login.profile.email.as_deref()?.trim().to_ascii_lowercase();
+    let stored = app.store.load().ok()?;
+    let row = stored
+        .desired
+        .accounts
+        .iter()
+        .find(|row| row.address.to_string().eq_ignore_ascii_case(&email))?;
+    let claim = Claim::new(
+        login.identity.clone(),
+        row.address.clone(),
+        row.display_name.clone(),
+        row.admin,
+        login.return_to.clone(),
+    );
+    let address = row.address.to_string();
+    let display_name = row.display_name.clone();
+    let code = app.auth.attempts.park_claim(claim);
+    Some(CallbackOutcome::Claimable {
+        code,
+        address,
+        display_name,
+    })
 }
 
 /// The link leg: an authenticated session asked for this identity to be
@@ -1967,6 +2106,16 @@ async fn oauth_callback(
     let outcome = complete(&app, &provider, &query, binding.as_deref()).await;
     let location = match outcome {
         CallbackOutcome::Handoff { code } => format!("/login?handoff={code}"),
+        CallbackOutcome::Claimable {
+            code,
+            address,
+            display_name,
+        } => format!(
+            "/login?claim={}&address={}&name={}",
+            encode(&code),
+            encode(&address),
+            encode(&display_name)
+        ),
         CallbackOutcome::Linked { provider } => format!("/account?linked={provider}"),
         // MUT:closed-vocabulary — a failure names its reason from the enum;
         // nothing the provider said is ever echoed into a Location.

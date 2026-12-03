@@ -3,7 +3,10 @@ import { computed, h, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import {
+  HkAlert,
   HkAuthHandoff,
+  HkButton,
+  HkCard,
   HkLoginFlow,
   hkIsSameOriginPath,
   hkLoginPlanFromDiscovery,
@@ -99,8 +102,8 @@ let totpStage = false;
 let attemptGeneration = 0;
 /** The provider row whose sign-in is being started (it stays disabled). */
 const starting = ref<string | null>(null);
-type Phase = "form" | "completing" | "failed";
-/** `completing` and `failed` are the hand-off screens (no form at all). */
+type Phase = "form" | "completing" | "failed" | "claim";
+/** `completing`, `failed` and `claim` are the hand-off screens (no form at all). */
 const phase = ref<Phase>("form");
 const failureText = ref("");
 
@@ -112,6 +115,17 @@ const failureText = ref("");
 const unlockAddress = ref<string | null>(null);
 /** The server-carried landing path of a provider sign-in. */
 const providerReturnTo = ref("");
+/**
+ * First sign-in (2026-12-02, option 1): an UNLINKED identity whose verified
+ * email named a mailbox the administrator pre-created. The server parked a
+ * claim; this form asks for the display name and turns it into the link +
+ * the session. Nothing is created here — the mailbox already exists.
+ */
+const claimCode = ref("");
+const claimAddress = ref("");
+const claimName = ref("");
+const claimPending = ref(false);
+const claimError = ref("");
 
 onMounted(async () => {
   // The callback lands here with a one-time handoff code, a closed failure
@@ -119,9 +133,18 @@ onMounted(async () => {
   const handoff = route.query.handoff;
   const error = route.query.oauth_error;
   const unlock = route.query.unlock;
+  const claimParam = route.query.claim;
   const code = typeof handoff === "string" ? handoff : "";
   const reason = typeof error === "string" ? error : "";
-  if (code || reason || unlock !== undefined) {
+  const claimToken = typeof claimParam === "string" ? claimParam : "";
+  // Read EVERYTHING out of the query first; only then strip it. The
+  // replace is fire-and-forget (the URL is cosmetic from here), so reads
+  // that happen after it would see the stripped query — the exact bug the
+  // registration form shipped with (2026-12-02 review R1, F2: the claim
+  // card always rendered an empty mailbox).
+  const address = String(route.query.address ?? "");
+  const name = String(route.query.name ?? "");
+  if (code || reason || claimToken || unlock !== undefined) {
     // Strip the query after reading it: a handoff code must not survive a
     // refresh, and a failure must not loop.
     void router.replace({ path: "/login", query: returnTo.value ? { returnTo: returnTo.value } : {} });
@@ -129,6 +152,15 @@ onMounted(async () => {
   if (code) {
     phase.value = "completing";
     await claim(code);
+    return;
+  }
+  if (claimToken) {
+    // The registration form: the address is the one the server matched, so
+    // the visitor confirms rather than types it.
+    claimCode.value = claimToken;
+    claimAddress.value = address;
+    claimName.value = name;
+    phase.value = "claim";
     return;
   }
   if (reason) {
@@ -189,7 +221,13 @@ const channels = computed<HkLoginChannel[]>(() => {
   // the app's tab word (or the neutral one) on the segment. No href — the
   // target needs a server ticket, so the click starts the sign-in and
   // navigates.
-  const list: HkLoginChannel[] = [mailbox];
+  // A mailbox without a password cannot use the credentials card: under
+  // the federated sign-in it would submit to a server that refuses
+  // password logins (`Session.PasswordLoginDisabled`) — a permanent dead
+  // end drawn as a form (2026-12-02 review, S2). The discovery's
+  // `password` flag is the server's own word on this.
+  const mailboxAllowed = loginPolicy.value.password === true;
+  const list: HkLoginChannel[] = mailboxAllowed ? [mailbox] : [];
   if (peer !== undefined) {
     list.push({
       key: peer.key,
@@ -275,6 +313,46 @@ async function claim(code: string): Promise<void> {
     toastError(e);
   } finally {
     pendingGens.delete("claim");
+  }
+}
+
+/**
+ * The registration form's submit: link the identity that just signed in to
+ * the pre-created mailbox and mint the session in the same call. A failure
+ * keeps the form up (the claim code may be spent or expired, which the
+ * copy says outright).
+ */
+async function submitClaim(): Promise<void> {
+  if (claimPending.value) return;
+  claimPending.value = true;
+  claimError.value = "";
+  try {
+    const result = await rpc.call<{
+      token: string;
+      address: string;
+      display_name: string;
+      needs_mailbox_password: boolean;
+      return_to: string | null;
+    }>("session.claimMailbox", {
+      code: claimCode.value,
+      display_name: claimName.value.trim() || undefined,
+    });
+    setSessionToken(result.token);
+    remember(result.address, result.display_name);
+    if (result.needs_mailbox_password) {
+      unlockAddress.value = result.address;
+      account.value = result.address;
+      providerReturnTo.value = result.return_to ?? "";
+      verifyOpen.value = true;
+      phase.value = "form";
+      return;
+    }
+    await router.push(landingPath(result.return_to));
+  } catch (e) {
+    claimError.value = t("err.claimInvalid");
+    toastError(e);
+  } finally {
+    claimPending.value = false;
   }
 }
 
@@ -432,6 +510,24 @@ function onHandoffBack(): void {
       :logo-src="logoUrl"
       @back="onHandoffBack"
     />
+    <HkCard v-else-if="phase === 'claim'" class="claim-card">
+      <form class="claim-form" @submit.prevent="submitClaim">
+        <h1 class="claim-title">{{ t("claim.title") }}</h1>
+        <p class="claim-desc">{{ t("claim.desc") }}</p>
+        <label class="claim-field">
+          <span>{{ t("claim.addressLabel") }}</span>
+          <input :value="claimAddress" type="email" readonly autocomplete="username" />
+        </label>
+        <label class="claim-field">
+          <span>{{ t("claim.nameLabel") }}</span>
+          <input v-model="claimName" type="text" maxlength="120" autocomplete="name" />
+        </label>
+        <HkAlert v-if="claimError" variant="error" :message="claimError" />
+        <HkButton type="submit" variant="primary" :loading="claimPending" :disabled="claimPending">
+          {{ claimPending ? t("claim.pending") : t("claim.submit") }}
+        </HkButton>
+      </form>
+    </HkCard>
     <HkLoginFlow
       v-else
       v-model="channel"

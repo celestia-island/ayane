@@ -567,3 +567,144 @@ async fn apply_writes_config_then_rewrites_nothing() {
     );
     assert_eq!(report["reloaded"][0]["service"], "smtp", "{report}");
 }
+
+/// A state PUT that omits `password` must not reset the stored one — the
+/// 2026-12-02 incident: a full-state replacement carrying placeholder
+/// strings reset two system mailboxes that were never meant to have a
+/// password. Passwordless accounts (the ruled shape for every human
+/// mailbox) make the omission the NORMAL case, so this is the guard.
+#[tokio::test]
+async fn put_state_without_a_password_keeps_the_stored_hash() {
+    let fixture = fixture("put-keep", Some("sekret"));
+    let (status, _) = put_state(&fixture.app, "sekret").await;
+    assert_eq!(status, StatusCode::OK);
+    let before = fixture
+        .store
+        .load()
+        .expect("load")
+        .password_hash(&ayane_proto::Address::parse("alice@example.test").expect("addr"))
+        .expect("alice has a hash")
+        .to_owned();
+
+    // The same accounts, no `password` field at all.
+    let body = serde_json::json!({
+        "domains": [{"name": "example.test", "catch_all": "inbox@example.test", "enabled": true}],
+        "accounts": [
+            {"address": "alice@example.test", "display_name": "Alice", "quota_bytes": 0},
+            {"address": "boss@example.test", "display_name": "Boss", "quota_bytes": 0},
+            {"address": "inbox@example.test", "display_name": "Inbox", "quota_bytes": 0}
+        ],
+        "aliases": [{"source": "sales@example.test", "targets": ["boss@example.test"]}],
+        "shared": [],
+        "policy": {"default_action": "reject", "allowlist": [], "denylist": []}
+    });
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/api/v1/state")
+                .header("x-admin-token", "sekret")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    // MUT:put-state-keeps-hashes — an omitted password keeps the hash it
+    // had; a replacement is not a reset.
+    let after = fixture
+        .store
+        .load()
+        .expect("load")
+        .password_hash(&ayane_proto::Address::parse("alice@example.test").expect("addr"))
+        .expect("alice still has a hash")
+        .to_owned();
+    assert_eq!(after, before, "the stored hash survived the replacement");
+}
+
+/// A NEW account submitted without a password is legal and passwordless —
+/// the shape every mailbox has under the federated sign-in.
+#[tokio::test]
+async fn put_state_accepts_a_passwordless_account() {
+    let fixture = fixture("put-passwordless", Some("sekret"));
+    let body = serde_json::json!({
+        "domains": [{"name": "example.test", "catch_all": null, "enabled": true}],
+        "accounts": [
+            {"address": "octo@example.test", "display_name": "Octo", "quota_bytes": 0}
+        ],
+        "aliases": [], "shared": [],
+        "policy": {"default_action": "reject", "allowlist": [], "denylist": []}
+    });
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/api/v1/state")
+                .header("x-admin-token", "sekret")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let stored = fixture.store.load().expect("load");
+    assert!(
+        stored
+            .password_hash(&ayane_proto::Address::parse("octo@example.test").expect("addr"))
+            .is_none(),
+        "no hash was invented for it"
+    );
+    assert_eq!(stored.desired.accounts.len(), 1);
+}
+
+/// `clear_password: true` is the explicit way to drop a stored hash.
+#[tokio::test]
+async fn put_state_clear_password_drops_the_hash() {
+    let fixture = fixture("put-clear", Some("sekret"));
+    let (status, _) = put_state(&fixture.app, "sekret").await;
+    assert_eq!(status, StatusCode::OK);
+    let body = serde_json::json!({
+        "domains": [{"name": "example.test", "catch_all": "inbox@example.test", "enabled": true}],
+        "accounts": [
+            {"address": "alice@example.test", "display_name": "Alice",
+             "quota_bytes": 0, "clear_password": true},
+            {"address": "boss@example.test", "display_name": "Boss", "quota_bytes": 0},
+            {"address": "inbox@example.test", "display_name": "Inbox", "quota_bytes": 0}
+        ],
+        "aliases": [{"source": "sales@example.test", "targets": ["boss@example.test"]}],
+        "shared": [],
+        "policy": {"default_action": "reject", "allowlist": [], "denylist": []}
+    });
+    let response = fixture
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/api/v1/state")
+                .header("x-admin-token", "sekret")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let stored = fixture.store.load().expect("load");
+    assert!(
+        stored
+            .password_hash(&ayane_proto::Address::parse("alice@example.test").expect("addr"))
+            .is_none(),
+        "the explicit clear dropped it"
+    );
+    // The other two kept theirs (omission is not a reset).
+    assert!(stored
+        .password_hash(&ayane_proto::Address::parse("boss@example.test").expect("addr"))
+        .is_some());
+}

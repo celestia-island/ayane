@@ -58,8 +58,24 @@ pub struct PutAccount {
     /// Whether this account administers the service.
     #[serde(default)]
     pub admin: bool,
-    /// Plaintext password (hashed and never stored in the clear).
-    pub password: String,
+    /// The plaintext password to set (hashed, never stored in the clear);
+    /// `None` leaves this mailbox PASSWORDLESS — the shape every human
+    /// mailbox has under the federated sign-in (2026-12-02 ruling: a
+    /// mailbox is reached through Celestia ID and holds no password of
+    /// its own), and the only shape a system address (postmaster,
+    /// contact — a delivery target nobody signs in as) may have.
+    ///
+    /// On an account that already exists with `None` submitted, the
+    /// stored hash is KEPT rather than dropped: a state replacement is
+    /// not a password reset. To drop a hash on purpose, submit
+    /// `clear_password: true`.
+    #[serde(default)]
+    pub password: Option<String>,
+    /// Drop a stored password explicitly (the account becomes
+    /// passwordless). Only meaningful with `password: None`; a submitted
+    /// password always wins.
+    #[serde(default)]
+    pub clear_password: bool,
 }
 
 /// One shared mailbox as submitted.
@@ -210,23 +226,23 @@ async fn put_state(
 /// Returns [`ApiError`] for every rejection the REST face would show.
 pub async fn put_state_impl(app: &AppState, body: PutState) -> Result<PutStateAck, ApiError> {
     for account in &body.accounts {
-        if account.password.len() < 8 {
-            return Err(ApiError {
-                error: format!(
-                    "password for {} must be at least 8 characters",
-                    account.address
-                ),
-                status: StatusCode::UNPROCESSABLE_ENTITY,
-            });
+        if let Some(password) = account.password.as_deref() {
+            if password.len() < 8 {
+                return Err(ApiError {
+                    error: format!(
+                        "password for {} must be at least 8 characters",
+                        account.address
+                    ),
+                    status: StatusCode::UNPROCESSABLE_ENTITY,
+                });
+            }
         }
     }
 
     // Absent audit/mcp slices keep their stored values — a state
     // replacement is not an unconfigure.
-    let keep = match app.store.load() {
-        Ok(stored) => stored.desired,
-        Err(_) => DesiredState::default(),
-    };
+    let kept = app.store.load().unwrap_or_default();
+    let keep = kept.desired.clone();
     let keep_audit_token = keep.audit.ai.api_token.clone();
     let keep_mcp_token = keep.mcp.token.clone();
     let mut audit = body.audit.unwrap_or(keep.audit);
@@ -322,11 +338,31 @@ pub async fn put_state_impl(app: &AppState, body: PutState) -> Result<PutStateAc
     let mut password_hashes = HashMap::with_capacity(body.accounts.len());
 
     for account in &body.accounts {
-        let hash = password::hash_password(&account.password).map_err(|e| ApiError {
-            error: format!("hash password for {}: {e}", account.address),
-            status: StatusCode::INTERNAL_SERVER_ERROR,
-        })?;
-        password_hashes.insert(account.address.to_string(), hash);
+        // `None` = this mailbox ends up PASSWORDLESS (the ruled shape for
+        // human mailboxes, and the only shape a system address may have):
+        // it still becomes an account, it simply carries no hash.
+        let hash = match account.password.as_deref() {
+            Some(plain) => Some(password::hash_password(plain).map_err(|e| ApiError {
+                error: format!("hash password for {}: {e}", account.address),
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+            })?),
+            None => {
+                // No password submitted: an EXISTING account keeps its
+                // stored hash (a state replacement is not a password
+                // reset — the 2026-12-02 incident: a full-state PUT with
+                // placeholder strings reset two system mailboxes). An
+                // explicit `clear_password` drops it; a NEW account with
+                // neither is simply passwordless from birth.
+                if account.clear_password {
+                    None
+                } else {
+                    kept.password_hash(&account.address).map(str::to_owned)
+                }
+            }
+        };
+        if let Some(hash) = hash {
+            password_hashes.insert(account.address.to_string(), hash);
+        }
         // Inherited, never taken from the request: see `existing_totp`.
         let totp = existing_totp
             .get(account.address.as_str())
