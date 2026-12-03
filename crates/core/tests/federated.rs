@@ -78,6 +78,10 @@ struct Scripted {
     /// claim matches only a VERIFIED address, so the refusal case flips
     /// this off.
     email_verified: AtomicBool,
+    /// The `username`/`preferred_username` claim (the production IdP
+    /// answers with the account's own handle — `langyo` — which is what
+    /// the username matching path keys on).
+    username: Mutex<String>,
 }
 
 impl Scripted {
@@ -141,9 +145,12 @@ impl HttpFetcher for Scripted {
         if let Some(error) = self.take_failure("userinfo") {
             return Err(error);
         }
+        let username = self.username.lock().expect("username mutex").clone();
         Ok(json!({
             "id": self.subject.load(Ordering::SeqCst),
             "login": "octocat",
+            "username": username,
+            "preferred_username": username,
             "name": "The Octocat",
             "email": EMAIL,
             "email_verified": self.email_verified.load(Ordering::SeqCst),
@@ -233,6 +240,7 @@ fn fixture_with(tag: &str, google: bool) -> Fixture {
     .expect("catalog");
     let http = Arc::new(Scripted {
         subject: AtomicU64::new(SUBJECT),
+        username: Mutex::new(String::new()),
         email_verified: AtomicBool::new(true),
         calls: Mutex::new(Vec::new()),
         failure: Mutex::new(None),
@@ -2893,12 +2901,13 @@ async fn the_registration_form_sets_the_display_name() {
 }
 
 #[tokio::test]
-async fn an_unverified_email_claims_nothing() {
+async fn with_neither_a_username_nor_a_verified_email_nothing_is_claimed() {
+    // The fixture IdP answers `username: ""` here (the production IdP
+    // always names one), so NEITHER match key can fire: the email is
+    // unverified (the email path needs `email_verified: true`) and there
+    // is no username for the handle path.
     let fx = fixture("claim-unverified");
     seed_precreated(&fx, EMAIL, "Octo", true);
-    // MUT:claim-requires-verified-email — an address the provider did NOT
-    // verify is an assertion, not an identity: matching on it would let
-    // anyone claim a mailbox by typing its address at the IdP.
     fx.http.email_verified.store(false, Ordering::SeqCst);
     let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
     assert_eq!(landed, "/login?oauth_error=unlinked");
@@ -2910,6 +2919,61 @@ async fn an_unverified_email_claims_nothing() {
             .is_empty(),
         "nothing was linked"
     );
+}
+
+#[tokio::test]
+async fn an_ambiguous_username_claims_nothing() {
+    // MUT:claim-unique-match — two mailboxes answering to one handle means
+    // the administrator has to resolve it; the code never picks for them.
+    let fx = fixture_with("claim-ambiguous", true);
+    let mut stored = fx.store.load().expect("load");
+    stored.desired.domains.push(ayane_proto::MailDomain {
+        name: "second.example.test".to_owned(),
+        catch_all: None,
+        enabled: true,
+        dkim: None,
+    });
+    fx.store.save(&stored).expect("save");
+    seed_precreated(&fx, "octo@example.test", "One", true);
+    seed_precreated(&fx, "octo@second.example.test", "Two", true);
+    *fx.http.username.lock().expect("username mutex") = "octo".to_owned();
+    fx.http.subject.store(UNLINKED_SUBJECT, Ordering::SeqCst);
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
+    assert_eq!(landed, "/login?oauth_error=unlinked");
+    assert!(
+        fx.store
+            .load()
+            .expect("load")
+            .external_identities
+            .is_empty(),
+        "nothing was linked on ambiguity"
+    );
+}
+
+#[tokio::test]
+async fn the_production_idp_claims_by_username_without_email_verification() {
+    // The EXACT production shape (2026-12-03): the family IdP answers
+    // `username: langyo` and carries NO `email_verified` — its `email` is
+    // a CONTACT address that will never equal the mailbox. The handle path
+    // does not need the email's verification: the username IS the IdP
+    // account's own handle, proven by signing in there.
+    let fx = fixture("claim-username");
+    seed_precreated(&fx, "langyo@acgsyzx.me", "Langyo", true);
+    *fx.http.username.lock().expect("username mutex") = "langyo".to_owned();
+    fx.http.subject.store(UNLINKED_SUBJECT, Ordering::SeqCst);
+    fx.http.email_verified.store(false, Ordering::SeqCst);
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
+    let code = claim_code_of(&landed);
+    let claimed = call(&fx.surface, "session.claimMailbox", json!({ "code": code })).await;
+    assert!(claimed["error"].is_null(), "{claimed}");
+    assert_eq!(
+        claimed["result"]["address"], "langyo@acgsyzx.me",
+        "{claimed}"
+    );
+    let links = fx.store.load().expect("load").external_identities;
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].subject, UNLINKED_SUBJECT.to_string());
+    assert_eq!(links[0].address.as_str(), "langyo@acgsyzx.me");
 }
 
 #[tokio::test]
