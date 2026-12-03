@@ -57,8 +57,24 @@
 //! this service from another browser than the one that started the attempt
 //! is refused. No token, code or secret ever rides a URL: the handoff is a
 //! one-time code and every failure names a reason from a closed list.
+//!
+//! # The sign-in log
+//!
+//! Every sign-in leaves one `tracing` event per point on its way — the
+//! start (the ticket accepted), the callback, the token exchange, the
+//! userinfo fetch and the identity resolution — each naming the `provider`
+//! and an `outcome` keyword, the two server-to-provider legs with their
+//! `elapsed_ms`. The events are what the 2026-12-02 IdP incident lacked:
+//! a sign-in that failed intermittently could only be reconstructed from
+//! the identity provider's side. What they never carry: the authorization
+//! `code`, the `state`, the binding cookie, a token, the userinfo, the
+//! return path, or any prose a provider or a transport may have emitted —
+//! a provider's `error_description` and a response body can echo all of
+//! it, so only closed-vocabulary words are logged
+//! ([`callback_outcome`], [`FetchFailure`]).
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -523,6 +539,32 @@ impl std::fmt::Debug for ProviderCatalog {
     }
 }
 
+/// Why a provider leg — the token exchange, the userinfo fetch — failed,
+/// as the transport saw it. The sign-in log spells its `http_status_<code>`
+/// / `unreadable_answer` / `transport_error` / `timeout` outcomes from this
+/// and nothing else.
+///
+/// Prose is deliberately absent. An `anyhow` message may quote a response
+/// body, and a body may echo the request (a token endpoint answering
+/// `{"error":"invalid_grant","code":"…"}`); a foreign fetcher's error may
+/// carry a URL with a query. The classification is a typed error so the
+/// log reads it without reading the message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum FetchFailure {
+    /// The provider answered, and not with 2xx.
+    #[error("identity provider answered {0}")]
+    Status(u16),
+    /// The provider answered 2xx, but not with the JSON the protocol needs.
+    #[error("identity provider answer unreadable")]
+    Unreadable,
+    /// The provider could not be reached.
+    #[error("identity provider unreachable")]
+    Transport,
+    /// The leg outlived the transport's timeout.
+    #[error("identity provider timed out")]
+    Timeout,
+}
+
 /// [`HttpFetcher`] over `reqwest`, **INTERIM**.
 ///
 /// This is ayane's local copy of the posture plana's `identity_relay`
@@ -531,7 +573,10 @@ impl std::fmt::Debug for ProviderCatalog {
 /// only because ayane is still on `reqwest` 0.12 and plana's member needs
 /// 0.13: **swap this for `plana-identity-relay` once it publishes and
 /// ayane moves to reqwest 0.13.** Nothing protocol-related lives here —
-/// the requests are exactly the ones kirino's `finish` builds.
+/// the requests are exactly the ones kirino's `finish` builds. Every
+/// failure is a typed [`FetchFailure`] (the prose rides as context, never
+/// as the classification), so the sign-in log can name the outcome without
+/// reading a message.
 #[derive(Clone)]
 pub struct ReqwestFetcher {
     client: reqwest::Client,
@@ -552,17 +597,32 @@ impl ReqwestFetcher {
         Ok(Self { client })
     }
 
+    /// A request that never produced an answer: a timeout is a timeout,
+    /// everything else a transport failure. The reqwest detail (never the
+    /// URL) stays on the chain for whoever debugs; the log reads the type.
+    fn send_failure(error: reqwest::Error) -> anyhow::Error {
+        let class = if error.is_timeout() {
+            FetchFailure::Timeout
+        } else {
+            FetchFailure::Transport
+        };
+        anyhow::Error::new(class).context(format!(
+            "identity provider unreachable: {}",
+            error.without_url()
+        ))
+    }
+
     /// The answer as JSON, or the status alone — the body may echo input.
     async fn json(response: reqwest::Response) -> anyhow::Result<Value> {
         let status = response.status();
         if !status.is_success() {
-            return Err(anyhow!("identity provider answered {status}"));
+            return Err(anyhow::Error::new(FetchFailure::Status(status.as_u16())));
         }
         response.json().await.map_err(|error| {
-            anyhow!(
+            anyhow::Error::new(FetchFailure::Unreadable).context(format!(
                 "identity provider answer unreadable: {}",
                 error.without_url()
-            )
+            ))
         })
     }
 }
@@ -577,7 +637,7 @@ impl HttpFetcher for ReqwestFetcher {
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await
-            .map_err(|error| anyhow!("identity provider unreachable: {}", error.without_url()))?;
+            .map_err(Self::send_failure)?;
         Self::json(response).await
     }
 
@@ -589,7 +649,7 @@ impl HttpFetcher for ReqwestFetcher {
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await
-            .map_err(|error| anyhow!("identity provider unreachable: {}", error.without_url()))?;
+            .map_err(Self::send_failure)?;
         Self::json(response).await
     }
 
@@ -601,8 +661,140 @@ impl HttpFetcher for ReqwestFetcher {
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await
-            .map_err(|error| anyhow!("identity provider unreachable: {}", error.without_url()))?;
+            .map_err(Self::send_failure)?;
         Self::json(response).await
+    }
+}
+
+/// Which server-to-provider leg a fetch is, as the sign-in log names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Leg {
+    /// The token exchange (`post_form` / `post_json`).
+    Token,
+    /// The userinfo read (`get_bearer`).
+    Userinfo,
+}
+
+impl Leg {
+    /// The event's name.
+    const fn event(self) -> &'static str {
+        match self {
+            Self::Token => "provider token exchange",
+            Self::Userinfo => "provider userinfo fetch",
+        }
+    }
+}
+
+/// [`HttpFetcher`] that times each provider leg and logs its outcome —
+/// and reads nothing it carries: no URL, no parameter, no token, no
+/// answer. [`AuthState::new`] wraps every transport in it, so the two
+/// events exist whatever the transport is (the production `reqwest`
+/// fetcher, a scripted one in a test).
+struct ObservedFetcher {
+    inner: Arc<dyn HttpFetcher>,
+    /// `(provider id, token url, userinfo url)` per configured provider:
+    /// the leg's URL is the only thing that says which provider it is for.
+    legs: Vec<(&'static str, Url, Option<Url>)>,
+}
+
+impl ObservedFetcher {
+    /// Wrap `inner`, naming legs by the providers of `catalog`.
+    fn new(catalog: &ProviderCatalog, inner: Arc<dyn HttpFetcher>) -> Self {
+        Self {
+            inner,
+            legs: catalog
+                .providers
+                .iter()
+                .map(|provider| {
+                    (
+                        provider.id,
+                        provider.metadata.token_url.clone(),
+                        provider.metadata.userinfo_url.clone(),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// The provider whose leg goes to `url`.
+    fn provider_of(&self, leg: Leg, url: &Url) -> Option<&'static str> {
+        self.legs.iter().find_map(|(id, token_url, userinfo_url)| {
+            let mine = match leg {
+                Leg::Token => token_url == url,
+                Leg::Userinfo => userinfo_url.as_ref() == Some(url),
+            };
+            mine.then_some(*id)
+        })
+    }
+
+    /// Run one leg, then log `leg`'s outcome with its elapsed time.
+    async fn observed(
+        &self,
+        leg: Leg,
+        url: &Url,
+        run: impl Future<Output = anyhow::Result<Value>>,
+    ) -> anyhow::Result<Value> {
+        let started = Instant::now();
+        let result = run.await;
+        let provider = self.provider_of(leg, url).unwrap_or("unknown");
+        let elapsed = elapsed_ms(started);
+        match &result {
+            Ok(_) => tracing::info!(
+                provider = %provider,
+                outcome = "ok",
+                elapsed_ms = elapsed,
+                "{}",
+                leg.event()
+            ),
+            // MUT:leg-outcome — the outcome is read from the error's type,
+            // never from its message: a message may quote a response body,
+            // and a body may echo the code or the token that was sent.
+            Err(error) => {
+                let outcome = match error.downcast_ref::<FetchFailure>() {
+                    Some(FetchFailure::Status(code)) => format!("http_status_{code}"),
+                    Some(FetchFailure::Unreadable) => "unreadable_answer".to_owned(),
+                    Some(FetchFailure::Transport) => "transport_error".to_owned(),
+                    Some(FetchFailure::Timeout) => "timeout".to_owned(),
+                    // A fetcher that classifies nothing (a foreign transport,
+                    // the unconfigured one) is read the way kirino reads it.
+                    None => "transport_error".to_owned(),
+                };
+                tracing::warn!(
+                    provider = %provider,
+                    outcome = %outcome,
+                    elapsed_ms = elapsed,
+                    "{}",
+                    leg.event()
+                );
+            }
+        }
+        result
+    }
+}
+
+/// Whole milliseconds since `started`, as the log's `elapsed_ms`.
+fn elapsed_ms(started: Instant) -> u64 {
+    started.elapsed().as_millis() as u64
+}
+
+#[async_trait]
+impl HttpFetcher for ObservedFetcher {
+    async fn post_form(&self, url: &Url, params: &[(&str, &str)]) -> anyhow::Result<Value> {
+        self.observed(Leg::Token, url, self.inner.post_form(url, params))
+            .await
+    }
+
+    async fn post_json(&self, url: &Url, body: &Value) -> anyhow::Result<Value> {
+        self.observed(Leg::Token, url, self.inner.post_json(url, body))
+            .await
+    }
+
+    async fn get_bearer(&self, url: &Url, access_token: &str) -> anyhow::Result<Value> {
+        // MUT:no-token-in-log — the access token is the leg's credential and
+        // is handed to the transport alone; the event carries the URL's
+        // provider, the outcome and the elapsed time.
+        self.observed(Leg::Userinfo, url, self.inner.get_bearer(url, access_token))
+            .await
     }
 }
 
@@ -972,6 +1164,18 @@ pub enum TicketRefusal {
     Mismatch,
 }
 
+/// What [`AttemptStore::take_purpose`] found behind a callback's `state`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PurposeTaken {
+    /// A live purpose: the attempt was started here within [`TICKET_TTL`].
+    Live(AttemptPurpose),
+    /// A purpose was parked for this state but outlived [`TICKET_TTL`].
+    Expired,
+    /// Nothing was parked for this state: never issued here, or already
+    /// taken by an earlier callback.
+    Missing,
+}
+
 /// The in-memory side of federated sign-in: kirino's one-time attempt
 /// store, the tickets that unlock an attempt, the purpose parked behind
 /// each `state` (the browser only carries the state back) and the
@@ -1082,14 +1286,15 @@ impl AttemptStore {
     }
 
     /// The purpose parked behind `state`, taken out (the attempt is spent
-    /// in the same callback).
-    fn take_purpose(&self, state: &str) -> Option<AttemptPurpose> {
-        self.purposes
-            .lock()
-            .expect("purposes mutex")
-            .remove(state)
-            .filter(|(_, expires)| *expires > Instant::now())
-            .map(|(purpose, _)| purpose)
+    /// in the same callback). What the lookup found is the sign-in log's
+    /// only way to tell an attempt that outlived its ticket from a state
+    /// that was never issued here: kirino's store answers `None` for both.
+    fn take_purpose(&self, state: &str) -> PurposeTaken {
+        match self.purposes.lock().expect("purposes mutex").remove(state) {
+            Some((purpose, expires)) if expires > Instant::now() => PurposeTaken::Live(purpose),
+            Some(_) => PurposeTaken::Expired,
+            None => PurposeTaken::Missing,
+        }
     }
 
     /// Park a finished sign-in and return the one-time code that claims it.
@@ -1146,9 +1351,11 @@ impl std::fmt::Debug for AuthState {
 }
 
 impl AuthState {
-    /// The state for a configured deployment.
+    /// The state for a configured deployment. The transport is wrapped in
+    /// the leg-logging fetcher, so every provider leg leaves its event.
     #[must_use]
     pub fn new(catalog: ProviderCatalog, http: Arc<dyn HttpFetcher>) -> Self {
+        let http: Arc<dyn HttpFetcher> = Arc::new(ObservedFetcher::new(&catalog, http));
         Self {
             catalog,
             attempts: AttemptStore::new(),
@@ -1250,6 +1457,104 @@ pub fn safe_return_to(catalog: &ProviderCatalog, raw: Option<&str>) -> Option<St
     safe_return_path(raw, &catalog.return_origins())
 }
 
+/// A word the sign-in log may spell as it arrived: ASCII letters, digits,
+/// `_` and `-`, up to 64 of them. Anything else — a path segment, a
+/// provider's `error` code — is logged as `malformed` instead: the two
+/// OAuth routes are public, and a logged value is a line somebody greps.
+#[must_use]
+fn loggable(raw: &str) -> &str {
+    let plain = !raw.is_empty()
+        && raw.len() <= 64
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if plain {
+        raw
+    } else {
+        "malformed"
+    }
+}
+
+/// How a refused callback is logged: the `outcome` keyword its problem
+/// maps onto and, for a provider that answered with an OAuth error, that
+/// `error` code — a word of the provider's closed vocabulary, never its
+/// `error_description` (prose, and it may say anything). `state_expired`
+/// is whether a purpose was parked for this state and had outlived its
+/// ticket: kirino's store answers an expired attempt and an unknown one
+/// alike, so this is the only way the two are told apart.
+#[must_use]
+fn callback_outcome(
+    problem: &CallbackProblem,
+    state_expired: bool,
+) -> (&'static str, Option<&str>) {
+    match problem {
+        CallbackProblem::ProviderDenied { error, .. } => ("provider_error", Some(loggable(error))),
+        CallbackProblem::MissingState | CallbackProblem::ProviderMismatch => {
+            ("unknown_state", None)
+        }
+        CallbackProblem::UnknownState => (
+            if state_expired {
+                "expired"
+            } else {
+                "unknown_state"
+            },
+            None,
+        ),
+        CallbackProblem::BindingMismatch => ("binding_mismatch", None),
+        CallbackProblem::MissingCode => ("missing_code", None),
+        CallbackProblem::TokenInvalid(_) => ("token_invalid", None),
+        CallbackProblem::IdTokenInvalid(_) => ("id_token_invalid", None),
+        CallbackProblem::IdentityEmpty => ("identity_empty", None),
+        CallbackProblem::Transport(_) => ("transport_error", None),
+    }
+}
+
+/// The purpose of an attempt, as the sign-in log spells it.
+fn purpose_name(purpose: &AttemptPurpose) -> &'static str {
+    match purpose {
+        AttemptPurpose::Login { .. } => "login",
+        AttemptPurpose::Link { .. } => "link",
+    }
+}
+
+/// Log how a signed-in identity resolved — the event every finished
+/// protocol leg gets before the browser is redirected. The mailbox
+/// address is not in it (whose mailbox signed in is the session store's
+/// business, not the log's); a refusal names its reason from the closed
+/// wire vocabulary, the same word the browser is redirected with.
+fn log_identity(provider: &str, purpose: &'static str, outcome: &CallbackOutcome) {
+    match outcome {
+        CallbackOutcome::Handoff { .. } => tracing::info!(
+            provider,
+            outcome = "session_minted",
+            purpose,
+            "provider sign-in identity"
+        ),
+        CallbackOutcome::Linked { .. } => tracing::info!(
+            provider,
+            outcome = "linked",
+            purpose,
+            "provider sign-in identity"
+        ),
+        CallbackOutcome::Failed {
+            reason: OAuthError::Unlinked,
+            ..
+        } => tracing::warn!(
+            provider,
+            outcome = "unlinked",
+            purpose,
+            "provider sign-in identity"
+        ),
+        CallbackOutcome::Failed { reason, .. } => tracing::warn!(
+            provider,
+            outcome = "refused",
+            reason = %reason.as_str(),
+            purpose,
+            "provider sign-in identity"
+        ),
+    }
+}
+
 /// `session.oauthBegin`: start a sign-in and answer the same-origin path
 /// the browser navigates to (the one-time ticket rides its query).
 ///
@@ -1306,19 +1611,35 @@ pub async fn complete(
     binding: Option<&str>,
 ) -> CallbackOutcome {
     let fail = |reason: OAuthError, link: bool| CallbackOutcome::Failed { reason, link };
+    let arrived = Instant::now();
     let Some(built_in) = app.auth.catalog.provider(provider) else {
+        tracing::warn!(
+            provider = %loggable(provider),
+            outcome = "unknown_provider",
+            "provider sign-in callback"
+        );
         return fail(OAuthError::UnknownProvider, false);
     };
     let Some(redirect_uri) = app.auth.catalog.redirect_uri(provider) else {
+        tracing::warn!(
+            provider,
+            outcome = "not_configured",
+            "provider sign-in callback"
+        );
         return fail(OAuthError::NotConfigured, false);
     };
     // The purpose rides the state — the browser carries nothing else back.
     // MUT:purpose-with-state — a callback whose state has no parked purpose
     // (never issued here, or a restart) must not sign anybody in.
-    let purpose = query
+    let taken = query
         .state
         .as_deref()
-        .and_then(|state| app.auth.attempts.take_purpose(state));
+        .map(|state| app.auth.attempts.take_purpose(state));
+    let state_expired = matches!(taken, Some(PurposeTaken::Expired));
+    let purpose = match taken {
+        Some(PurposeTaken::Live(purpose)) => Some(purpose),
+        _ => None,
+    };
     let link = matches!(purpose, Some(AttemptPurpose::Link { .. }));
     let finished = finish(
         app.auth.http.as_ref(),
@@ -1331,19 +1652,53 @@ pub async fn complete(
     .await;
     let login = match finished {
         Ok(login) => login,
-        Err(problem) => return fail(problem.into(), link),
+        Err(problem) => {
+            // MUT:callback-outcome — a refused callback is logged by the
+            // keyword its problem maps onto, at warn; the `code` and the
+            // `state` of the query are never in the event, and neither is
+            // any prose the problem carries.
+            let (outcome, oauth_error) = callback_outcome(&problem, state_expired);
+            tracing::warn!(
+                provider,
+                outcome,
+                oauth_error = oauth_error.map(tracing::field::display),
+                elapsed_ms = elapsed_ms(arrived),
+                "provider sign-in callback"
+            );
+            return fail(problem.into(), link);
+        }
     };
     let Some(purpose) = purpose else {
+        tracing::warn!(
+            provider,
+            outcome = if state_expired {
+                "expired"
+            } else {
+                "unknown_state"
+            },
+            elapsed_ms = elapsed_ms(arrived),
+            "provider sign-in callback"
+        );
         return fail(OAuthError::State, link);
     };
-    match purpose {
+    tracing::info!(
+        provider,
+        outcome = "ok",
+        purpose = %purpose_name(&purpose),
+        elapsed_ms = elapsed_ms(arrived),
+        "provider sign-in callback"
+    );
+    let purpose_label = purpose_name(&purpose);
+    let outcome = match purpose {
         AttemptPurpose::Link { address } => {
             link_identity(app, &login.identity, &address, provider).await
         }
         AttemptPurpose::Login { .. } => {
             sign_in(app, &login.identity, login.return_to.as_deref()).await
         }
-    }
+    };
+    log_identity(provider, purpose_label, &outcome);
+    outcome
 }
 
 /// The sign-in leg: the identity must already be linked; the session is
@@ -1533,11 +1888,22 @@ async fn oauth_start(
     Path(provider): Path<String>,
     RawQuery(query): RawQuery,
 ) -> Response {
+    // MUT:start-refusal-logged — every refusal on this route is logged with
+    // the word the browser is redirected with, and the ticket never is.
+    let refused = |reason: OAuthError| {
+        tracing::warn!(
+            provider = %loggable(&provider),
+            outcome = "refused",
+            reason = %reason.as_str(),
+            "provider sign-in start"
+        );
+        failure(reason)
+    };
     let Some(built_in) = app.auth.catalog.provider(&provider) else {
-        return failure(OAuthError::UnknownProvider);
+        return refused(OAuthError::UnknownProvider);
     };
     let Some(redirect_uri) = app.auth.catalog.redirect_uri(&provider) else {
-        return failure(OAuthError::NotConfigured);
+        return refused(OAuthError::NotConfigured);
     };
     let Some(ticket) = query
         .as_deref()
@@ -1548,7 +1914,7 @@ async fn oauth_start(
         })
         .map(|(_, value)| value)
     else {
-        return failure(OAuthError::State);
+        return refused(OAuthError::State);
     };
     // MUT:ticket-single-use — the ticket is spent here, once; a replayed
     // one finds nothing.
@@ -1556,19 +1922,28 @@ async fn oauth_start(
     // route it was minted for. A ticket presented on another provider's
     // route is refused WITHOUT being consumed: the check and the removal
     // are one step, so a wrong turn costs the browser nothing.
-    let attempt = match app.auth.attempts.take_ticket_for(&ticket, &provider) {
-        Ok((attempt, _purpose)) => attempt,
-        Err(TicketRefusal::Mismatch) => return failure(OAuthError::MismatchProvider),
-        Err(TicketRefusal::Unknown) => return failure(OAuthError::State),
+    let (attempt, purpose) = match app.auth.attempts.take_ticket_for(&ticket, &provider) {
+        Ok(spent) => spent,
+        Err(TicketRefusal::Mismatch) => return refused(OAuthError::MismatchProvider),
+        Err(TicketRefusal::Unknown) => return refused(OAuthError::State),
     };
     let Some(binding) = attempt.browser_binding.clone() else {
-        return failure(OAuthError::State);
+        return refused(OAuthError::State);
     };
     let target = authorize_url(
         &built_in.metadata,
         &built_in.client,
         &redirect_uri,
         &attempt,
+    );
+    tracing::info!(
+        provider,
+        outcome = "begun",
+        purpose = %purpose_name(&purpose),
+        // MUT:return-presence-only — whether the browser asked to land
+        // somewhere is logged; where, never: a return path carries a query.
+        return_to_present = matches!(purpose, AttemptPurpose::Login { return_to: Some(_) }),
+        "provider sign-in start"
     );
     redirect(
         target.to_string(),
@@ -2571,14 +2946,349 @@ mod tests {
             )
             .await
             .expect("begin");
-        assert!(attempts.take_purpose("unknown-state").is_none());
+        assert_eq!(
+            attempts.take_purpose("unknown-state"),
+            PurposeTaken::Missing
+        );
         assert_eq!(
             attempts.take_purpose(&attempt.state),
-            Some(AttemptPurpose::Link {
+            PurposeTaken::Live(AttemptPurpose::Link {
                 address: Address::parse("a@example.test").expect("address")
             })
         );
-        assert!(attempts.take_purpose(&attempt.state).is_none());
+        assert_eq!(attempts.take_purpose(&attempt.state), PurposeTaken::Missing);
+        // MUT:expired-purpose — a purpose parked for a state that outlived
+        // its ticket is told apart from one never issued: the same refusal
+        // as before (nothing is handed out), but the lookup says which.
+        // (The parked instant is set by hand: the ticket's ten minutes are
+        // not waited for.)
+        let stale = "stale-state".to_owned();
+        let long_gone = Instant::now()
+            .checked_sub(Duration::from_secs(1))
+            .expect("the monotonic clock reaches back a second");
+        attempts.purposes.lock().expect("purposes mutex").insert(
+            stale.clone(),
+            (
+                AttemptPurpose::Login {
+                    return_to: Some("/inbox".to_owned()),
+                },
+                long_gone,
+            ),
+        );
+        assert_eq!(attempts.take_purpose(&stale), PurposeTaken::Expired);
+        assert_eq!(attempts.take_purpose(&stale), PurposeTaken::Missing);
+    }
+
+    #[test]
+    fn callback_problems_map_onto_the_log_vocabulary() {
+        use CallbackProblem::{
+            BindingMismatch, IdTokenInvalid, IdentityEmpty, MissingCode, MissingState,
+            ProviderDenied, ProviderMismatch, TokenInvalid, Transport, UnknownState,
+        };
+        // MUT:callback-outcome — every kirino problem is one outcome keyword,
+        // and the prose a problem may carry (a token answer, a description)
+        // is not in it.
+        let denied = ProviderDenied {
+            error: "access_denied".to_owned(),
+            description: Some("user denied, token xyz".to_owned()),
+        };
+        for (problem, outcome) in [
+            (denied, "provider_error"),
+            (MissingState, "unknown_state"),
+            (UnknownState, "unknown_state"),
+            (BindingMismatch, "binding_mismatch"),
+            (ProviderMismatch, "unknown_state"),
+            (MissingCode, "missing_code"),
+            (
+                TokenInvalid("unreadable answer: secret-ish".to_owned()),
+                "token_invalid",
+            ),
+            (IdTokenInvalid("exp claim".to_owned()), "id_token_invalid"),
+            (IdentityEmpty, "identity_empty"),
+            (
+                Transport("identity provider unreachable: secret-ish".to_owned()),
+                "transport_error",
+            ),
+        ] {
+            let (logged, oauth_error) = callback_outcome(&problem, false);
+            assert_eq!(logged, outcome, "{problem:?}");
+            // Only the provider's `error` code rides along.
+            assert_eq!(
+                oauth_error.map(str::to_owned),
+                (outcome == "provider_error").then(|| "access_denied".to_owned()),
+                "{problem:?}"
+            );
+        }
+        // MUT:expired-purpose — an unknown state whose purpose was parked
+        // here and outlived its ticket is logged as expired, not as unknown.
+        assert_eq!(callback_outcome(&UnknownState, true).0, "expired");
+        assert_eq!(
+            callback_outcome(&BindingMismatch, true).0,
+            "binding_mismatch"
+        );
+        // MUT:callback-outcome — the provider's error code is logged only
+        // as a plain word; a prose-y, control-character, empty or
+        // oversized value is not.
+        for (error, logged) in [
+            ("access_denied", "access_denied"),
+            ("invalid_client-2", "invalid_client-2"),
+            ("", "malformed"),
+            ("user denied token xyz", "malformed"),
+            ("a\nb", "malformed"),
+            ("Access Denied", "malformed"),
+        ] {
+            let problem = ProviderDenied {
+                error: error.to_owned(),
+                description: None,
+            };
+            assert_eq!(
+                callback_outcome(&problem, false).1,
+                Some(logged),
+                "{error:?}"
+            );
+        }
+        let oversized = "x".repeat(65);
+        assert_eq!(
+            callback_outcome(
+                &ProviderDenied {
+                    error: oversized,
+                    description: None
+                },
+                false
+            )
+            .1,
+            Some("malformed")
+        );
+        let longest = "x".repeat(64);
+        assert_eq!(
+            callback_outcome(
+                &ProviderDenied {
+                    error: longest.clone(),
+                    description: None
+                },
+                false
+            )
+            .1,
+            Some(longest.as_str())
+        );
+        // The same word-check gates a route's provider segment.
+        assert_eq!(loggable("github"), "github");
+        assert_eq!(loggable("git lab?x=1\n"), "malformed");
+    }
+
+    /// What `ReqwestFetcher` makes of a provider answer with `status` and `body`.
+    async fn answered(status: axum::http::StatusCode, body: &'static str) -> anyhow::Result<Value> {
+        ReqwestFetcher::json(reqwest::Response::from(
+            axum::http::Response::builder()
+                .status(status)
+                .body(body)
+                .expect("response"),
+        ))
+        .await
+    }
+
+    #[tokio::test]
+    async fn the_reqwest_transport_classifies_what_the_provider_answered() {
+        // MUT:leg-outcome — the transport's failure is a typed one: the
+        // status alone for a non-2xx answer (never the body), `Unreadable`
+        // for a 2xx that is not JSON, and no error at all for a good one.
+        let refused = answered(
+            axum::http::StatusCode::UNAUTHORIZED,
+            "{\"error\":\"invalid_client\",\"code\":\"secret-code\"}",
+        )
+        .await
+        .expect_err("a 401 is an error");
+        assert_eq!(
+            refused.downcast_ref::<FetchFailure>(),
+            Some(&FetchFailure::Status(401)),
+            "{refused:?}"
+        );
+        // MUT:leg-outcome — the body, which may echo the code, is not in
+        // the error either.
+        assert!(!refused.to_string().contains("secret-code"), "{refused}");
+        assert!(
+            !format!("{refused:?}").contains("secret-code"),
+            "{refused:?}"
+        );
+        let unreadable = answered(axum::http::StatusCode::OK, "<html>a WAF page</html>")
+            .await
+            .expect_err("not JSON");
+        assert_eq!(
+            unreadable.downcast_ref::<FetchFailure>(),
+            Some(&FetchFailure::Unreadable),
+            "{unreadable:?}"
+        );
+        assert_eq!(
+            answered(axum::http::StatusCode::OK, "{\"access_token\":\"at\"}")
+                .await
+                .expect("a good answer"),
+            serde_json::json!({ "access_token": "at" })
+        );
+    }
+
+    // ── the sign-in log, read back ─────────────────────────────────────
+
+    // Where the current thread's events go while a capture is installed.
+    thread_local! {
+        static CAPTURE: std::cell::RefCell<Option<Arc<Mutex<Vec<String>>>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// The one subscriber: every event goes to the current thread's
+    /// capture.
+    ///
+    /// comment-gate-ok: test harness — the callsite cache is a fact about
+    /// `tracing`, not about ayane.
+    ///
+    /// A GLOBAL default, installed once — `tracing` caches a
+    /// callsite's interest the first time it is hit, and a thread with no
+    /// subscriber answers `never`, which would silence that callsite on a
+    /// capturing thread forever after (the federated tests found exactly
+    /// that, as a test-order flake).
+    struct CaptureLayer;
+
+    impl<S> tracing_subscriber::Layer<S> for CaptureLayer
+    where
+        S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+    {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            CAPTURE.with(|slot| {
+                if let Some(lines) = slot.borrow().as_ref() {
+                    let mut line = Pairs(Vec::new());
+                    event.record(&mut line);
+                    lines.lock().expect("lines").push(line.0.join(" "));
+                }
+            });
+        }
+    }
+
+    /// `tracing::field::Visit` writing `name=value`, strings as they are.
+    struct Pairs(Vec<String>);
+
+    impl tracing::field::Visit for Pairs {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.push(format!("{}={value:?}", field.name()));
+        }
+
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.push(format!("{}={value}", field.name()));
+        }
+    }
+
+    /// Ends the capture of the thread it was made on.
+    struct CaptureGuard;
+
+    impl Drop for CaptureGuard {
+        fn drop(&mut self) {
+            CAPTURE.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
+
+    /// Capturing this thread's events, one line each, for as long as the
+    /// guard lives.
+    fn capture() -> (Arc<Mutex<Vec<String>>>, CaptureGuard) {
+        use tracing_subscriber::prelude::*;
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            tracing::subscriber::set_global_default(
+                tracing_subscriber::registry().with(CaptureLayer),
+            )
+            .expect("the subscriber is installed once");
+        });
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        CAPTURE.with(|slot| *slot.borrow_mut() = Some(lines.clone()));
+        (lines, CaptureGuard)
+    }
+
+    #[tokio::test]
+    async fn an_expired_attempt_is_logged_as_expired_by_the_callback() {
+        // MUT:expired-callback — the callback's event says `expired` for a
+        // state whose purpose was parked here and outlived its ticket, and
+        // `unknown_state` for one never issued. kirino's store answers both
+        // alike (`UnknownState`), so only the purpose lookup tells them
+        // apart — and the callback must carry what it found into the event.
+        // The parked instant is set by hand (the ten minutes are not waited
+        // for); the refusal itself is the same as ever (`state`).
+        let mut env = Env::new();
+        github(&mut env);
+        let catalog = ProviderCatalog::from_env_with(read(&env)).expect("catalog");
+        let auth = Arc::new(AuthState::new(catalog, Arc::new(NoFetcher)));
+        let stale = "stale-state-7q3X".to_owned();
+        let long_gone = Instant::now()
+            .checked_sub(Duration::from_secs(1))
+            .expect("the monotonic clock reaches back a second");
+        auth.attempts
+            .purposes
+            .lock()
+            .expect("purposes mutex")
+            .insert(
+                stale.clone(),
+                (AttemptPurpose::Login { return_to: None }, long_gone),
+            );
+        let app = AppState {
+            store: temp_store("expired-callback"),
+            driver: Arc::new(crate::driver::RecordingDriver::new(
+                std::path::PathBuf::from("/nonexistent/docker-compose.yml"),
+            )),
+            config: Arc::new(crate::config::Config {
+                webauthn_rp_id: None,
+                webauthn_origins: Vec::new(),
+                webauthn_rp_name: None,
+                listen: "127.0.0.1:3023".parse().expect("listen"),
+                log_filter: String::new(),
+                state_dir: std::env::temp_dir(),
+                admin_token: None,
+                compose_file: std::path::PathBuf::from("/nonexistent/docker-compose.yml"),
+                cert_file: None,
+                mail: crate::config::MailConfig::default(),
+            }),
+            auth,
+            mail_health: None,
+            pending_totp: Arc::new(Mutex::new(HashMap::new())),
+        };
+        let (lines, _guard) = capture();
+        let code = "authz-CODE-7q3X";
+        let binding = "binding-COOKIE-7q3X";
+        let query = CallbackQuery::new(Some(code.to_owned()), Some(stale.clone()), None, None);
+        let outcome = complete(&app, "github", &query, Some(binding)).await;
+        assert_eq!(
+            outcome,
+            CallbackOutcome::Failed {
+                reason: OAuthError::State,
+                link: false
+            }
+        );
+        let logged = lines.lock().expect("lines").clone();
+        assert_eq!(logged.len(), 1, "{logged:?}");
+        assert!(
+            logged[0].contains("outcome=expired") && logged[0].contains("provider=github"),
+            "{logged:?}"
+        );
+        // MUT:expired-callback — a state never issued here is
+        // unknown_state, not expired.
+        let query = CallbackQuery::new(
+            Some(code.to_owned()),
+            Some("never-issued-7q3X".to_owned()),
+            None,
+            None,
+        );
+        complete(&app, "github", &query, Some(binding)).await;
+        let logged = lines.lock().expect("lines").clone();
+        assert_eq!(logged.len(), 2, "{logged:?}");
+        assert!(logged[1].contains("outcome=unknown_state"), "{logged:?}");
+        // MUT:callback-outcome — neither the states, nor the code, nor the
+        // binding reached a line.
+        let all = logged.join("\n");
+        for secret in [&stale, code, binding, "never-issued-7q3X"] {
+            assert!(
+                !all.contains(secret),
+                "{secret:?} reached the sign-in log:\n{all}"
+            );
+        }
     }
 
     /// The handoff a finished sign-in parks, as `sign_in` builds it.

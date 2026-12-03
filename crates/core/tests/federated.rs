@@ -5,7 +5,9 @@
 //! is pinned here is ayane's policy around it — binding, single use, the
 //! purpose of an attempt, link-only first sign-in, the locked session (the
 //! mailbox password as the account's second factor) and the locked
-//! snapshot writes.
+//! snapshot writes — and, at the end, the sign-in log: one event per
+//! point, read through a thread-local subscriber, and nothing a round trip
+//! carried ever on a line.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -20,11 +22,12 @@ use kirino::auth::identity::external::{ExternalIdentity, ExternalIdentityStore};
 use kirino::auth::passport::oauth::HttpFetcher;
 use serde_json::{json, Value};
 use tower::ServiceExt;
+use tracing_subscriber::prelude::*;
 use url::Url;
 
 use ayane::auth::{
-    AuthState, IdentityLinks, ProviderCatalog, GITHUB_CLIENT_ID_ENV, GOOGLE_CLIENT_ID_ENV,
-    PUBLIC_BASE_URL_ENV,
+    AuthState, FetchFailure, IdentityLinks, ProviderCatalog, GITHUB_CLIENT_ID_ENV,
+    GOOGLE_CLIENT_ID_ENV, PUBLIC_BASE_URL_ENV,
 };
 use ayane::rpc::WsContext;
 use ayane::state::AppState;
@@ -38,6 +41,13 @@ const ADMIN: &str = "admin-secret-token";
 const BASE: &str = "https://mail.example.test";
 /// GitHub's subject the scripted provider answers with.
 const SUBJECT: u64 = 12345;
+/// The access token the scripted provider mints — a secret the sign-in log
+/// must never carry.
+const ACCESS_TOKEN: &str = "at-scripted";
+/// The ID token the scripted provider mints alongside it.
+const ID_TOKEN: &str = "idt-scripted";
+/// The email the scripted userinfo carries.
+const EMAIL: &str = "octocat@example.com";
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("ayane-federated-{tag}-{}", uuid::Uuid::new_v4()));
@@ -45,11 +55,33 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-/// The provider, scripted: one access token, one subject.
+/// The provider, scripted: one access token, one subject. A test may arm
+/// one leg to fail with an error of its choosing (`fail`).
+///
+/// comment-gate-ok: test harness, not the code under test.
 #[derive(Default)]
 struct Scripted {
     subject: AtomicU64,
     calls: Mutex<Vec<String>>,
+    /// The next call of a leg (`"token"` / `"userinfo"`) answers this
+    /// error instead — once.
+    failure: Mutex<Option<(&'static str, anyhow::Error)>>,
+}
+
+impl Scripted {
+    /// Make the next call of `leg` fail with `error`.
+    fn fail(&self, leg: &'static str, error: anyhow::Error) {
+        *self.failure.lock().expect("failure") = Some((leg, error));
+    }
+
+    /// The armed failure for `leg`, if this is the call it was armed for.
+    fn take_failure(&self, leg: &str) -> Option<anyhow::Error> {
+        let mut armed = self.failure.lock().expect("failure");
+        match armed.as_ref() {
+            Some((armed_leg, _)) if *armed_leg == leg => armed.take().map(|(_, error)| error),
+            _ => None,
+        }
+    }
 }
 
 #[async_trait]
@@ -63,7 +95,10 @@ impl HttpFetcher for Scripted {
             .lock()
             .expect("calls")
             .push(format!("form {}", url.path()));
-        Ok(json!({ "access_token": "at-scripted", "token_type": "Bearer" }))
+        if let Some(error) = self.take_failure("token") {
+            return Err(error);
+        }
+        Ok(json!({ "access_token": ACCESS_TOKEN, "token_type": "Bearer", "id_token": ID_TOKEN }))
     }
 
     async fn post_json(&self, url: &Url, body: &Value) -> anyhow::Result<Value> {
@@ -78,20 +113,27 @@ impl HttpFetcher for Scripted {
             .lock()
             .expect("calls")
             .push(format!("json {}", url.path()));
-        Ok(json!({ "access_token": "at-scripted", "token_type": "Bearer" }))
+        if let Some(error) = self.take_failure("token") {
+            return Err(error);
+        }
+        Ok(json!({ "access_token": ACCESS_TOKEN, "token_type": "Bearer", "id_token": ID_TOKEN }))
     }
 
     async fn get_bearer(&self, url: &Url, access_token: &str) -> anyhow::Result<Value> {
         assert_eq!(url.as_str(), "https://api.github.com/user");
-        assert_eq!(access_token, "at-scripted");
+        assert_eq!(access_token, ACCESS_TOKEN);
         self.calls
             .lock()
             .expect("calls")
             .push("bearer /user".to_owned());
+        if let Some(error) = self.take_failure("userinfo") {
+            return Err(error);
+        }
         Ok(json!({
             "id": self.subject.load(Ordering::SeqCst),
             "login": "octocat",
             "name": "The Octocat",
+            "email": EMAIL,
         }))
     }
 }
@@ -114,6 +156,8 @@ fn fixture(tag: &str) -> Fixture {
 /// wrong-route refusals need, since a route only exists for a configured
 /// provider.
 fn fixture_with(tag: &str, google: bool) -> Fixture {
+    // Before any sign-in event can be emitted (see `LogLayer`).
+    subscriber_once();
     let root = temp_dir(tag);
     let store = Arc::new(RedbStateStore::open(root.join("store.redb")).expect("store"));
     let mk = |raw: &str, admin: bool| ayane_proto::Account {
@@ -177,6 +221,7 @@ fn fixture_with(tag: &str, google: bool) -> Fixture {
     let http = Arc::new(Scripted {
         subject: AtomicU64::new(SUBJECT),
         calls: Mutex::new(Vec::new()),
+        failure: Mutex::new(None),
     });
     let app = AppState {
         store: store.clone(),
@@ -1669,4 +1714,622 @@ async fn admin_slice_writes_do_not_drop_a_link_committed_meanwhile() {
         .accounts
         .iter()
         .any(|account| account.address.as_str() == "nobody@example.test"));
+}
+
+// ── the sign-in log ──────────────────────────────────────────────────────
+
+/// Every `tracing` event emitted on this thread while a [`Log`] is
+/// installed, as its `name=value` pairs (the level as `level=…`, the
+/// message as `message=…`).
+///
+/// comment-gate-ok: test harness, not the code under test.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<Vec<String>>>>);
+
+// Where the current thread's events go: `Some` for as long as a capture
+// is installed on it, `None` otherwise.
+thread_local! {
+    static CAPTURE: std::cell::RefCell<Option<Log>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The binary's one subscriber: every event goes to the current thread's
+/// capture, if it has one.
+///
+/// comment-gate-ok: test harness — why the capture needs a global
+/// subscriber is a fact about `tracing`, not about ayane.
+///
+/// A GLOBAL default is what makes the capture
+/// reliable: `tracing` caches a callsite's interest the first time it is
+/// hit, and a thread with no subscriber answers `never` — which would
+/// silence that callsite on a capturing thread forever after, whichever
+/// test ran first. With a subscriber everywhere the interest is weighed
+/// per event, and the thread-local slot says where an event goes
+/// (nowhere, outside a capture), so parallel tests are untouched.
+struct LogLayer;
+
+impl<S> tracing_subscriber::Layer<S> for LogLayer
+where
+    S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+{
+    fn on_event(
+        &self,
+        event: &tracing::Event<'_>,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        CAPTURE.with(|slot| {
+            if let Some(log) = slot.borrow().as_ref() {
+                let mut pairs = vec![format!("level={}", event.metadata().level())];
+                event.record(&mut Pairs(&mut pairs));
+                log.0.lock().expect("log").push(pairs);
+            }
+        });
+    }
+}
+
+/// The process-wide subscriber, installed exactly once. Every fixture
+/// calls it before any sign-in event can be emitted (see [`LogLayer`]).
+fn subscriber_once() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        tracing::subscriber::set_global_default(tracing_subscriber::registry().with(LogLayer))
+            .expect("the subscriber is installed once");
+    });
+}
+
+/// Ends the capture of the thread it was made on.
+struct CaptureGuard;
+
+impl Drop for CaptureGuard {
+    fn drop(&mut self) {
+        CAPTURE.with(|slot| *slot.borrow_mut() = None);
+    }
+}
+
+/// `tracing::field::Visit` writing `name=value`, strings as they are.
+struct Pairs<'a>(&'a mut Vec<String>);
+
+impl tracing::field::Visit for Pairs<'_> {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        self.0.push(format!("{}={value:?}", field.name()));
+    }
+
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        self.0.push(format!("{}={value}", field.name()));
+    }
+}
+
+impl Log {
+    /// Capturing this thread's events for as long as the guard lives.
+    fn install() -> (Self, CaptureGuard) {
+        subscriber_once();
+        let log = Self::default();
+        CAPTURE.with(|slot| *slot.borrow_mut() = Some(log.clone()));
+        (log, CaptureGuard)
+    }
+
+    /// Forget everything captured so far.
+    fn clear(&self) {
+        self.0.lock().expect("log").clear();
+    }
+
+    /// The events carrying `message`, each as its pairs.
+    fn events(&self, message: &str) -> Vec<Vec<String>> {
+        self.0
+            .lock()
+            .expect("log")
+            .iter()
+            .filter(|pairs| {
+                pairs
+                    .iter()
+                    .any(|pair| pair == &format!("message={message}"))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Every event, one line each.
+    fn lines(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .expect("log")
+            .iter()
+            .map(|pairs| pairs.join(" "))
+            .collect()
+    }
+}
+
+/// One event's shape: its pairs sorted, without the elapsed time (a
+/// duration is not comparable) — so a field set is asserted as a whole.
+fn shape(pairs: &[String]) -> String {
+    let mut kept: Vec<String> = pairs
+        .iter()
+        .filter(|pair| !pair.starts_with("elapsed_ms="))
+        .cloned()
+        .collect();
+    kept.sort();
+    kept.join(" | ")
+}
+
+/// The shapes of every event carrying `message`, sorted — comparable to a
+/// list of expected shapes.
+fn shapes(log: &Log, message: &str) -> Vec<String> {
+    let mut found: Vec<String> = log
+        .events(message)
+        .iter()
+        .map(|pairs| shape(pairs))
+        .collect();
+    found.sort();
+    found
+}
+
+fn level_shape(message: &str, level: &str, pairs: &[&str]) -> String {
+    let mut all: Vec<String> = pairs.iter().map(|pair| (*pair).to_owned()).collect();
+    all.push(format!("level={level}"));
+    all.push(format!("message={message}"));
+    all.sort();
+    all.join(" | ")
+}
+
+#[tokio::test]
+async fn the_sign_in_log_names_every_point_and_never_a_secret() {
+    let fx = fixture("log-clean");
+    let (log, _guard) = Log::install();
+    // comment-gate-ok: fixture setup — which path the round trip takes,
+    // not a claim about the code under test.
+    // alice is linked, so the round trip runs every point to its end.
+    IdentityLinks::new(fx.store.clone())
+        .link(
+            &ExternalIdentity::opaque("github", SUBJECT.to_string()),
+            account_id(&fx, "alice@example.test"),
+        )
+        .await
+        .expect("pre-link");
+    let (href, authorize, binding) = start(
+        &fx,
+        json!({ "provider": "github", "returnTo": "/inbox?box=Sent" }),
+    )
+    .await;
+    let state = query_value(&authorize, "state").expect("state");
+    let ticket = href.split("ticket=").nth(1).expect("ticket").to_owned();
+    let code = "authz-CODE-7q3X";
+    let landed = callback(&fx, &authorize, &format!("code={code}"), Some(&binding)).await;
+    let handoff = landed
+        .strip_prefix("/login?handoff=")
+        .unwrap_or_else(|| panic!("{landed}"))
+        .to_owned();
+
+    // MUT:log-points — one event per point and no second line for any of
+    // them; each names the provider and its outcome.
+    let lines = log.lines();
+    assert_eq!(lines.len(), 5, "{lines:#?}");
+    assert_eq!(
+        shapes(&log, "provider sign-in start"),
+        [level_shape(
+            "provider sign-in start",
+            "INFO",
+            &[
+                "provider=github",
+                "outcome=begun",
+                "purpose=login",
+                "return_to_present=true"
+            ]
+        )]
+    );
+    // MUT:leg-elapsed — the callback and both provider legs carry their
+    // elapsed time; the legs are named by their provider.
+    for message in [
+        "provider sign-in callback",
+        "provider token exchange",
+        "provider userinfo fetch",
+    ] {
+        let events = log.events(message);
+        assert_eq!(events.len(), 1, "{message}: {events:?}");
+        assert!(
+            events[0].iter().any(|pair| pair.starts_with("elapsed_ms=")),
+            "{message} without its elapsed time: {events:?}"
+        );
+    }
+    assert_eq!(
+        shapes(&log, "provider sign-in callback"),
+        [level_shape(
+            "provider sign-in callback",
+            "INFO",
+            &["provider=github", "outcome=ok", "purpose=login"]
+        )]
+    );
+    assert_eq!(
+        shapes(&log, "provider token exchange"),
+        [level_shape(
+            "provider token exchange",
+            "INFO",
+            &["provider=github", "outcome=ok"]
+        )]
+    );
+    assert_eq!(
+        shapes(&log, "provider userinfo fetch"),
+        [level_shape(
+            "provider userinfo fetch",
+            "INFO",
+            &["provider=github", "outcome=ok"]
+        )]
+    );
+    assert_eq!(
+        shapes(&log, "provider sign-in identity"),
+        [level_shape(
+            "provider sign-in identity",
+            "INFO",
+            &["provider=github", "outcome=session_minted", "purpose=login"]
+        )]
+    );
+
+    // MUT:no-secret-in-log — nothing the round trip carried rides a line:
+    // not the authorization code, not the state, not the binding cookie,
+    // not the ticket, not the handoff, not a token, not the userinfo, not
+    // the return path, not the mailbox.
+    let all = lines.join("\n");
+    for secret in [
+        code,
+        state.as_str(),
+        binding.as_str(),
+        ticket.as_str(),
+        handoff.as_str(),
+        ACCESS_TOKEN,
+        ID_TOKEN,
+        EMAIL,
+        "/inbox?box=Sent",
+        "alice@example.test",
+    ] {
+        assert!(
+            !all.contains(secret),
+            "{secret:?} reached the sign-in log:\n{all}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_refused_callback_is_logged_by_its_outcome_at_warn() {
+    let fx = fixture("log-refused");
+    let (log, _guard) = Log::install();
+    let code = "authz-CODE-7q3X";
+    let mut secrets = vec![code.to_owned()];
+
+    // MUT:binding-mismatch-logged — the callback without its browser's
+    // cookie is refused as before, and the refusal is a warn event naming
+    // the outcome.
+    let (_, authorize, _) = start(&fx, json!({ "provider": "github" })).await;
+    secrets.push(query_value(&authorize, "state").expect("state"));
+    let landed = callback(&fx, &authorize, &format!("code={code}"), None).await;
+    assert_eq!(landed, "/login?oauth_error=binding");
+    assert_eq!(
+        shapes(&log, "provider sign-in callback"),
+        [level_shape(
+            "provider sign-in callback",
+            "WARN",
+            &["provider=github", "outcome=binding_mismatch"]
+        )]
+    );
+    log.clear();
+
+    // MUT:binding-mismatch-logged — a foreign cookie: the same refusal, the
+    // same event.
+    let (_, authorize, _) = start(&fx, json!({ "provider": "github" })).await;
+    secrets.push(query_value(&authorize, "state").expect("state"));
+    let landed = callback(
+        &fx,
+        &authorize,
+        &format!("code={code}"),
+        Some("not-the-binding"),
+    )
+    .await;
+    assert_eq!(landed, "/login?oauth_error=binding");
+    assert_eq!(
+        shapes(&log, "provider sign-in callback"),
+        [level_shape(
+            "provider sign-in callback",
+            "WARN",
+            &["provider=github", "outcome=binding_mismatch"]
+        )]
+    );
+    log.clear();
+
+    // MUT:callback-outcome — a state that was never issued is unknown_state.
+    let (_, authorize, binding) = start(&fx, json!({ "provider": "github" })).await;
+    secrets.push(query_value(&authorize, "state").expect("state"));
+    secrets.push(binding.clone());
+    let uri = format!("/api/auth/oauth/github/callback?code={code}&state=never-issued");
+    let (_, headers, _) = request(
+        &fx.app,
+        &uri,
+        Some(&format!("ayane_oauth_binding={binding}")),
+    )
+    .await;
+    assert_eq!(location(&headers), "/login?oauth_error=state");
+    assert_eq!(
+        shapes(&log, "provider sign-in callback"),
+        [level_shape(
+            "provider sign-in callback",
+            "WARN",
+            &["provider=github", "outcome=unknown_state"]
+        )]
+    );
+    log.clear();
+
+    // MUT:callback-outcome — the provider answered with an error instead
+    // of a code: the outcome is the refusal, the OAuth error code rides
+    // along as a word, and the provider's description — prose — never does.
+    let (_, authorize, binding) = start(&fx, json!({ "provider": "github" })).await;
+    secrets.push(query_value(&authorize, "state").expect("state"));
+    let uri = format!(
+        "/api/auth/oauth/github/callback?error=access_denied&error_description=user+denied+token+xyz&state={}",
+        query_value(&authorize, "state").expect("state")
+    );
+    let (_, headers, _) = request(
+        &fx.app,
+        &uri,
+        Some(&format!("ayane_oauth_binding={binding}")),
+    )
+    .await;
+    assert_eq!(location(&headers), "/login?oauth_error=denied");
+    assert_eq!(
+        shapes(&log, "provider sign-in callback"),
+        [level_shape(
+            "provider sign-in callback",
+            "WARN",
+            &[
+                "provider=github",
+                "outcome=provider_error",
+                "oauth_error=access_denied"
+            ]
+        )]
+    );
+    log.clear();
+
+    // MUT:identity-outcome — an unlinked identity: the protocol leg is
+    // fine (the callback is ok at info), the identity is refused at warn.
+    let landed = round_trip(
+        &fx,
+        json!({ "provider": "github" }),
+        &format!("code={code}"),
+    )
+    .await;
+    assert_eq!(landed, "/login?oauth_error=unlinked");
+    assert_eq!(
+        shapes(&log, "provider sign-in callback"),
+        [level_shape(
+            "provider sign-in callback",
+            "INFO",
+            &["provider=github", "outcome=ok", "purpose=login"]
+        )]
+    );
+    assert_eq!(
+        shapes(&log, "provider sign-in identity"),
+        [level_shape(
+            "provider sign-in identity",
+            "WARN",
+            &["provider=github", "outcome=unlinked", "purpose=login"]
+        )]
+    );
+    // MUT:callback-outcome — no refused callback's code, state or binding
+    // reached a line, and neither did the provider's prose.
+    let all = log.lines().join("\n");
+    secrets.extend(["never-issued", "token+xyz", "user denied"].map(str::to_owned));
+    for secret in &secrets {
+        assert!(
+            !all.contains(secret.as_str()),
+            "{secret:?} reached the sign-in log:\n{all}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_failing_provider_leg_is_logged_by_its_outcome_with_its_elapsed_time() {
+    let fx = fixture("log-legs");
+    let (log, _guard) = Log::install();
+
+    // MUT:leg-outcome — the token endpoint answers 401: the leg says so by
+    // its status (never by the body), the callback by the transport, and no
+    // userinfo leg runs.
+    fx.http
+        .fail("token", anyhow::Error::new(FetchFailure::Status(401)));
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=c1").await;
+    assert_eq!(landed, "/login?oauth_error=unreachable");
+    assert_eq!(
+        fx.http.calls.lock().expect("calls").len(),
+        1,
+        "the token leg ran; the userinfo leg never did"
+    );
+    let token = log.events("provider token exchange");
+    assert_eq!(token.len(), 1, "{token:?}");
+    assert!(
+        token[0].iter().any(|pair| pair.starts_with("elapsed_ms=")),
+        "{token:?}"
+    );
+    assert_eq!(
+        shapes(&log, "provider token exchange"),
+        [level_shape(
+            "provider token exchange",
+            "WARN",
+            &["provider=github", "outcome=http_status_401"]
+        )]
+    );
+    assert!(log.events("provider userinfo fetch").is_empty());
+    assert_eq!(
+        shapes(&log, "provider sign-in callback"),
+        [level_shape(
+            "provider sign-in callback",
+            "WARN",
+            &["provider=github", "outcome=transport_error"]
+        )]
+    );
+    assert!(log.events("provider sign-in identity").is_empty());
+    log.clear();
+
+    // MUT:leg-outcome — the userinfo read times out: the token leg is
+    // fine, the userinfo leg says timeout, the callback is still
+    // unreachable.
+    fx.http
+        .fail("userinfo", anyhow::Error::new(FetchFailure::Timeout));
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=c2").await;
+    assert_eq!(landed, "/login?oauth_error=unreachable");
+    assert_eq!(
+        shapes(&log, "provider token exchange"),
+        [level_shape(
+            "provider token exchange",
+            "INFO",
+            &["provider=github", "outcome=ok"]
+        )]
+    );
+    assert_eq!(
+        shapes(&log, "provider userinfo fetch"),
+        [level_shape(
+            "provider userinfo fetch",
+            "WARN",
+            &["provider=github", "outcome=timeout"]
+        )]
+    );
+    assert!(log.events("provider userinfo fetch")[0]
+        .iter()
+        .any(|pair| pair.starts_with("elapsed_ms=")));
+    log.clear();
+
+    // MUT:leg-outcome — a transport whose error is prose, with a code and
+    // a token in it, is logged by the type alone: transport_error, and the
+    // prose never reaches a line.
+    let prose = format!(
+        "POST https://idp.example/token?code=authz-CODE-7q3X failed; bearer {ACCESS_TOKEN}"
+    );
+    fx.http.fail("token", anyhow::Error::msg(prose.clone()));
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=c3").await;
+    assert_eq!(landed, "/login?oauth_error=unreachable");
+    assert_eq!(
+        shapes(&log, "provider token exchange"),
+        [level_shape(
+            "provider token exchange",
+            "WARN",
+            &["provider=github", "outcome=transport_error"]
+        )]
+    );
+    let all = log.lines().join("\n");
+    for secret in ["authz-CODE-7q3X", ACCESS_TOKEN, "idp.example"] {
+        assert!(
+            !all.contains(secret),
+            "{secret:?} reached the sign-in log:\n{all}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_link_and_a_refused_start_are_logged_too() {
+    let fx = fixture("log-link");
+    let (log, _guard) = Log::install();
+    // MUT:return-presence-only — bob links GitHub from the account page:
+    // the start says link (no return path), the identity says linked.
+    let login = call(
+        &fx.surface,
+        "session.login",
+        json!({ "address": "bob@example.test", "password": PASSWORD }),
+    )
+    .await;
+    let token = login["result"]["token"].as_str().expect("token").to_owned();
+    let begun = call(
+        &fx.surface,
+        "session.linkIdentity",
+        json!({ "token": token, "provider": "github" }),
+    )
+    .await;
+    let href = begun["result"]["href"].as_str().expect("href").to_owned();
+    let landed = link_round_trip(&fx, &href).await;
+    assert_eq!(landed, "/account?linked=github");
+    // MUT:return-presence-only — a link has no return path; a sign-in's is
+    // present without being spelled out.
+    assert_eq!(
+        shapes(&log, "provider sign-in start"),
+        [level_shape(
+            "provider sign-in start",
+            "INFO",
+            &[
+                "provider=github",
+                "outcome=begun",
+                "purpose=link",
+                "return_to_present=false"
+            ]
+        )]
+    );
+    assert_eq!(
+        shapes(&log, "provider sign-in callback"),
+        [level_shape(
+            "provider sign-in callback",
+            "INFO",
+            &["provider=github", "outcome=ok", "purpose=link"]
+        )]
+    );
+    assert_eq!(
+        shapes(&log, "provider sign-in identity"),
+        [level_shape(
+            "provider sign-in identity",
+            "INFO",
+            &["provider=github", "outcome=linked", "purpose=link"]
+        )]
+    );
+    let ticket = href.split("ticket=").nth(1).expect("ticket").to_owned();
+    log.clear();
+
+    // MUT:start-refusal-logged — every refusal on the start route is a warn
+    // event with the word the browser is redirected with, and the ticket
+    // never is. The replayed href, no ticket at all, an unknown provider,
+    // and a provider segment that is not a word.
+    let (status, headers, _) = request(&fx.app, &href, None).await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_eq!(location(&headers), "/login?oauth_error=state");
+    for (uri, landed) in [
+        ("/api/auth/oauth/github", "/login?oauth_error=state"),
+        (
+            "/api/auth/oauth/gitlab",
+            "/login?oauth_error=unknown_provider",
+        ),
+        (
+            "/api/auth/oauth/git%20lab%3Fx%3D1",
+            "/login?oauth_error=unknown_provider",
+        ),
+    ] {
+        let (_, headers, _) = request(&fx.app, uri, None).await;
+        assert_eq!(location(&headers), landed, "{uri}");
+    }
+    assert_eq!(
+        shapes(&log, "provider sign-in start"),
+        [
+            level_shape(
+                "provider sign-in start",
+                "WARN",
+                &["provider=github", "outcome=refused", "reason=state"]
+            ),
+            level_shape(
+                "provider sign-in start",
+                "WARN",
+                &["provider=github", "outcome=refused", "reason=state"]
+            ),
+            level_shape(
+                "provider sign-in start",
+                "WARN",
+                &[
+                    "provider=gitlab",
+                    "outcome=refused",
+                    "reason=unknown_provider"
+                ]
+            ),
+            level_shape(
+                "provider sign-in start",
+                "WARN",
+                &[
+                    "provider=malformed",
+                    "outcome=refused",
+                    "reason=unknown_provider"
+                ]
+            ),
+        ]
+    );
+    let all = log.lines().join("\n");
+    assert!(!all.contains(&ticket), "the ticket reached the log:\n{all}");
+    assert!(!all.contains("git lab"), "{all}");
 }
