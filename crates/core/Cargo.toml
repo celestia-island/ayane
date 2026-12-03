@@ -37,6 +37,7 @@ base64 = { workspace = true }
 x509-parser = { workspace = true }
 reqwest = { workspace = true }
 kirino = { workspace = true }
+jsonwebtoken = { workspace = true }
 chrono = { workspace = true }
 url = { workspace = true }
 async-trait = { workspace = true }
