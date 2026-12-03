@@ -137,6 +137,13 @@ onMounted(async () => {
   const code = typeof handoff === "string" ? handoff : "";
   const reason = typeof error === "string" ? error : "";
   const claimToken = typeof claimParam === "string" ? claimParam : "";
+  // Read EVERYTHING out of the query first; only then strip it. The
+  // replace is fire-and-forget (the URL is cosmetic from here), so reads
+  // that happen after it would see the stripped query — the exact bug the
+  // registration form shipped with (2026-12-02 review R1, F2: the claim
+  // card always rendered an empty mailbox).
+  const address = String(route.query.address ?? "");
+  const name = String(route.query.name ?? "");
   if (code || reason || claimToken || unlock !== undefined) {
     // Strip the query after reading it: a handoff code must not survive a
     // refresh, and a failure must not loop.
@@ -151,8 +158,8 @@ onMounted(async () => {
     // The registration form: the address is the one the server matched, so
     // the visitor confirms rather than types it.
     claimCode.value = claimToken;
-    claimAddress.value = String(route.query.address ?? "");
-    claimName.value = String(route.query.name ?? "");
+    claimAddress.value = address;
+    claimName.value = name;
     phase.value = "claim";
     return;
   }
@@ -214,7 +221,13 @@ const channels = computed<HkLoginChannel[]>(() => {
   // the app's tab word (or the neutral one) on the segment. No href — the
   // target needs a server ticket, so the click starts the sign-in and
   // navigates.
-  const list: HkLoginChannel[] = [mailbox];
+  // A mailbox without a password cannot use the credentials card: under
+  // the federated sign-in it would submit to a server that refuses
+  // password logins (`Session.PasswordLoginDisabled`) — a permanent dead
+  // end drawn as a form (2026-12-02 review, S2). The discovery's
+  // `password` flag is the server's own word on this.
+  const mailboxAllowed = loginPolicy.value.password === true;
+  const list: HkLoginChannel[] = mailboxAllowed ? [mailbox] : [];
   if (peer !== undefined) {
     list.push({
       key: peer.key,

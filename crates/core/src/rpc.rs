@@ -453,13 +453,24 @@ where
     // The mail methods are the mailbox's, so they are the account's: the
     // admin surface is `admin.*`.
     //
-    // `password.is_none()` names exactly two shapes: the admin-token
-    // override (refused here — it is not a mailbox session) and a
-    // passkey-minted session, which is EXEMPT: its credential could only
-    // have been enrolled by a mailbox-proven session, and the assertion
-    // re-proved possession. Reading the ORIGIN keeps the two empty-
-    // password shapes from ever being confused again.
-    if session.password.is_none() && session.origin != SessionOrigin::Passkey {
+    // `password.is_none()` names the shapes that still owe a mailbox
+    // proof, and the ones EXEMPT from it. A passkey session: its
+    // credential could only have been enrolled by a mailbox-proven
+    // session, and the assertion re-proved possession. A PROVIDER session
+    // on a passwordless mailbox (2026-12-02 ruling): the federated
+    // sign-in IS the mailbox's proof — there is no password to prove, and
+    // a claimed identity was linked through a verified provider email.
+    // The admin-token override is still refused (it is not a mailbox
+    // session), and a locked provider session (a mailbox WITH a password)
+    // is refused too — its lock is the unproven part. Reading the ORIGIN
+    // keeps the shapes from ever being confused again.
+    let owes_mailbox_proof = session.password.is_none()
+        && match session.origin {
+            SessionOrigin::Passkey => false,
+            SessionOrigin::Provider => session.mailbox_locked(),
+            _ => true,
+        };
+    if owes_mailbox_proof {
         return RpcOutcome::App(AppError::new(
             "Session.Required",
             "mailbox session required",

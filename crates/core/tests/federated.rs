@@ -2781,6 +2781,20 @@ async fn a_refused_identity_resolution_is_logged_by_its_reason() {
 /// Seed a mailbox the administrator pre-created, matching [`EMAIL`] (the
 /// address the scripted provider verifies). `passwordless` is the ruled
 /// shape: a mailbox reached only through the federated sign-in.
+/// The claim code out of the callback's Location: the query also carries
+/// `address` and `name` for the form, and a strip-prefix alone would
+/// swallow them into the "code" (the S0 the first cut of these tests
+/// shipped with).
+fn claim_code_of(landed: &str) -> String {
+    landed
+        .strip_prefix("/login?claim=")
+        .unwrap_or_else(|| panic!("expected a claim code, got {landed}"))
+        .split('&')
+        .next()
+        .expect("non-empty")
+        .to_owned()
+}
+
 fn seed_precreated(
     fx: &Fixture,
     address: &str,
@@ -2818,10 +2832,7 @@ async fn an_unlinked_identity_claims_a_precreated_mailbox() {
     // names a pre-created mailbox is not refused: the callback hands the
     // SPA a claim code instead.
     let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
-    let code = landed
-        .strip_prefix("/login?claim=")
-        .unwrap_or_else(|| panic!("expected a claim code, got {landed}"))
-        .to_owned();
+    let code = claim_code_of(&landed);
     let claimed = call(&fx.surface, "session.claimMailbox", json!({ "code": code })).await;
     assert!(claimed["error"].is_null(), "{claimed}");
     assert_eq!(claimed["result"]["address"], EMAIL, "{claimed}");
@@ -2857,10 +2868,7 @@ async fn the_registration_form_sets_the_display_name() {
     let fx = fixture("claim-name");
     seed_precreated(&fx, EMAIL, "Octo", true);
     let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
-    let code = landed
-        .strip_prefix("/login?claim=")
-        .expect("claim code")
-        .to_owned();
+    let code = claim_code_of(&landed);
     let claimed = call(
         &fx.surface,
         "session.claimMailbox",
@@ -2920,10 +2928,7 @@ async fn a_claim_code_is_spent_once() {
     let fx = fixture("claim-once");
     seed_precreated(&fx, EMAIL, "Octo", true);
     let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
-    let code = landed
-        .strip_prefix("/login?claim=")
-        .expect("claim code")
-        .to_owned();
+    let code = claim_code_of(&landed);
     let first = call(
         &fx.surface,
         "session.claimMailbox",
@@ -2949,10 +2954,7 @@ async fn a_claim_for_a_mailbox_that_vanished_links_nothing() {
     let fx = fixture("claim-vanished");
     seed_precreated(&fx, EMAIL, "Octo", true);
     let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
-    let code = landed
-        .strip_prefix("/login?claim=")
-        .expect("claim code")
-        .to_owned();
+    let code = claim_code_of(&landed);
     // The administrator removed the mailbox between the callback and the
     // form's submit.
     let mut stored = fx.store.load().expect("load");
@@ -2972,4 +2974,48 @@ async fn a_claim_for_a_mailbox_that_vanished_links_nothing() {
         .expect("load")
         .external_identities
         .is_empty());
+}
+
+/// MUT:federated-refuses-password — under the federated sign-in a mailbox
+/// holds no password, so a password login is refused at the SERVER (the
+/// login page not drawing the card is not a gate). The admin-token
+/// entrance is a different method and still works. MUT added 2026-12-02
+/// review R1 (F3): the headline change of this PR had no test at all.
+#[tokio::test]
+async fn a_password_login_is_refused_under_the_federated_sign_in() {
+    let fx = fixture("federated-refuses-password");
+    let refused = call(
+        &fx.surface,
+        "session.login",
+        json!({ "address": "alice@example.test", "password": PASSWORD }),
+    )
+    .await;
+    assert_eq!(
+        refused["error"]["message"],
+        "Session.PasswordLoginDisabled: password sign-in is not offered on this deployment"
+    );
+    // No session was minted for the attempt.
+    let who = call(&fx.surface, "session.whoami", json!({})).await;
+    assert_eq!(who["error"]["message"], "Session.Required: login first");
+}
+
+/// The whole point of the claim (2026-12-02 ruling, option 1): the session
+/// it mints can actually READ its mail. A passwordless mailbox has no
+/// password to prove, so the session-must-prove gate exempts it.
+#[tokio::test]
+async fn a_claimed_session_reads_its_mail() {
+    let fx = fixture("claim-mail");
+    seed_precreated(&fx, EMAIL, "Octo", true);
+    fx.http.subject.store(UNLINKED_SUBJECT, Ordering::SeqCst);
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
+    let code = claim_code_of(&landed);
+    let claimed = call(&fx.surface, "session.claimMailbox", json!({ "code": code })).await;
+    let token = claimed["result"]["token"]
+        .as_str()
+        .expect("token")
+        .to_owned();
+    // MUT:claimed-session-mail-dead-end — if this is refused, the ruled
+    // feature is a form that leads nowhere.
+    let mail = call(&fx.surface, "mail.list", json!({ "token": token })).await;
+    assert!(mail["error"].is_null(), "{mail}");
 }
