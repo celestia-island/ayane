@@ -2,6 +2,14 @@
 // The first-sign-in registration card (HkAuthCard shell): the editable
 // mailbox handle sits beside the fixed domain, on one baseline.
 .claim-domain {
+  // Match the field element's type triple exactly (HkInput's input rule
+  // is `font-family: inherit; font-size: var(--text-base); line-height:
+  // 1.5`). The affix span inherits along a DIFFERENT chain — without
+  // this, the suffix renders in another family at another size than the
+  // handle beside it (2026-12-03 user screenshot: "左右字体咋还不一致").
+  font-family: inherit;
+  font-size: var(--text-base);
+  line-height: 1.5;
   opacity: 0.75;
   user-select: none;
 }
