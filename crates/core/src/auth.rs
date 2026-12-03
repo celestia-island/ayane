@@ -2989,7 +2989,8 @@ mod tests {
         };
         // MUT:callback-outcome — every kirino problem is one outcome keyword,
         // and the prose a problem may carry (a token answer, a description)
-        // is not in it.
+        // is not in it. MUT:provider-mismatch-outcome — a live attempt of
+        // another provider keeps its own word.
         let denied = ProviderDenied {
             error: "access_denied".to_owned(),
             description: Some("user denied, token xyz".to_owned()),
@@ -3308,27 +3309,7 @@ mod tests {
                 stale.clone(),
                 (AttemptPurpose::Login { return_to: None }, long_gone),
             );
-        let app = AppState {
-            store: temp_store("expired-callback"),
-            driver: Arc::new(crate::driver::RecordingDriver::new(
-                std::path::PathBuf::from("/nonexistent/docker-compose.yml"),
-            )),
-            config: Arc::new(crate::config::Config {
-                webauthn_rp_id: None,
-                webauthn_origins: Vec::new(),
-                webauthn_rp_name: None,
-                listen: "127.0.0.1:3023".parse().expect("listen"),
-                log_filter: String::new(),
-                state_dir: std::env::temp_dir(),
-                admin_token: None,
-                compose_file: std::path::PathBuf::from("/nonexistent/docker-compose.yml"),
-                cert_file: None,
-                mail: crate::config::MailConfig::default(),
-            }),
-            auth,
-            mail_health: None,
-            pending_totp: Arc::new(Mutex::new(HashMap::new())),
-        };
+        let app = app_with("expired-callback", auth);
         let (lines, _guard) = capture();
         let code = "authz-CODE-7q3X";
         let binding = "binding-COOKIE-7q3X";
@@ -3363,6 +3344,97 @@ mod tests {
         // binding reached a line.
         let all = logged.join("\n");
         for secret in [&stale, code, binding, "never-issued-7q3X"] {
+            assert!(
+                !all.contains(secret),
+                "{secret:?} reached the sign-in log:\n{all}"
+            );
+        }
+    }
+
+    /// An `AppState` for a `complete()` call: a real store, the recording
+    /// driver, no mail, and `auth` as given. The config is the test
+    /// fixture's, not a deployment's.
+    fn app_with(tag: &str, auth: Arc<AuthState>) -> AppState {
+        AppState {
+            store: temp_store(tag),
+            driver: Arc::new(crate::driver::RecordingDriver::new(
+                std::path::PathBuf::from("/nonexistent/docker-compose.yml"),
+            )),
+            config: Arc::new(crate::config::Config {
+                webauthn_rp_id: None,
+                webauthn_origins: Vec::new(),
+                webauthn_rp_name: None,
+                listen: "127.0.0.1:3023".parse().expect("listen"),
+                log_filter: String::new(),
+                state_dir: std::env::temp_dir(),
+                admin_token: None,
+                compose_file: std::path::PathBuf::from("/nonexistent/docker-compose.yml"),
+                cert_file: None,
+                mail: crate::config::MailConfig::default(),
+            }),
+            auth,
+            mail_health: None,
+            pending_totp: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_callback_for_an_unknown_or_unconfigured_provider_is_logged() {
+        // MUT:unknown-provider-unlogged — a callback on a provider this
+        // deployment does not offer is refused by name and logged at warn;
+        // so is a configured provider without a public base (no redirect
+        // URI to finish against). The latter cannot come out of
+        // `from_env_with` — it refuses a provider without the base — so the
+        // catalog is built by hand here.
+        let mut env = Env::new();
+        github(&mut env);
+        let catalog = ProviderCatalog::from_env_with(read(&env)).expect("catalog");
+        let github_only = ProviderCatalog {
+            providers: vec![catalog.providers[0].clone()],
+            public_base: None,
+        };
+        let auth = Arc::new(AuthState::new(github_only, Arc::new(NoFetcher)));
+        assert!(auth.catalog.redirect_uri("github").is_none());
+        let app = app_with("unconfigured-callback", auth);
+        let (lines, _guard) = capture();
+        let code = "authz-CODE-7q3X";
+        let binding = "binding-COOKIE-7q3X";
+        let state = "state-7q3X";
+        let query = CallbackQuery::new(Some(code.to_owned()), Some(state.to_owned()), None, None);
+
+        let outcome = complete(&app, "gitlab", &query, Some(binding)).await;
+        assert_eq!(
+            outcome,
+            CallbackOutcome::Failed {
+                reason: OAuthError::UnknownProvider,
+                link: false
+            }
+        );
+        let outcome = complete(&app, "github", &query, Some(binding)).await;
+        assert_eq!(
+            outcome,
+            CallbackOutcome::Failed {
+                reason: OAuthError::NotConfigured,
+                link: false
+            }
+        );
+        let logged = lines.lock().expect("lines").clone();
+        assert_eq!(logged.len(), 2, "{logged:?}");
+        for (line, outcome, provider) in [
+            (&logged[0], "outcome=unknown_provider", "provider=gitlab"),
+            (&logged[1], "outcome=not_configured", "provider=github"),
+        ] {
+            assert!(
+                line.contains("level=WARN")
+                    && line.contains("message=provider sign-in callback")
+                    && line.contains(outcome)
+                    && line.contains(provider),
+                "{line:?}"
+            );
+        }
+        // Neither the code, the state nor the binding reached a line.
+        let all = logged.join("\n");
+        for secret in [code, state, binding] {
             assert!(
                 !all.contains(secret),
                 "{secret:?} reached the sign-in log:\n{all}"

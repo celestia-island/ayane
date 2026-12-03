@@ -2180,9 +2180,10 @@ async fn a_refused_callback_is_logged_by_its_outcome_at_warn() {
         )]
     );
 
-    // MUT:callback-outcome — a live attempt of another provider, finished
-    // on this provider's route: the state was known, so it is logged by the
-    // wire word (`mismatch_provider`), not as an unknown state.
+    // MUT:callback-outcome / MUT:provider-mismatch-outcome — a live attempt
+    // of another provider, finished on this provider's route: the state was
+    // known, so it is logged by the wire word (`mismatch_provider`), not as
+    // an unknown state.
     let mark = log.mark();
     let (_, authorize, binding) = start(&fx, json!({ "provider": "github" })).await;
     secrets.push(query_value(&authorize, "state").expect("state"));
@@ -2490,7 +2491,31 @@ async fn a_link_and_a_refused_start_are_logged_too() {
             ),
         ]
     );
+    // MUT:unknown-provider-unlogged — a callback on a provider this
+    // deployment does not offer is refused by name and logged at warn.
+    let mark = log.mark();
+    let (_, headers, _) = request(
+        &fx.app,
+        "/api/auth/oauth/gitlab/callback?code=authz-CODE-7q3X&state=never-issued",
+        None,
+    )
+    .await;
+    assert_eq!(location(&headers), "/login?oauth_error=unknown_provider");
+    assert_eq!(
+        shapes_since(&log, mark, "provider sign-in callback"),
+        [level_shape(
+            "provider sign-in callback",
+            "WARN",
+            &["provider=gitlab", "outcome=unknown_provider"]
+        )]
+    );
     let all = log.lines().join("\n");
     assert!(!all.contains(&ticket), "the ticket reached the log:\n{all}");
     assert!(!all.contains("git lab"), "{all}");
+    for secret in ["authz-CODE-7q3X", "never-issued"] {
+        assert!(
+            !all.contains(secret),
+            "{secret:?} reached the sign-in log:\n{all}"
+        );
+    }
 }
