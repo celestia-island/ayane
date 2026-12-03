@@ -27,6 +27,7 @@ use serde_json::{json, Value};
 use ayane_store::{password, totp, StoredState};
 
 use kirino::auth::identity::external::ExternalIdentityStore;
+use kirino::auth::mode::AuthMode;
 
 use crate::api::PutState;
 use crate::apply;
@@ -138,6 +139,7 @@ pub async fn dispatch(
             Err(refused) => Err(refused),
         }),
         "session.claimHandoff" => wrap(claim_handoff(app, sessions, ctx, &params)),
+        "session.claimMailbox" => wrap_result(claim_mailbox(app, sessions, ctx, &params).await),
         "session.unlockMailbox" => wrap(match required(&params, "password") {
             Ok(password) => unlock_mailbox(
                 app,
@@ -562,12 +564,23 @@ fn claim_handoff(
             "the sign-in handoff is unknown, spent or expired",
         )
     })?;
+    // A mailbox with no stored hash and no cached credential is
+    // passwordless: the session must not wait on an unlock card that
+    // could never clear (see `SessionStore::mint_provider`).
+    let passwordless = handoff.credential.is_none()
+        && app
+            .store
+            .load()
+            .ok()
+            .map(|stored| stored.password_hash(&handoff.address).is_none())
+            .unwrap_or(false);
     let (token, session) = sessions
         .mint_provider(
             handoff.address,
             handoff.display_name,
             handoff.admin,
             handoff.credential,
+            passwordless,
         )
         .map_err(|_| AppError::new("Session.InvalidCredentials", "session could not be minted"))?;
     ctx.token = Some(token.clone());
@@ -582,6 +595,104 @@ fn claim_handoff(
         "admin": admin,
         "needs_mailbox_password": session.needs_mailbox_password,
         "return_to": handoff.return_to,
+    }))
+}
+
+/// `session.claimMailbox {code, display_name?}` — complete the first
+/// sign-in's registration form: the identity behind `code` is LINKED to
+/// the pre-created mailbox the callback matched, the mailbox takes the
+/// submitted display name, and a session is minted in the same step.
+///
+/// Nothing is created: the mailbox already exists (the administrator put
+/// it there); this only writes the link and the name. A spent, unknown or
+/// expired code links nothing — the code is taken out before any write.
+async fn claim_mailbox(
+    app: &AppState,
+    sessions: &SessionStore,
+    ctx: &mut WsContext,
+    params: &Value,
+) -> Result<Value, AppError> {
+    let code = required(params, "code")?;
+    let display_name = params
+        .get("display_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned);
+    // MUT:claim-one-time — a spent or unknown code links nothing and
+    // mints nothing.
+    let claim = app.auth.attempts.take_claim(&code).ok_or_else(|| {
+        AppError::new(
+            "Session.ClaimInvalid",
+            "the sign-in claim is unknown, spent or expired",
+        )
+    })?;
+    // The mailbox must still exist and must STILL be unlinked: the
+    // administrator may have removed it, or the identity got linked from
+    // an authenticated session in the meantime, between the callback and
+    // this submit. Either way the claim is stale.
+    let stored = app
+        .store
+        .load()
+        .map_err(|_| AppError::new("Session.Store", "state could not be read"))?;
+    let row = stored
+        .desired
+        .accounts
+        .iter()
+        .find(|row| row.address == claim.address)
+        .ok_or_else(|| AppError::new("Session.ClaimInvalid", "the mailbox no longer exists"))?
+        .clone();
+    let passwordless = stored.password_hash(&claim.address).is_none();
+    let links = crate::auth::IdentityLinks::new(app.store.clone());
+    // The link runs under the store's own lock: a second claim racing this
+    // one finds the identity already linked and is refused by the store.
+    // MUT:claim-link-refusal — a refusal from the store (the identity got
+    // linked elsewhere between the callback and this submit) surfaces as
+    // an error, never as a silent success with no link written.
+    links.link(&claim.identity, row.id).await.map_err(|e| {
+        AppError::new(
+            "Session.ClaimStale",
+            format!("the identity could not be linked: {e}"),
+        )
+    })?;
+    if let Some(ref name) = display_name {
+        app.store
+            .update(&mut |state| {
+                if let Some(account) = state
+                    .desired
+                    .accounts
+                    .iter_mut()
+                    .find(|account| account.id == row.id)
+                {
+                    account.display_name = name.clone();
+                }
+                Ok(())
+            })
+            .map_err(|e| AppError::new("Session.Store", format!("display name not saved: {e}")))?;
+    }
+    let (token, session) = sessions
+        .mint_provider(
+            claim.address.clone(),
+            display_name.unwrap_or_else(|| claim.display_name.clone()),
+            claim.admin,
+            stored.cached_credential(&claim.address),
+            passwordless,
+        )
+        .map_err(|_| AppError::new("Session.InvalidCredentials", "session could not be minted"))?;
+    ctx.token = Some(token.clone());
+    let admin = sessions.is_admin(app.store.as_ref(), &session);
+    tracing::info!(
+        provider = %claim.identity.provider,
+        outcome = "claimed",
+        "provider sign-in identity"
+    );
+    Ok(json!({
+        "token": token,
+        "address": session.address.as_str(),
+        "display_name": session.display_name,
+        "admin": admin,
+        "needs_mailbox_password": session.needs_mailbox_password,
+        "return_to": claim.return_to,
     }))
 }
 
@@ -717,6 +828,17 @@ fn login(
     ctx: &mut WsContext,
     params: &Value,
 ) -> Result<Value, AppError> {
+    // MUT:federated-refuses-password — under the federated sign-in the
+    // mailbox holds no password, so a password login is refused at the
+    // SERVER (the login page not drawing the card is not a gate). The
+    // admin-token entrance (`session.adminLogin`) is a different method
+    // and still works.
+    if app.auth.catalog.login_policy().mode == AuthMode::Federated {
+        return Err(AppError::new(
+            "Session.PasswordLoginDisabled",
+            "password sign-in is not offered on this deployment",
+        ));
+    }
     let address = required(params, "address")?;
     let password = required(params, "password")?;
     let totp_code = params.get("totp_code").and_then(Value::as_str);

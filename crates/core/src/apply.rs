@@ -25,9 +25,6 @@ pub enum ApplyError {
     /// The stored state does not validate.
     #[error("state does not validate: {0}")]
     Invalid(String),
-    /// An account has no password hash (cannot render its passwd line).
-    #[error("account `{0}` has no password hash")]
-    MissingHash(String),
     /// The filesystem refused a write.
     #[error("io: {0}")]
     Io(String),
@@ -80,8 +77,9 @@ pub const SNAPSHOT_PATH: &str = "desired-state.json";
 ///
 /// # Errors
 ///
-/// Returns [`ApplyError::MissingHash`] when an enabled account has no password
-/// hash (the API forbids this, so this guards hand-edited stores).
+/// Returns [`ApplyError::Invalid`] when the stored state does not validate.
+/// An account WITHOUT a password hash is not an error (2026-12-02 ruling):
+/// it simply renders no passwd line — see the loop below.
 pub fn render_all(
     store: &dyn ayane_store::StateStore,
     stored: &StoredState,
@@ -95,12 +93,18 @@ pub fn render_all(
     // a server-minted machine credential (members reach them through the
     // webmail, which knows the credential); the hash is derived at render
     // time, so rotating the store secret re-renders deterministically.
+    // An account with NO password hash is a legitimate shape since the
+    // 2026-12-02 ruling: mailboxes are reached through the federated
+    // sign-in (Celestia ID) and never hold a password of their own, and
+    // the system addresses (postmaster, contact) are delivery targets
+    // that nobody signs in as. Such an account gets NO passwd line — the
+    // mail face answers "no such user" for it, which is the honest answer
+    // — instead of aborting the whole apply.
     let mut passwd_entries: Vec<(&ayane_proto::Address, &str)> = Vec::new();
     for account in &state.accounts {
-        let hash = stored
-            .password_hash(&account.address)
-            .ok_or_else(|| ApplyError::MissingHash(account.address.to_string()))?;
-        passwd_entries.push((&account.address, hash));
+        if let Some(hash) = stored.password_hash(&account.address) {
+            passwd_entries.push((&account.address, hash));
+        }
     }
     let mut shared_hashes: Vec<(ayane_proto::Address, String)> = Vec::new();
     for shared in &state.shared {

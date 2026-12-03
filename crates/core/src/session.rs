@@ -350,8 +350,16 @@ impl SessionStore {
         display_name: String,
         admin: bool,
         cached_credential: Option<String>,
+        passwordless: bool,
     ) -> Result<(String, Session), LoginError> {
-        let locked = cached_credential.is_none();
+        // The lock exists to ask for the mailbox password ONCE (the
+        // provider proved the identity, not the mailbox). A PASSWORDLESS
+        // mailbox has no password to ask for (2026-12-02 ruling: human
+        // mailboxes are reached only through the federated sign-in), so
+        // there is nothing the unlock card could accept — it mints
+        // unlocked. MUT:passwordless-locks-forever — locking here would
+        // strand every such session on a card that can never clear.
+        let locked = cached_credential.is_none() && !passwordless;
         self.mint(
             address,
             display_name,
@@ -784,6 +792,7 @@ mod tests {
                 "Test".to_owned(),
                 false,
                 None,
+                false,
             )
             .expect("mint");
         // MUT:provider-session-locked — the provider proved the identity,
@@ -805,6 +814,7 @@ mod tests {
                 "Node".to_owned(),
                 false,
                 Some("cached-credential".to_owned()),
+                false,
             )
             .expect("mint");
         assert!(!session.needs_mailbox_password);
@@ -821,6 +831,7 @@ mod tests {
                 "Test".to_owned(),
                 false,
                 None,
+                false,
             )
             .expect("mint");
         // MUT:unlock-wrong-password — a wrong password never unlocks.
@@ -860,6 +871,7 @@ mod tests {
                 "Test".to_owned(),
                 false,
                 None,
+                false,
             )
             .expect("mint");
         let reloaded = SessionStore::with_persistence(path.clone());
@@ -892,6 +904,7 @@ mod tests {
                 "Boss".to_owned(),
                 true,
                 None,
+                false,
             )
             .expect("mint");
         // MUT:locked-no-admin — the account is an admin and the mint was

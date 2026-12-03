@@ -41,6 +41,14 @@ const ADMIN: &str = "admin-secret-token";
 const BASE: &str = "https://mail.example.test";
 /// GitHub's subject the scripted provider answers with.
 const SUBJECT: u64 = 12345;
+/// A second identity the scripted IdP answers for (bob's).
+const BOB_SUBJECT: u64 = 67890;
+/// An identity nobody links (the refusal cases).
+const UNLINKED_SUBJECT: u64 = 11111;
+/// alice's own provider identity, distinct from the one under test.
+const ALICE_SUBJECT: u64 = 22222;
+/// The identity bob links when a test needs a second mailbox's link.
+const LINKED_SUBJECT: u64 = 33333;
 /// The access token the scripted provider mints — a secret the sign-in log
 /// must never carry (MUT:no-secret-in-log).
 const ACCESS_TOKEN: &str = "at-scripted";
@@ -66,6 +74,10 @@ struct Scripted {
     /// The next call of a leg (`"token"` / `"userinfo"`) answers this
     /// error instead — once.
     failure: Mutex<Option<(&'static str, anyhow::Error)>>,
+    /// What the provider answers for `email_verified`. The first-sign-in
+    /// claim matches only a VERIFIED address, so the refusal case flips
+    /// this off.
+    email_verified: AtomicBool,
 }
 
 impl Scripted {
@@ -134,6 +146,7 @@ impl HttpFetcher for Scripted {
             "login": "octocat",
             "name": "The Octocat",
             "email": EMAIL,
+            "email_verified": self.email_verified.load(Ordering::SeqCst),
         }))
     }
 }
@@ -220,6 +233,7 @@ fn fixture_with(tag: &str, google: bool) -> Fixture {
     .expect("catalog");
     let http = Arc::new(Scripted {
         subject: AtomicU64::new(SUBJECT),
+        email_verified: AtomicBool::new(true),
         calls: Mutex::new(Vec::new()),
         failure: Mutex::new(None),
     });
@@ -403,6 +417,72 @@ async fn round_trip(fx: &Fixture, params: Value, query: &str) -> String {
     callback(fx, &authorize, query, Some(&binding)).await
 }
 
+/// `address` signs in through the provider: its identity (`subject`) is
+/// linked, the round trip runs, the handoff is claimed. The session token
+/// — LOCKED, the mailbox password still owed.
+async fn locked_provider_session(fx: &Fixture, address: &str, subject: u64) -> String {
+    IdentityLinks::new(fx.store.clone())
+        .link(
+            &ExternalIdentity::opaque("github", subject.to_string()),
+            account_id(fx, address),
+        )
+        .await
+        .expect("pre-link");
+    fx.http.subject.store(subject, Ordering::SeqCst);
+    let landed = round_trip(fx, json!({ "provider": "github" }), "code=code-1").await;
+    let code = landed
+        .strip_prefix("/login?handoff=")
+        .unwrap_or_else(|| panic!("{landed}"))
+        .to_owned();
+    let claim = call(&fx.surface, "session.claimHandoff", json!({ "code": code })).await;
+    assert_eq!(claim["result"]["address"], address, "{claim}");
+    assert_eq!(claim["result"]["needs_mailbox_password"], true, "{claim}");
+    claim["result"]["token"].as_str().expect("token").to_owned()
+}
+
+/// A provider session for `address`, UNLOCKED.
+///
+/// The same REAL round trip as [`locked_provider_session`] (pre-linked
+/// identity → provider hop → handoff → claim), then the mailbox password
+/// proves the lock. Tests of the account surface (link / unlink / the link
+/// log) need an unlocked session: the surface refuses a locked one, and the
+/// password entrance that used to hand them one is closed under the
+/// federated sign-in (2026-12-02).
+///
+/// The pre-link the round trip needs is TRANSIENT: when this call created
+/// it, it is removed again before returning, and the scripted IdP goes back
+/// to the subject it answered with before. Callers assert on the link
+/// table, so a helper that left its scaffolding behind would change what
+/// they measure.
+async fn provider_session(fx: &Fixture, address: &str, subject: u64) -> String {
+    let identity = ExternalIdentity::opaque("github", subject.to_string());
+    let had_link = IdentityLinks::new(fx.store.clone())
+        .find_user(&identity)
+        .await
+        .expect("links")
+        .is_some();
+    let previous_subject = fx.http.subject.load(Ordering::SeqCst);
+    let token = locked_provider_session(fx, address, subject).await;
+    if !had_link {
+        IdentityLinks::new(fx.store.clone())
+            .unlink(&identity, account_id(fx, address))
+            .await
+            .expect("transient link removed");
+    }
+    fx.http.subject.store(previous_subject, Ordering::SeqCst);
+    let unlocked = call(
+        &fx.surface,
+        "session.unlockMailbox",
+        json!({ "token": token, "password": PASSWORD }),
+    )
+    .await;
+    assert!(
+        unlocked["error"].is_null(),
+        "the mailbox password unlocks the provider session: {unlocked}"
+    );
+    token
+}
+
 /// Percent-encoding the way `url` writes a query value (enough for a URL).
 fn urlencode(raw: &str) -> String {
     Url::parse_with_params("http://x/", [("r", raw)])
@@ -506,14 +586,22 @@ async fn oauth_begin_is_a_sign_in_whatever_token_is_around() {
     let fx = fixture("purpose");
     // The connection is authenticated as bob…
     let mut ctx = WsContext::new();
-    let login = call_on(
+    // bob signs in through his linked provider identity — the password
+    // entrance is closed under the federated sign-in (2026-12-02).
+    let token = provider_session(&fx, "bob@example.test", BOB_SUBJECT).await;
+    // Pin the session on THIS connection (the helper signed in on its own).
+    let pinned = call_on(
         &fx.surface,
         &mut ctx,
-        "session.login",
-        json!({ "address": "bob@example.test", "password": PASSWORD }),
+        "session.whoami",
+        json!({ "token": token }),
     )
     .await;
-    let token = login["result"]["token"].as_str().expect("token").to_owned();
+    assert!(pinned["error"].is_null(), "{pinned}");
+    // …but the identity the provider answers with next is one NOBODY
+    // linked, which is what the round trips below are about (bob's own
+    // subject got linked by the sign-in above).
+    fx.http.subject.store(UNLINKED_SUBJECT, Ordering::SeqCst);
     // MUT:oauth-begin-always-login — the purpose is the method's. A session
     // on the connection, or a token in the params, must not turn
     // `session.oauthBegin` into a link for that mailbox: an attempt started
@@ -530,12 +618,16 @@ async fn oauth_begin_is_a_sign_in_whatever_token_is_around() {
         let landed = callback(&fx, &authorize, "code=code-1", Some(&binding)).await;
         assert_eq!(landed, "/login?oauth_error=unlinked", "{params}");
     }
-    assert!(fx
-        .store
-        .load()
-        .expect("load")
-        .external_identities
-        .is_empty());
+    // The sign-ins stored nothing (the helper's own scaffolding link is
+    // removed again before it returns).
+    assert!(
+        fx.store
+            .load()
+            .expect("load")
+            .external_identities
+            .is_empty(),
+        "the sign-in round trips link nothing"
+    );
     // Linking is the authenticated method's, and only that.
     let linked = call_on(
         &fx.surface,
@@ -551,8 +643,16 @@ async fn oauth_begin_is_a_sign_in_whatever_token_is_around() {
     let landed = callback(&fx, &authorize, "code=code-1", Some(&binding)).await;
     assert_eq!(landed, "/account?linked=github");
     let links = fx.store.load().expect("load").external_identities;
-    assert_eq!(links.len(), 1);
-    assert_eq!(links[0].address.as_str(), "bob@example.test");
+    // One link, bob's: the one this authenticated link just wrote. The
+    // scaffolding link the helper signed him in by is removed again.
+    assert_eq!(links.len(), 1, "{links:?}");
+    assert_eq!(links[0].address.as_str(), "bob@example.test", "{links:?}");
+    assert!(
+        links
+            .iter()
+            .any(|link| link.subject == UNLINKED_SUBJECT.to_string()),
+        "the link under test was written: {links:?}"
+    );
 }
 
 #[tokio::test]
@@ -824,13 +924,7 @@ async fn a_foreign_return_address_is_dropped_and_a_same_origin_one_kept() {
 async fn a_link_sign_in_stores_the_identity_for_the_authenticated_mailbox() {
     let fx = fixture("link");
     // bob signs in with his password…
-    let login = call(
-        &fx.surface,
-        "session.login",
-        json!({ "address": "bob@example.test", "password": PASSWORD }),
-    )
-    .await;
-    let token = login["result"]["token"].as_str().expect("token").to_owned();
+    let token = provider_session(&fx, "bob@example.test", BOB_SUBJECT).await;
     // …and links GitHub from the account page.
     let begun = call(
         &fx.surface,
@@ -864,13 +958,7 @@ async fn a_link_sign_in_stores_the_identity_for_the_authenticated_mailbox() {
     // Listed for bob, absent for alice; unlink removes it.
     let listed = call(&fx.surface, "session.identities", json!({ "token": token })).await;
     assert_eq!(listed["result"]["identities"][0]["provider"], "github");
-    let alice = call(
-        &fx.surface,
-        "session.login",
-        json!({ "address": "alice@example.test", "password": PASSWORD }),
-    )
-    .await;
-    let alice_token = alice["result"]["token"].as_str().expect("token").to_owned();
+    let alice_token = provider_session(&fx, "alice@example.test", ALICE_SUBJECT).await;
     let hers = call(
         &fx.surface,
         "session.identities",
@@ -967,13 +1055,7 @@ async fn linking_requires_a_session_and_offered_providers() {
     );
     let listed = call(&fx.surface, "session.identities", json!({})).await;
     assert_eq!(listed["error"]["message"], "Session.Required: login first");
-    let login = call(
-        &fx.surface,
-        "session.login",
-        json!({ "address": "bob@example.test", "password": PASSWORD }),
-    )
-    .await;
-    let token = login["result"]["token"].as_str().expect("token");
+    let token = provider_session(&fx, "bob@example.test", BOB_SUBJECT).await;
     // Only the configured providers can start; the rest never reach a ticket.
     let unknown = call(
         &fx.surface,
@@ -1057,13 +1139,7 @@ async fn a_provider_outage_is_a_closed_reason() {
 async fn link_errors_go_back_to_the_account_page() {
     let fx = fixture("link-errors");
     // A link attempt whose account vanished between begin and callback.
-    let login = call(
-        &fx.surface,
-        "session.login",
-        json!({ "address": "bob@example.test", "password": PASSWORD }),
-    )
-    .await;
-    let token = login["result"]["token"].as_str().expect("token").to_owned();
+    let token = provider_session(&fx, "bob@example.test", BOB_SUBJECT).await;
     let begun = call(
         &fx.surface,
         "session.linkIdentity",
@@ -1218,29 +1294,6 @@ fn account_id(fx: &Fixture, address: &str) -> uuid::Uuid {
         .find(|account| account.address.as_str() == address)
         .expect("account")
         .id
-}
-
-/// `address` signs in through the provider: its identity (`subject`) is
-/// linked, the round trip runs, the handoff is claimed. The session token
-/// — LOCKED, the mailbox password still owed.
-async fn locked_provider_session(fx: &Fixture, address: &str, subject: u64) -> String {
-    IdentityLinks::new(fx.store.clone())
-        .link(
-            &ExternalIdentity::opaque("github", subject.to_string()),
-            account_id(fx, address),
-        )
-        .await
-        .expect("pre-link");
-    fx.http.subject.store(subject, Ordering::SeqCst);
-    let landed = round_trip(fx, json!({ "provider": "github" }), "code=code-1").await;
-    let code = landed
-        .strip_prefix("/login?handoff=")
-        .unwrap_or_else(|| panic!("{landed}"))
-        .to_owned();
-    let claim = call(&fx.surface, "session.claimHandoff", json!({ "code": code })).await;
-    assert_eq!(claim["result"]["address"], address, "{claim}");
-    assert_eq!(claim["result"]["needs_mailbox_password"], true, "{claim}");
-    claim["result"]["token"].as_str().expect("token").to_owned()
 }
 
 /// Whether `address` is an administrator in the store, set and saved.
@@ -1411,13 +1464,7 @@ async fn oauth_begin_ignores_an_address_in_the_params() {
         )
         .await
         .expect("pre-link");
-    let login = call(
-        &fx.surface,
-        "session.login",
-        json!({ "address": "bob@example.test", "password": PASSWORD }),
-    )
-    .await;
-    let token = login["result"]["token"].as_str().expect("token").to_owned();
+    let token = provider_session(&fx, "bob@example.test", BOB_SUBJECT).await;
     let only_alices = |fx: &Fixture| {
         let links = fx.store.load().expect("load").external_identities;
         assert_eq!(links.len(), 1, "{links:?}");
@@ -1629,13 +1676,7 @@ async fn admin_slice_writes_do_not_drop_a_link_committed_meanwhile() {
         sessions: fx.surface.sessions.clone(),
     };
     fx.app = ayane::api::full_router(fx.surface.clone());
-    let login = call(
-        &fx.surface,
-        "session.login",
-        json!({ "address": "alice@example.test", "password": PASSWORD }),
-    )
-    .await;
-    let token = login["result"]["token"].as_str().expect("token").to_owned();
+    let token = provider_session(&fx, "alice@example.test", SUBJECT).await;
 
     let link = |n: usize| ExternalLink {
         provider: "github".to_owned(),
@@ -2387,13 +2428,9 @@ async fn a_link_and_a_refused_start_are_logged_too() {
     let (log, _guard) = Log::install();
     // MUT:return-presence-only — bob links GitHub from the account page:
     // the start says link (no return path), the identity says linked.
-    let login = call(
-        &fx.surface,
-        "session.login",
-        json!({ "address": "bob@example.test", "password": PASSWORD }),
-    )
-    .await;
-    let token = login["result"]["token"].as_str().expect("token").to_owned();
+    let token = provider_session(&fx, "bob@example.test", BOB_SUBJECT).await;
+    // The sign-in above is a round trip of its own; measure after it.
+    let mark = log.mark();
     let begun = call(
         &fx.surface,
         "session.linkIdentity",
@@ -2406,7 +2443,7 @@ async fn a_link_and_a_refused_start_are_logged_too() {
     // MUT:return-presence-only — a link has no return path; a sign-in's is
     // present without being spelled out.
     assert_eq!(
-        shapes(&log, "provider sign-in start"),
+        shapes_since(&log, mark, "provider sign-in start"),
         [level_shape(
             "provider sign-in start",
             "INFO",
@@ -2419,7 +2456,7 @@ async fn a_link_and_a_refused_start_are_logged_too() {
         )]
     );
     assert_eq!(
-        shapes(&log, "provider sign-in callback"),
+        shapes_since(&log, mark, "provider sign-in callback"),
         [level_shape(
             "provider sign-in callback",
             "INFO",
@@ -2427,7 +2464,7 @@ async fn a_link_and_a_refused_start_are_logged_too() {
         )]
     );
     assert_eq!(
-        shapes(&log, "provider sign-in identity"),
+        shapes_since(&log, mark, "provider sign-in identity"),
         [level_shape(
             "provider sign-in identity",
             "INFO",
@@ -2632,15 +2669,13 @@ async fn a_refused_identity_resolution_is_logged_by_its_reason() {
     // Then `already_linked`: a link attempt for an identity that belongs to
     // another mailbox — a fresh subject at the provider, since the fixture's
     // own is alice's now.
-    fx.http.subject.store(67800, Ordering::SeqCst);
+    // The sign-ins that authenticate each mailbox are round trips of their
+    // own; the measured window opens after the last of them.
+    let token = provider_session(&fx, "bob@example.test", BOB_SUBJECT).await;
+    fx.http.subject.store(LINKED_SUBJECT, Ordering::SeqCst);
+    let alice_token = provider_session(&fx, "alice@example.test", ALICE_SUBJECT).await;
+    fx.http.subject.store(LINKED_SUBJECT, Ordering::SeqCst);
     let mark = log.mark();
-    let bob = call(
-        &fx.surface,
-        "session.login",
-        json!({ "address": "bob@example.test", "password": PASSWORD }),
-    )
-    .await;
-    let token = bob["result"]["token"].as_str().expect("token").to_owned();
     let begun = call(
         &fx.surface,
         "session.linkIdentity",
@@ -2649,13 +2684,7 @@ async fn a_refused_identity_resolution_is_logged_by_its_reason() {
     .await;
     let href = begun["result"]["href"].as_str().expect("href").to_owned();
     assert_eq!(link_round_trip(&fx, &href).await, "/account?linked=github");
-    let alice = call(
-        &fx.surface,
-        "session.login",
-        json!({ "address": "alice@example.test", "password": PASSWORD }),
-    )
-    .await;
-    let token = alice["result"]["token"].as_str().expect("token").to_owned();
+    let token = alice_token;
     let begun = call(
         &fx.surface,
         "session.linkIdentity",
@@ -2692,14 +2721,10 @@ async fn a_refused_identity_resolution_is_logged_by_its_reason() {
 
     // Then `link_failed`: the authenticated mailbox vanished between the
     // link attempt and its callback.
+    // The sign-in that authenticates bob is a round trip of its own; the
+    // measured window opens after it.
+    let token = provider_session(&fx, "bob@example.test", BOB_SUBJECT).await;
     let mark = log.mark();
-    let bob = call(
-        &fx.surface,
-        "session.login",
-        json!({ "address": "bob@example.test", "password": PASSWORD }),
-    )
-    .await;
-    let token = bob["result"]["token"].as_str().expect("token").to_owned();
     let begun = call(
         &fx.surface,
         "session.linkIdentity",
@@ -2749,4 +2774,202 @@ async fn a_refused_identity_resolution_is_logged_by_its_reason() {
             "{address} reached the sign-in log:\n{all}"
         );
     }
+}
+
+// ── First sign-in: claiming a pre-created mailbox (2026-12-02, option 1) ──
+
+/// Seed a mailbox the administrator pre-created, matching [`EMAIL`] (the
+/// address the scripted provider verifies). `passwordless` is the ruled
+/// shape: a mailbox reached only through the federated sign-in.
+fn seed_precreated(
+    fx: &Fixture,
+    address: &str,
+    display_name: &str,
+    passwordless: bool,
+) -> uuid::Uuid {
+    let id = uuid::Uuid::new_v4();
+    let mut stored = fx.store.load().expect("load");
+    stored.desired.accounts.push(ayane_proto::Account {
+        id,
+        address: ayane_proto::Address::parse(address).expect("address"),
+        display_name: display_name.to_owned(),
+        quota_bytes: 0,
+        totp: None,
+        passkeys: Vec::new(),
+        passkey_user_handle: None,
+        admin: false,
+    });
+    if !passwordless {
+        stored.password_hashes.insert(
+            address.to_owned(),
+            password::hash_password(PASSWORD).expect("hash"),
+        );
+    }
+    fx.store.save(&stored).expect("save");
+    id
+}
+
+#[tokio::test]
+async fn an_unlinked_identity_claims_a_precreated_mailbox() {
+    let fx = fixture("claim");
+    let id = seed_precreated(&fx, EMAIL, "Octo", true);
+    fx.http.subject.store(UNLINKED_SUBJECT, Ordering::SeqCst);
+    // MUT:claim-offers-the-form — an unlinked identity whose VERIFIED email
+    // names a pre-created mailbox is not refused: the callback hands the
+    // SPA a claim code instead.
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
+    let code = landed
+        .strip_prefix("/login?claim=")
+        .unwrap_or_else(|| panic!("expected a claim code, got {landed}"))
+        .to_owned();
+    let claimed = call(&fx.surface, "session.claimMailbox", json!({ "code": code })).await;
+    assert!(claimed["error"].is_null(), "{claimed}");
+    assert_eq!(claimed["result"]["address"], EMAIL, "{claimed}");
+    // A PASSWORDLESS mailbox mints an unlocked session: there is no password
+    // the unlock card could ever accept.
+    assert_eq!(
+        claimed["result"]["needs_mailbox_password"], false,
+        "{claimed}"
+    );
+    // The link is written, and points at the pre-created account.
+    let state = fx.store.load().expect("load");
+    let link = state
+        .external_identities
+        .iter()
+        .find(|link| link.address.as_str() == EMAIL)
+        .unwrap_or_else(|| panic!("no link written: {:?}", state.external_identities));
+    assert_eq!(link.subject, UNLINKED_SUBJECT.to_string());
+    assert_eq!(
+        state
+            .desired
+            .accounts
+            .iter()
+            .find(|account| account.id == id)
+            .expect("account")
+            .address
+            .as_str(),
+        EMAIL
+    );
+}
+
+#[tokio::test]
+async fn the_registration_form_sets_the_display_name() {
+    let fx = fixture("claim-name");
+    seed_precreated(&fx, EMAIL, "Octo", true);
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
+    let code = landed
+        .strip_prefix("/login?claim=")
+        .expect("claim code")
+        .to_owned();
+    let claimed = call(
+        &fx.surface,
+        "session.claimMailbox",
+        json!({ "code": code, "display_name": "The Octocat" }),
+    )
+    .await;
+    assert_eq!(
+        claimed["result"]["display_name"], "The Octocat",
+        "{claimed}"
+    );
+    let state = fx.store.load().expect("load");
+    assert_eq!(
+        state
+            .desired
+            .accounts
+            .iter()
+            .find(|account| account.address.as_str() == EMAIL)
+            .expect("account")
+            .display_name,
+        "The Octocat"
+    );
+}
+
+#[tokio::test]
+async fn an_unverified_email_claims_nothing() {
+    let fx = fixture("claim-unverified");
+    seed_precreated(&fx, EMAIL, "Octo", true);
+    // MUT:claim-requires-verified-email — an address the provider did NOT
+    // verify is an assertion, not an identity: matching on it would let
+    // anyone claim a mailbox by typing its address at the IdP.
+    fx.http.email_verified.store(false, Ordering::SeqCst);
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
+    assert_eq!(landed, "/login?oauth_error=unlinked");
+    assert!(
+        fx.store
+            .load()
+            .expect("load")
+            .external_identities
+            .is_empty(),
+        "nothing was linked"
+    );
+}
+
+#[tokio::test]
+async fn an_email_that_names_no_mailbox_claims_nothing() {
+    let fx = fixture("claim-nomatch");
+    // No mailbox matches EMAIL: the claim path still creates nothing.
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
+    assert_eq!(landed, "/login?oauth_error=unlinked");
+    let state = fx.store.load().expect("load");
+    assert!(state.external_identities.is_empty());
+    assert_eq!(state.desired.accounts.len(), 2, "no mailbox provisioned");
+}
+
+#[tokio::test]
+async fn a_claim_code_is_spent_once() {
+    let fx = fixture("claim-once");
+    seed_precreated(&fx, EMAIL, "Octo", true);
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
+    let code = landed
+        .strip_prefix("/login?claim=")
+        .expect("claim code")
+        .to_owned();
+    let first = call(
+        &fx.surface,
+        "session.claimMailbox",
+        json!({ "code": code.clone() }),
+    )
+    .await;
+    assert!(first["error"].is_null(), "{first}");
+    // MUT:claim-one-time — a spent code links nothing and mints nothing.
+    let second = call(&fx.surface, "session.claimMailbox", json!({ "code": code })).await;
+    assert_eq!(
+        second["error"]["message"],
+        "Session.ClaimInvalid: the sign-in claim is unknown, spent or expired"
+    );
+    assert_eq!(
+        fx.store.load().expect("load").external_identities.len(),
+        1,
+        "the second attempt wrote nothing"
+    );
+}
+
+#[tokio::test]
+async fn a_claim_for_a_mailbox_that_vanished_links_nothing() {
+    let fx = fixture("claim-vanished");
+    seed_precreated(&fx, EMAIL, "Octo", true);
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
+    let code = landed
+        .strip_prefix("/login?claim=")
+        .expect("claim code")
+        .to_owned();
+    // The administrator removed the mailbox between the callback and the
+    // form's submit.
+    let mut stored = fx.store.load().expect("load");
+    stored
+        .desired
+        .accounts
+        .retain(|account| account.address.as_str() != EMAIL);
+    fx.store.save(&stored).expect("save");
+    let claimed = call(&fx.surface, "session.claimMailbox", json!({ "code": code })).await;
+    assert_eq!(
+        claimed["error"]["message"],
+        "Session.ClaimInvalid: the mailbox no longer exists"
+    );
+    assert!(fx
+        .store
+        .load()
+        .expect("load")
+        .external_identities
+        .is_empty());
 }
