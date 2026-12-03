@@ -9,7 +9,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@celestia-island/hikari": "^0.55",
+    "@celestia-island/hikari": "^0.55.536",
     "@celestia-island/kirino": "^0.9",
     "lucide-vue-next": "^1",
     "three": "^0.185",
