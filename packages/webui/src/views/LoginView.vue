@@ -59,6 +59,13 @@ const returnTo = computed(() => {
 const router = useRouter();
 const route = useRoute();
 const channel = ref("credentials");
+/** The visitor's own choice (a tab click or a submit). The policy watch
+ *  stops overriding the default once this is set: the policy flight
+ *  settling right after a tab click used to SNAP the strip back to the
+ *  mailbox card, undoing the choice the user had just made (2026-12-03
+ *  user report: clicking Celestia flipped the strip to the mailbox card
+ *  before the redirect). */
+const channelTouched = ref(false);
 /** The identifier collected in stage one — the ladder needs it again. */
 const account = ref("");
 /** Stage two is open once stage one has an account: the password is proven
@@ -260,6 +267,7 @@ const channels = computed<HkLoginChannel[]>(() => {
 // The active segment follows the policy once it arrives (the plan names
 // the default channel; it is the password card in every mode ayane serves).
 watch(loginPolicy, (discovered) => {
+  if (channelTouched.value) return;
   const plan = hkLoginPlanFromDiscovery(discovered, {
     credentialsKey: "credentials",
   });
@@ -359,6 +367,7 @@ async function submitClaim(): Promise<void> {
 /** A provider tab was picked: ask for a ticket and leave. The tab's
  *  channel key IS the provider id, so every provider tab lands here. */
 function onSsoClick(provider: string): void {
+  channelTouched.value = true;
   void startProvider(provider);
 }
 
