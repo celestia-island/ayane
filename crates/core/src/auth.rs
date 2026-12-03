@@ -1481,7 +1481,10 @@ fn loggable(raw: &str) -> &str {
 /// `error_description` (prose, and it may say anything). `state_expired`
 /// is whether a purpose was parked for this state and had outlived its
 /// ticket: kirino's store answers an expired attempt and an unknown one
-/// alike, so this is the only way the two are told apart.
+/// alike, so this is the only way the two are told apart. A live attempt
+/// of another provider (`ProviderMismatch`) is logged by its own word,
+/// the one the browser is redirected with — not as an unknown state: the
+/// state was known, and somebody finished it on the wrong route.
 #[must_use]
 fn callback_outcome(
     problem: &CallbackProblem,
@@ -1489,9 +1492,7 @@ fn callback_outcome(
 ) -> (&'static str, Option<&str>) {
     match problem {
         CallbackProblem::ProviderDenied { error, .. } => ("provider_error", Some(loggable(error))),
-        CallbackProblem::MissingState | CallbackProblem::ProviderMismatch => {
-            ("unknown_state", None)
-        }
+        CallbackProblem::MissingState => ("unknown_state", None),
         CallbackProblem::UnknownState => (
             if state_expired {
                 "expired"
@@ -1501,6 +1502,7 @@ fn callback_outcome(
             None,
         ),
         CallbackProblem::BindingMismatch => ("binding_mismatch", None),
+        CallbackProblem::ProviderMismatch => ("mismatch_provider", None),
         CallbackProblem::MissingCode => ("missing_code", None),
         CallbackProblem::TokenInvalid(_) => ("token_invalid", None),
         CallbackProblem::IdTokenInvalid(_) => ("id_token_invalid", None),
@@ -2997,7 +2999,7 @@ mod tests {
             (MissingState, "unknown_state"),
             (UnknownState, "unknown_state"),
             (BindingMismatch, "binding_mismatch"),
-            (ProviderMismatch, "unknown_state"),
+            (ProviderMismatch, "mismatch_provider"),
             (MissingCode, "missing_code"),
             (
                 TokenInvalid("unreadable answer: secret-ish".to_owned()),
@@ -3147,22 +3149,71 @@ mod tests {
     /// that, as a test-order flake).
     struct CaptureLayer;
 
+    impl CaptureLayer {
+        // comment-gate-ok: test harness — what the capture records is a fact about the harness, not about ayane.
+        /// One record into the current thread's capture, if it has one: the
+        /// leading pairs (the level, and for a span its name), then whatever
+        /// fields `record` writes — a span's fields land in the same lines
+        /// as the events, so the no-secrets reads below see them alike.
+        fn push(&self, lead: Vec<String>, record: impl FnOnce(&mut dyn tracing::field::Visit)) {
+            CAPTURE.with(|slot| {
+                if let Some(lines) = slot.borrow().as_ref() {
+                    let mut line = Pairs(lead);
+                    record(&mut line);
+                    lines.lock().expect("lines").push(line.0.join(" "));
+                }
+            });
+        }
+    }
+
     impl<S> tracing_subscriber::Layer<S> for CaptureLayer
     where
         S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
     {
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            _id: &tracing::span::Id,
+            _ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            self.push(
+                vec![
+                    format!("level={}", attrs.metadata().level()),
+                    format!("span={}", attrs.metadata().name()),
+                    "on=new".to_owned(),
+                ],
+                |visitor| attrs.record(visitor),
+            );
+        }
+
+        fn on_record(
+            &self,
+            id: &tracing::span::Id,
+            values: &tracing::span::Record<'_>,
+            ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let Some(span) = ctx.span(id) else {
+                return;
+            };
+            self.push(
+                vec![
+                    format!("level={}", span.metadata().level()),
+                    format!("span={}", span.name()),
+                    "on=record".to_owned(),
+                ],
+                |visitor| values.record(visitor),
+            );
+        }
+
         fn on_event(
             &self,
             event: &tracing::Event<'_>,
             _ctx: tracing_subscriber::layer::Context<'_, S>,
         ) {
-            CAPTURE.with(|slot| {
-                if let Some(lines) = slot.borrow().as_ref() {
-                    let mut line = Pairs(Vec::new());
-                    event.record(&mut line);
-                    lines.lock().expect("lines").push(line.0.join(" "));
-                }
-            });
+            self.push(
+                vec![format!("level={}", event.metadata().level())],
+                |visitor| event.record(visitor),
+            );
         }
     }
 
@@ -3202,6 +3253,34 @@ mod tests {
         let lines = Arc::new(Mutex::new(Vec::new()));
         CAPTURE.with(|slot| *slot.borrow_mut() = Some(lines.clone()));
         (lines, CaptureGuard)
+    }
+
+    #[test]
+    fn the_unit_capture_sees_span_fields_as_surely_as_event_fields() {
+        // MUT:secret-in-span-field — the positive control for the capture
+        // the callback test below reads: a span created, and later
+        // recorded, inside it lands both records in its lines, as an event
+        // does, so a secret routed into a span field is seen alike.
+        let (lines, _guard) = capture();
+        let span = tracing::info_span!(
+            "control span",
+            token = "at-control",
+            code = tracing::field::Empty
+        );
+        span.record("code", "code-control");
+        let all = lines.lock().expect("lines").join("\n");
+        for pair in [
+            "span=control span",
+            "on=new",
+            "token=at-control",
+            "on=record",
+            "code=code-control",
+        ] {
+            assert!(
+                all.contains(pair),
+                "{pair} missing from the capture:\n{all}"
+            );
+        }
     }
 
     #[tokio::test]

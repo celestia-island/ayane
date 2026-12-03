@@ -42,7 +42,7 @@ const BASE: &str = "https://mail.example.test";
 /// GitHub's subject the scripted provider answers with.
 const SUBJECT: u64 = 12345;
 /// The access token the scripted provider mints — a secret the sign-in log
-/// must never carry.
+/// must never carry (MUT:no-secret-in-log).
 const ACCESS_TOKEN: &str = "at-scripted";
 /// The ID token the scripted provider mints alongside it.
 const ID_TOKEN: &str = "idt-scripted";
@@ -1734,36 +1734,81 @@ thread_local! {
 }
 
 /// The binary's one subscriber: every event goes to the current thread's
-/// capture, if it has one.
-///
-/// comment-gate-ok: test harness — why the capture needs a global
-/// subscriber is a fact about `tracing`, not about ayane.
-///
-/// A GLOBAL default is what makes the capture
-/// reliable: `tracing` caches a callsite's interest the first time it is
-/// hit, and a thread with no subscriber answers `never` — which would
-/// silence that callsite on a capturing thread forever after, whichever
-/// test ran first. With a subscriber everywhere the interest is weighed
-/// per event, and the thread-local slot says where an event goes
-/// (nowhere, outside a capture), so parallel tests are untouched.
+/// capture, if it has one. A GLOBAL default is what makes the capture
+/// reliable, for a reason that is a fact about `tracing`, not about ayane.
+/// comment-gate-ok: test harness — `tracing` caches a callsite's interest at its first hit, and a thread with no subscriber answers `never`, which would silence that callsite on a capturing thread forever after, whichever test ran first.
+/// With a subscriber everywhere the interest is weighed per event, and the
+/// thread-local slot says where an event goes (nowhere, outside a
+/// capture), so parallel tests are untouched.
 struct LogLayer;
+
+impl LogLayer {
+    /// One record into the current thread's capture, if it has one: the
+    /// leading pairs (the level, and for a span its name), then whatever
+    /// fields `record` writes.
+    fn push(&self, lead: Vec<String>, record: impl FnOnce(&mut dyn tracing::field::Visit)) {
+        CAPTURE.with(|slot| {
+            if let Some(log) = slot.borrow().as_ref() {
+                let mut pairs = lead;
+                record(&mut Pairs(&mut pairs));
+                log.0.lock().expect("log").push(pairs);
+            }
+        });
+    }
+}
 
 impl<S> tracing_subscriber::Layer<S> for LogLayer
 where
     S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
 {
+    // comment-gate-ok: test harness — what the capture records is a fact about the harness, not about ayane.
+    /// A span's fields at creation and at a later `record` go into the same
+    /// buffer as the events (`span=<name>`, `on=new` / `on=record`), so the
+    /// no-secrets pin reads a span field the way it reads an event field.
+    fn on_new_span(
+        &self,
+        attrs: &tracing::span::Attributes<'_>,
+        _id: &tracing::span::Id,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        self.push(
+            vec![
+                format!("level={}", attrs.metadata().level()),
+                format!("span={}", attrs.metadata().name()),
+                "on=new".to_owned(),
+            ],
+            |visitor| attrs.record(visitor),
+        );
+    }
+
+    fn on_record(
+        &self,
+        id: &tracing::span::Id,
+        values: &tracing::span::Record<'_>,
+        ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        let Some(span) = ctx.span(id) else {
+            return;
+        };
+        self.push(
+            vec![
+                format!("level={}", span.metadata().level()),
+                format!("span={}", span.name()),
+                "on=record".to_owned(),
+            ],
+            |visitor| values.record(visitor),
+        );
+    }
+
     fn on_event(
         &self,
         event: &tracing::Event<'_>,
         _ctx: tracing_subscriber::layer::Context<'_, S>,
     ) {
-        CAPTURE.with(|slot| {
-            if let Some(log) = slot.borrow().as_ref() {
-                let mut pairs = vec![format!("level={}", event.metadata().level())];
-                event.record(&mut Pairs(&mut pairs));
-                log.0.lock().expect("log").push(pairs);
-            }
-        });
+        self.push(
+            vec![format!("level={}", event.metadata().level())],
+            |visitor| event.record(visitor),
+        );
     }
 }
 
@@ -1813,12 +1858,25 @@ impl Log {
         self.0.lock().expect("log").clear();
     }
 
+    /// How many events are captured so far — the `since` of a later
+    /// [`Log::events_since`], so a case reads its own events without
+    /// forgetting the ones before it.
+    fn mark(&self) -> usize {
+        self.0.lock().expect("log").len()
+    }
+
     /// The events carrying `message`, each as its pairs.
     fn events(&self, message: &str) -> Vec<Vec<String>> {
+        self.events_since(0, message)
+    }
+
+    /// The events carrying `message` among the first `since` … on.
+    fn events_since(&self, since: usize, message: &str) -> Vec<Vec<String>> {
         self.0
             .lock()
             .expect("log")
             .iter()
+            .skip(since)
             .filter(|pairs| {
                 pairs
                     .iter()
@@ -1854,8 +1912,13 @@ fn shape(pairs: &[String]) -> String {
 /// The shapes of every event carrying `message`, sorted — comparable to a
 /// list of expected shapes.
 fn shapes(log: &Log, message: &str) -> Vec<String> {
+    shapes_since(log, 0, message)
+}
+
+/// [`shapes`] over the events captured after `mark`.
+fn shapes_since(log: &Log, mark: usize, message: &str) -> Vec<String> {
     let mut found: Vec<String> = log
-        .events(message)
+        .events_since(mark, message)
         .iter()
         .map(|pairs| shape(pairs))
         .collect();
@@ -1869,6 +1932,35 @@ fn level_shape(message: &str, level: &str, pairs: &[&str]) -> String {
     all.push(format!("message={message}"));
     all.sort();
     all.join(" | ")
+}
+
+#[test]
+fn the_capture_sees_span_fields_as_surely_as_event_fields() {
+    // MUT:secret-in-span-field — the positive control for the no-secrets
+    // pins: a span created, and later recorded, inside the capture lands
+    // both records in the buffer the events go to, so a secret the code
+    // under test routes into a span field is read the way one in an event
+    // is.
+    let (log, _guard) = Log::install();
+    let span = tracing::info_span!(
+        "control span",
+        token = ACCESS_TOKEN,
+        code = tracing::field::Empty
+    );
+    span.record("code", "authz-CODE-7q3X");
+    let all = log.lines().join("\n");
+    for pair in [
+        "span=control span",
+        "on=new",
+        "token=at-scripted",
+        "on=record",
+        "code=authz-CODE-7q3X",
+    ] {
+        assert!(
+            all.contains(pair),
+            "{pair} missing from the capture:\n{all}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1989,7 +2081,9 @@ async fn the_sign_in_log_names_every_point_and_never_a_secret() {
 
 #[tokio::test]
 async fn a_refused_callback_is_logged_by_its_outcome_at_warn() {
-    let fx = fixture("log-refused");
+    // Two providers: the mismatch case finishes a GitHub attempt on
+    // Google's callback route.
+    let fx = fixture_with("log-refused", true);
     let (log, _guard) = Log::install();
     let code = "authz-CODE-7q3X";
     let mut secrets = vec![code.to_owned()];
@@ -1997,22 +2091,23 @@ async fn a_refused_callback_is_logged_by_its_outcome_at_warn() {
     // MUT:binding-mismatch-logged — the callback without its browser's
     // cookie is refused as before, and the refusal is a warn event naming
     // the outcome.
+    let mark = log.mark();
     let (_, authorize, _) = start(&fx, json!({ "provider": "github" })).await;
     secrets.push(query_value(&authorize, "state").expect("state"));
     let landed = callback(&fx, &authorize, &format!("code={code}"), None).await;
     assert_eq!(landed, "/login?oauth_error=binding");
     assert_eq!(
-        shapes(&log, "provider sign-in callback"),
+        shapes_since(&log, mark, "provider sign-in callback"),
         [level_shape(
             "provider sign-in callback",
             "WARN",
             &["provider=github", "outcome=binding_mismatch"]
         )]
     );
-    log.clear();
 
     // MUT:binding-mismatch-logged — a foreign cookie: the same refusal, the
     // same event.
+    let mark = log.mark();
     let (_, authorize, _) = start(&fx, json!({ "provider": "github" })).await;
     secrets.push(query_value(&authorize, "state").expect("state"));
     let landed = callback(
@@ -2024,16 +2119,16 @@ async fn a_refused_callback_is_logged_by_its_outcome_at_warn() {
     .await;
     assert_eq!(landed, "/login?oauth_error=binding");
     assert_eq!(
-        shapes(&log, "provider sign-in callback"),
+        shapes_since(&log, mark, "provider sign-in callback"),
         [level_shape(
             "provider sign-in callback",
             "WARN",
             &["provider=github", "outcome=binding_mismatch"]
         )]
     );
-    log.clear();
 
     // MUT:callback-outcome — a state that was never issued is unknown_state.
+    let mark = log.mark();
     let (_, authorize, binding) = start(&fx, json!({ "provider": "github" })).await;
     secrets.push(query_value(&authorize, "state").expect("state"));
     secrets.push(binding.clone());
@@ -2046,20 +2141,21 @@ async fn a_refused_callback_is_logged_by_its_outcome_at_warn() {
     .await;
     assert_eq!(location(&headers), "/login?oauth_error=state");
     assert_eq!(
-        shapes(&log, "provider sign-in callback"),
+        shapes_since(&log, mark, "provider sign-in callback"),
         [level_shape(
             "provider sign-in callback",
             "WARN",
             &["provider=github", "outcome=unknown_state"]
         )]
     );
-    log.clear();
 
     // MUT:callback-outcome — the provider answered with an error instead
     // of a code: the outcome is the refusal, the OAuth error code rides
     // along as a word, and the provider's description — prose — never does.
+    let mark = log.mark();
     let (_, authorize, binding) = start(&fx, json!({ "provider": "github" })).await;
     secrets.push(query_value(&authorize, "state").expect("state"));
+    secrets.push(binding.clone());
     let uri = format!(
         "/api/auth/oauth/github/callback?error=access_denied&error_description=user+denied+token+xyz&state={}",
         query_value(&authorize, "state").expect("state")
@@ -2072,7 +2168,7 @@ async fn a_refused_callback_is_logged_by_its_outcome_at_warn() {
     .await;
     assert_eq!(location(&headers), "/login?oauth_error=denied");
     assert_eq!(
-        shapes(&log, "provider sign-in callback"),
+        shapes_since(&log, mark, "provider sign-in callback"),
         [level_shape(
             "provider sign-in callback",
             "WARN",
@@ -2083,10 +2179,37 @@ async fn a_refused_callback_is_logged_by_its_outcome_at_warn() {
             ]
         )]
     );
-    log.clear();
+
+    // MUT:callback-outcome — a live attempt of another provider, finished
+    // on this provider's route: the state was known, so it is logged by the
+    // wire word (`mismatch_provider`), not as an unknown state.
+    let mark = log.mark();
+    let (_, authorize, binding) = start(&fx, json!({ "provider": "github" })).await;
+    secrets.push(query_value(&authorize, "state").expect("state"));
+    secrets.push(binding.clone());
+    let uri = format!(
+        "/api/auth/oauth/google/callback?code={code}&state={}",
+        query_value(&authorize, "state").expect("state")
+    );
+    let (_, headers, _) = request(
+        &fx.app,
+        &uri,
+        Some(&format!("ayane_oauth_binding={binding}")),
+    )
+    .await;
+    assert_eq!(location(&headers), "/login?oauth_error=mismatch_provider");
+    assert_eq!(
+        shapes_since(&log, mark, "provider sign-in callback"),
+        [level_shape(
+            "provider sign-in callback",
+            "WARN",
+            &["provider=google", "outcome=mismatch_provider"]
+        )]
+    );
 
     // MUT:identity-outcome — an unlinked identity: the protocol leg is
     // fine (the callback is ok at info), the identity is refused at warn.
+    let mark = log.mark();
     let landed = round_trip(
         &fx,
         json!({ "provider": "github" }),
@@ -2095,7 +2218,7 @@ async fn a_refused_callback_is_logged_by_its_outcome_at_warn() {
     .await;
     assert_eq!(landed, "/login?oauth_error=unlinked");
     assert_eq!(
-        shapes(&log, "provider sign-in callback"),
+        shapes_since(&log, mark, "provider sign-in callback"),
         [level_shape(
             "provider sign-in callback",
             "INFO",
@@ -2103,7 +2226,7 @@ async fn a_refused_callback_is_logged_by_its_outcome_at_warn() {
         )]
     );
     assert_eq!(
-        shapes(&log, "provider sign-in identity"),
+        shapes_since(&log, mark, "provider sign-in identity"),
         [level_shape(
             "provider sign-in identity",
             "WARN",
@@ -2111,7 +2234,8 @@ async fn a_refused_callback_is_logged_by_its_outcome_at_warn() {
         )]
     );
     // MUT:callback-outcome — no refused callback's code, state or binding
-    // reached a line, and neither did the provider's prose.
+    // reached a line — every case is still captured, nothing was cleared —
+    // and neither did the provider's prose.
     let all = log.lines().join("\n");
     secrets.extend(["never-issued", "token+xyz", "user denied"].map(str::to_owned));
     for secret in &secrets {
@@ -2130,6 +2254,7 @@ async fn a_failing_provider_leg_is_logged_by_its_outcome_with_its_elapsed_time()
     // MUT:leg-outcome — the token endpoint answers 401: the leg says so by
     // its status (never by the body), the callback by the transport, and no
     // userinfo leg runs.
+    let mark = log.mark();
     fx.http
         .fail("token", anyhow::Error::new(FetchFailure::Status(401)));
     let landed = round_trip(&fx, json!({ "provider": "github" }), "code=c1").await;
@@ -2139,41 +2264,43 @@ async fn a_failing_provider_leg_is_logged_by_its_outcome_with_its_elapsed_time()
         1,
         "the token leg ran; the userinfo leg never did"
     );
-    let token = log.events("provider token exchange");
+    let token = log.events_since(mark, "provider token exchange");
     assert_eq!(token.len(), 1, "{token:?}");
     assert!(
         token[0].iter().any(|pair| pair.starts_with("elapsed_ms=")),
         "{token:?}"
     );
     assert_eq!(
-        shapes(&log, "provider token exchange"),
+        shapes_since(&log, mark, "provider token exchange"),
         [level_shape(
             "provider token exchange",
             "WARN",
             &["provider=github", "outcome=http_status_401"]
         )]
     );
-    assert!(log.events("provider userinfo fetch").is_empty());
+    assert!(log.events_since(mark, "provider userinfo fetch").is_empty());
     assert_eq!(
-        shapes(&log, "provider sign-in callback"),
+        shapes_since(&log, mark, "provider sign-in callback"),
         [level_shape(
             "provider sign-in callback",
             "WARN",
             &["provider=github", "outcome=transport_error"]
         )]
     );
-    assert!(log.events("provider sign-in identity").is_empty());
-    log.clear();
+    assert!(log
+        .events_since(mark, "provider sign-in identity")
+        .is_empty());
 
     // MUT:leg-outcome — the userinfo read times out: the token leg is
     // fine, the userinfo leg says timeout, the callback is still
     // unreachable.
+    let mark = log.mark();
     fx.http
         .fail("userinfo", anyhow::Error::new(FetchFailure::Timeout));
     let landed = round_trip(&fx, json!({ "provider": "github" }), "code=c2").await;
     assert_eq!(landed, "/login?oauth_error=unreachable");
     assert_eq!(
-        shapes(&log, "provider token exchange"),
+        shapes_since(&log, mark, "provider token exchange"),
         [level_shape(
             "provider token exchange",
             "INFO",
@@ -2181,37 +2308,71 @@ async fn a_failing_provider_leg_is_logged_by_its_outcome_with_its_elapsed_time()
         )]
     );
     assert_eq!(
-        shapes(&log, "provider userinfo fetch"),
+        shapes_since(&log, mark, "provider userinfo fetch"),
         [level_shape(
             "provider userinfo fetch",
             "WARN",
             &["provider=github", "outcome=timeout"]
         )]
     );
-    assert!(log.events("provider userinfo fetch")[0]
+    assert!(log.events_since(mark, "provider userinfo fetch")[0]
         .iter()
         .any(|pair| pair.starts_with("elapsed_ms=")));
-    log.clear();
 
-    // MUT:leg-outcome — a transport whose error is prose, with a code and
-    // a token in it, is logged by the type alone: transport_error, and the
-    // prose never reaches a line.
-    let prose = format!(
-        "POST https://idp.example/token?code=authz-CODE-7q3X failed; bearer {ACCESS_TOKEN}"
-    );
-    fx.http.fail("token", anyhow::Error::msg(prose.clone()));
+    // MUT:leg-outcome — a 2xx whose body is not JSON is neither a status
+    // problem nor a transport failure: unreadable_answer.
+    let mark = log.mark();
+    fx.http
+        .fail("token", anyhow::Error::new(FetchFailure::Unreadable));
     let landed = round_trip(&fx, json!({ "provider": "github" }), "code=c3").await;
     assert_eq!(landed, "/login?oauth_error=unreachable");
     assert_eq!(
-        shapes(&log, "provider token exchange"),
+        shapes_since(&log, mark, "provider token exchange"),
+        [level_shape(
+            "provider token exchange",
+            "WARN",
+            &["provider=github", "outcome=unreadable_answer"]
+        )]
+    );
+
+    // MUT:leg-outcome — a typed transport failure is transport_error.
+    let mark = log.mark();
+    fx.http
+        .fail("token", anyhow::Error::new(FetchFailure::Transport));
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=c4").await;
+    assert_eq!(landed, "/login?oauth_error=unreachable");
+    assert_eq!(
+        shapes_since(&log, mark, "provider token exchange"),
         [level_shape(
             "provider token exchange",
             "WARN",
             &["provider=github", "outcome=transport_error"]
         )]
     );
+
+    // MUT:leg-outcome — a transport whose error is prose, with a code and
+    // a token in it, is logged by the type alone: transport_error, and the
+    // prose never reaches a line.
+    let mark = log.mark();
+    let prose = format!(
+        "POST https://idp.example/token?code=authz-CODE-7q3X failed; bearer {ACCESS_TOKEN}"
+    );
+    fx.http.fail("token", anyhow::Error::msg(prose.clone()));
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=c5").await;
+    assert_eq!(landed, "/login?oauth_error=unreachable");
+    assert_eq!(
+        shapes_since(&log, mark, "provider token exchange"),
+        [level_shape(
+            "provider token exchange",
+            "WARN",
+            &["provider=github", "outcome=transport_error"]
+        )]
+    );
+    // MUT:secret-in-span-field — the no-secrets read covers every case
+    // above (nothing was cleared), events and spans alike: none of the
+    // prose, the code or the token reached a line.
     let all = log.lines().join("\n");
-    for secret in ["authz-CODE-7q3X", ACCESS_TOKEN, "idp.example"] {
+    for secret in ["authz-CODE-7q3X", ACCESS_TOKEN, ID_TOKEN, "idp.example"] {
         assert!(
             !all.contains(secret),
             "{secret:?} reached the sign-in log:\n{all}"
