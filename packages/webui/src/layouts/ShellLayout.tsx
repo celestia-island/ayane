@@ -1,4 +1,14 @@
-import { computed, defineComponent, onMounted, ref, type VNode } from "vue";
+import {
+  computed,
+  defineComponent,
+  h,
+  onBeforeUnmount,
+  onMounted,
+  provide,
+  ref,
+  watch,
+  type VNode,
+} from "vue";
 import { RouterView, useRoute, useRouter } from "vue-router";
 import { Globe, Mail, PenLine, Plug, ScanSearch, Send, Settings, ShieldAlert, SquarePen, Star, Trash2, UserRound, Users } from "lucide-vue-next";
 
@@ -6,23 +16,23 @@ import {
   HkAboutBody,
   HkAdminHeader,
   HkAdminShell,
-  HkAvatar,
-  HkButton,
+  HkConnectionStatus,
   HkHeaderPicker,
   HkIconButton,
   HkMenu,
   HkSelect,
   HkSettingsDialog,
   HkPillToggleGroup,
-  HkStatusBar,
   HkThemePanelContent,
   HSidebar,
+  HK_ENGINE_HEALTH,
   hkParseIdentity,
+  useActionBar,
   setLocale,
   useToast,
+  type EngineHealth,
   type HAboutCredit,
   type HAboutLink,
-  type HkConnectionInfo,
   type HkMenuItem,
   type HkSettingsSection,
 } from "@celestia-island/hikari";
@@ -40,6 +50,7 @@ import { onSessionRequired, rpc, sessionToken, setSessionToken, type ConnectionS
 import { MODULE_PAGES, modulePageOf, modulesOf, moduleOf } from "../lib/modules";
 import { inboxUnread } from "../lib/mailbox";
 import { unlockRedirect } from "../lib/loginRedirect";
+import { usePageChrome } from "../lib/pageChrome";
 import {
   currentIdentity,
   identityList,
@@ -123,25 +134,76 @@ export default defineComponent({
      */
     const sessionKnown = ref(false);
 
-    const info: HkConnectionInfo = {
-      state: "connected",
-      tier: "ws",
-      quality: "ok",
-      latencyMs: null,
-      isLocalhost: location.hostname === "127.0.0.1" || location.hostname === "localhost",
-      region: "—",
-      retryCount: 0,
-      maxRetries: 8,
-      asn: null,
-      attemptNumber: 0,
-      countdown: 0,
-    };
-
     /** The engine facts the status bar renders: the version line from
      *  `/api/health` (the same line `--version` prints) and the region
      *  the deployment declares. Until the first probe lands they are the
      *  honest unknowns (`—`, no engine row) — never an invented value. */
     const { engineVersion, region } = useEngineHealth();
+
+    /** The page-chrome provides, claimed ONCE for this shell: the action
+     *  bar the header cluster drains (the shell's own gear joins the same
+     *  bar) and the connection probe the footer's status light reads — the
+     *  same link verdict the shell used to hand to HkStatusBar directly,
+     *  now in the shape the family's light consumes. The light's data
+     *  verdict rides along for free: HkConnectionStatus reads hikari's
+     *  data-freshness store itself, so a list page whose polling lane fell
+     *  behind turns the dot yellow with no wiring here at all. */
+    usePageChrome(connState, () => {
+      // The light's own click action on a non-green dot: the client drops
+      // its socket and dials again (its own retry ladder takes over).
+      rpc.close();
+      rpc.connect();
+    });
+
+    /** The band's CENTRE zone: the module switcher on the three module
+     *  pages. It goes through the family's own channel (`setFooterCenter`),
+     *  which HkFaceShell hands to the footer slot as its `centre` payload —
+     *  the switcher is the band's middle zone, not a layer over it. The
+     *  page is read INSIDE the renderer, so one registration covers every
+     *  route (the registry is per scope, not per render). */
+    const bar = useActionBar();
+    const moduleSwitcher = (): VNode[] => {
+      const page = modulePageOf(route.path);
+      const modules = page ? modulesOf(page) : [];
+      if (!page || modules.length === 0) return [];
+      const picked = moduleOf(route.path);
+      return [
+        h(HkPillToggleGroup, {
+          label: t(MODULE_PAGES[page].labelKey),
+          options: modules.map((m) => ({ value: m.value, label: t(m.labelKey) })),
+          selected: new Set<string>([picked]),
+          onToggle: (value: string) => {
+            if (value === picked) return;
+            void router.replace(route.path.replace(/^(\/[^/]+\/)[^/]+/, `$1${value}`));
+          },
+        }),
+      ];
+    };
+    // One registration for the shell's lifetime (the registry is per
+    // scope, so a per-render call would be a no-op anyway). It is honoured
+    // only while the page on stage HAS modules: a plain `usePageChrome`
+    // link page would otherwise mount the HkPillToggleGroup wrapper empty.
+    watch(
+      () => [route.path, modulePageOf(route.path)] as const,
+      () => {
+        const page = modulePageOf(route.path);
+        if (page && modulesOf(page).length > 0) bar.setFooterCenter(moduleSwitcher);
+        else bar.clearFooterCenter();
+      },
+      { immediate: true },
+    );
+
+    /** The engine/network readings the light renders, handed over through
+     *  the family's ONE injection point (no second fetch, no second
+     *  region). */
+    provide(
+      HK_ENGINE_HEALTH,
+      computed<EngineHealth | null>(() => ({
+        engineVersion: engineVersion.value,
+        engineBuildHash: null,
+        network: { transport: "ws", region: region.value },
+      })),
+    );
 
     const pageTitle = computed(() => {
       if (route.path.startsWith("/compose")) return t("compose.button");
@@ -544,62 +606,29 @@ export default defineComponent({
               </HSidebar>
             ),
             content: () => (sessionKnown.value ? <RouterView /> : null),
-            footer: () => {
-              // The band's three zones (hikari admin-tokens): status left,
-              // the module switcher CENTRE on the three module pages —
-              // the user's footer-slot ruling (2026-12-01) — filler right.
-              // HkStatusBar rides `standalone: false`: it renders the pill
-              // only, the band element is the shell's own.
-              const page = modulePageOf(route.path);
-              const modules = page ? modulesOf(page) : [];
-              const picked = moduleOf(route.path);
-              const label = page ? MODULE_PAGES[page].labelKey : "";
-              return (
-                <>
-                  <div class="s-status-bar-left">
-                    <HkStatusBar
-                      standalone={false}
-                      // A module switcher shares the band on these pages:
-                      // compact keeps the status light bare, but the
-                      // panel/engine versions stay inline on wide screens
-                      // (the sheet folds them back under 1024px, where
-                      // the switcher's width wins) — the user asked for
-                      // the versions to be readable at the bottom left
-                      // (2026-12-01) without giving up the switcher.
-                      compact={modules.length > 0}
-                      inlineVersions={true}
-                      version={__AYANE_VERSION__}
-                      engineVersion={engineVersion.value}
-                      connectionStatus={connState.value}
-                      connectionInfo={{
-                        ...info,
-                        region: region.value,
-                        state:
-                          connState.value === "connected"
-                            ? "connected"
-                            : connState.value === "reconnecting"
-                              ? "reconnecting"
-                              : "disconnected",
-                      }}
-                    />
-                  </div>
-                  <div class="s-status-bar-center">
-                    {page && modules.length > 0 && (
-                      <HkPillToggleGroup
-                        label={t(label)}
-                        options={modules.map((m) => ({ value: m.value, label: t(m.labelKey) }))}
-                        selected={new Set<string>([picked])}
-                        onToggle={(value: string) => {
-                          if (value === picked) return;
-                          void router.replace(route.path.replace(/^(\/[^/]+\/)[^/]+/, `$1${value}`));
-                        }}
-                      />
-                    )}
-                  </div>
-                  <div class="s-status-bar-right" />
-                </>
-              );
-            },
+            // The band's zones: HkConnectionStatus renders left + its own
+            // empty centre + right itself; the module switcher joins as the
+            // centre zone that carries content (see below).
+            footer: ({ centre }: { centre?: () => VNode[] }) => (
+              <>
+                <HkConnectionStatus
+                  standalone={false}
+                  compact={modulePageOf(route.path) !== null}
+                  inlineVersions={true}
+                  version={__AYANE_VERSION__}
+                />
+                {/* HkConnectionStatus renders left + its own empty centre +
+                    right filler itself, and that centre has no slot — so the
+                    switcher cannot go INSIDE it. It rides the band as a
+                    second centre zone after the light, pinned to the band's
+                    midline by app.css (the light's two empty boxes stop
+                    claiming width there). */}
+                {centre && centre().length > 0 && (
+                  <div class="s-status-bar-center">{centre()}</div>
+                )}
+              </>
+            ),
+
           }}
         </HkAdminShell>
         <HkSettingsDialog
