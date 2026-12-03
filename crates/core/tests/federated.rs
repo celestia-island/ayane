@@ -3019,3 +3019,63 @@ async fn a_claimed_session_reads_its_mail() {
     let mail = call(&fx.surface, "mail.list", json!({ "token": token })).await;
     assert!(mail["error"].is_null(), "{mail}");
 }
+
+/// MUT:claim-name-bounded — an unauthenticated form cannot set an
+/// unbounded or control-character display name; the claim itself still
+/// completes (the field is dropped, not the claim).
+#[tokio::test]
+async fn a_claim_with_an_unbounded_name_is_trimmed_not_refused() {
+    let fx = fixture("claim-name-bound");
+    seed_precreated(&fx, EMAIL, "Octo", true);
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
+    let code = claim_code_of(&landed);
+    let bogus = format!("{}{}", "\u{202e}".repeat(2), "x".repeat(400));
+    let claimed = call(
+        &fx.surface,
+        "session.claimMailbox",
+        json!({ "code": code, "display_name": bogus }),
+    )
+    .await;
+    assert!(claimed["error"].is_null(), "{claimed}");
+    // The stored name is the mailbox's own: the bogus one was dropped.
+    let state = fx.store.load().expect("load");
+    assert_eq!(
+        state
+            .desired
+            .accounts
+            .iter()
+            .find(|account| account.address.as_str() == EMAIL)
+            .expect("account")
+            .display_name,
+        "Octo"
+    );
+}
+
+/// MUT:claimed-admin-demote-bites — a claimed session's admin authority
+/// must come from the LIVE table (the no-password shortcut names the
+/// token-override session only), so a demotion bites immediately. This is
+/// the shape review R2 probed (a claimed admin stayed `admin:true` after
+/// the table said no).
+#[tokio::test]
+async fn a_claimed_admin_loses_authority_when_demoted() {
+    let fx = fixture("claim-demote");
+    // The pre-created mailbox IS an admin (the shape the demotion tests).
+    seed_precreated(&fx, EMAIL, "Octo", true);
+    set_admin(&fx, EMAIL, true);
+    fx.http.subject.store(UNLINKED_SUBJECT, Ordering::SeqCst);
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
+    let code = claim_code_of(&landed);
+    let claimed = call(&fx.surface, "session.claimMailbox", json!({ "code": code })).await;
+    assert_eq!(claimed["result"]["admin"], true, "{claimed}");
+    // Demote in the live table…
+    set_admin(&fx, EMAIL, false);
+    // …and the session's authority answer follows the table, not the
+    // mint-time snapshot.
+    let who = call(
+        &fx.surface,
+        "session.whoami",
+        json!({ "token": claimed["result"]["token"] }),
+    )
+    .await;
+    assert_eq!(who["result"]["admin"], false, "{who}");
+}

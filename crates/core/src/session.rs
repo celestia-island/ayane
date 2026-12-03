@@ -531,10 +531,19 @@ impl SessionStore {
         if session.needs_mailbox_password {
             return false;
         }
-        // The no-password marker of a token-override session. A passkey
-        // admin session is a REAL session: its authority comes from the
-        // live admin check below, not from this marker.
-        if session.admin && session.password.is_none() && session.origin != SessionOrigin::Passkey {
+        // The no-password marker of a token-override session — and ONLY
+        // that one. A claimed (provider) session on a passwordless mailbox
+        // mints unlocked with no password either; if it took this
+        // shortcut, a demoted admin would keep `admin: true` forever (the
+        // live table below would never be consulted). Its authority comes
+        // from the live check, exactly as a passkey session's does.
+        if session.admin
+            && session.password.is_none()
+            && !matches!(
+                session.origin,
+                SessionOrigin::Passkey | SessionOrigin::Provider
+            )
+        {
             return true;
         }
         store.load().is_ok_and(|stored| {

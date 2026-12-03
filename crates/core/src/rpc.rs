@@ -624,11 +624,16 @@ async fn claim_mailbox(
     params: &Value,
 ) -> Result<Value, AppError> {
     let code = required(params, "code")?;
+    // MUT:claim-name-bounded — this arrives from an UNAUTHENTICATED form,
+    // so the server bounds it (the template's maxlength is a courtesy,
+    // not a gate) and strips control characters: a display name reaches
+    // mail headers and the webmail.
     let display_name = params
         .get("display_name")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|name| !name.is_empty())
+        .filter(|name| name.len() <= 120 && !name.chars().any(char::is_control))
         .map(str::to_owned);
     // MUT:claim-one-time — a spent or unknown code links nothing and
     // mints nothing.
