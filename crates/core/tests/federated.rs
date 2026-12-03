@@ -3079,3 +3079,51 @@ async fn a_claimed_admin_loses_authority_when_demoted() {
     .await;
     assert_eq!(who["result"]["admin"], false, "{who}");
 }
+
+/// MUT:claim-with-password-locks — a pre-created mailbox that DOES carry a
+/// hash (the administrator gave it one) is claimable, but the claimed
+/// session starts LOCKED: the owner proves that password before mail reads
+/// anything. The negative side of the claim flow (review R2 F-R2-4).
+#[tokio::test]
+async fn claiming_a_passworded_mailbox_starts_locked() {
+    let fx = fixture("claim-passworded");
+    seed_precreated(&fx, EMAIL, "Octo", false);
+    fx.http.subject.store(UNLINKED_SUBJECT, Ordering::SeqCst);
+    let landed = round_trip(&fx, json!({ "provider": "github" }), "code=code-1").await;
+    let code = claim_code_of(&landed);
+    let claimed = call(&fx.surface, "session.claimMailbox", json!({ "code": code })).await;
+    assert!(claimed["error"].is_null(), "{claimed}");
+    assert_eq!(
+        claimed["result"]["needs_mailbox_password"], true,
+        "{claimed}"
+    );
+    // The negative side: mail reads nothing until the password is proven.
+    let mail = call(
+        &fx.surface,
+        "mail.list",
+        json!({ "token": claimed["result"]["token"] }),
+    )
+    .await;
+    assert!(
+        mail["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("Session.MailboxLocked:"),
+        "{mail}"
+    );
+    // And proving it opens the mailbox (the claim is still complete).
+    let unlocked = call(
+        &fx.surface,
+        "session.unlockMailbox",
+        json!({ "token": claimed["result"]["token"], "password": PASSWORD }),
+    )
+    .await;
+    assert!(unlocked["error"].is_null(), "{unlocked}");
+    let mail = call(
+        &fx.surface,
+        "mail.list",
+        json!({ "token": claimed["result"]["token"] }),
+    )
+    .await;
+    assert!(mail["error"].is_null(), "{mail}");
+}
