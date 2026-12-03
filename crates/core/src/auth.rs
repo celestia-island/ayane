@@ -1672,6 +1672,11 @@ pub enum CallbackOutcome {
     Claimable {
         /// The one-time code.
         code: String,
+        /// The pre-created mailbox the form confirms (not a secret — it is
+        /// the visitor's own address — so it rides the URL for display).
+        address: String,
+        /// Its current display name, as the form's starting value.
+        display_name: String,
     },
     /// Linked: the account page confirms the provider.
     Linked {
@@ -1840,6 +1845,11 @@ async fn sign_in(app: &AppState, login: &RelayLogin) -> CallbackOutcome {
     CallbackOutcome::Handoff { code }
 }
 
+/// Percent-encode one query value (the `url` crate's form encoding).
+fn encode(value: &str) -> String {
+    url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
+}
+
 /// The registration-form path: an UNLINKED identity may claim a mailbox
 /// the administrator pre-created under the email the provider verified.
 /// `None` when nothing matches — the caller refuses as before.
@@ -1869,8 +1879,14 @@ async fn claimable(app: &AppState, login: &RelayLogin) -> Option<CallbackOutcome
         row.admin,
         login.return_to.clone(),
     );
+    let address = row.address.to_string();
+    let display_name = row.display_name.clone();
     let code = app.auth.attempts.park_claim(claim);
-    Some(CallbackOutcome::Claimable { code })
+    Some(CallbackOutcome::Claimable {
+        code,
+        address,
+        display_name,
+    })
 }
 
 /// The link leg: an authenticated session asked for this identity to be
@@ -2090,7 +2106,16 @@ async fn oauth_callback(
     let outcome = complete(&app, &provider, &query, binding.as_deref()).await;
     let location = match outcome {
         CallbackOutcome::Handoff { code } => format!("/login?handoff={code}"),
-        CallbackOutcome::Claimable { code } => format!("/login?claim={code}"),
+        CallbackOutcome::Claimable {
+            code,
+            address,
+            display_name,
+        } => format!(
+            "/login?claim={}&address={}&name={}",
+            encode(&code),
+            encode(&address),
+            encode(&display_name)
+        ),
         CallbackOutcome::Linked { provider } => format!("/account?linked={provider}"),
         // MUT:closed-vocabulary — a failure names its reason from the enum;
         // nothing the provider said is ever echoed into a Location.

@@ -1,0 +1,1 @@
+import{t as e}from"./loginDiscovery-BES-2quH.js";function t(e){return/^\/login\/?(?:[?#]|$)/i.test(e)}function n(n){return t(n)||!e(n)?``:n}function r(e){let t=n(e);return t===``?`/login`:{path:`/login`,query:{returnTo:t}}}function i(e){let t=n(e);return{path:`/login`,query:t===``?{unlock:`1`}:{unlock:`1`,returnTo:t}}}export{i as n,r as t};
