@@ -1866,18 +1866,65 @@ fn encode(value: &str) -> String {
 /// mailbox by typing its address at the IdP). Case-insensitive on the
 /// local part's domain and exact on the address's normal form.
 async fn claimable(app: &AppState, login: &RelayLogin) -> Option<CallbackOutcome> {
-    // MUT:claim-requires-verified-email — the provider must have verified
-    // the address; `None`/`false` never matches.
-    if login.profile.email_verified != Some(true) {
+    // A pre-created mailbox may be claimed by TWO identity keys, and the
+    // production IdP (the family's own service) made the first cut wrong:
+    // its `email` is the account's CONTACT address (`langyo.china@gmail.com`)
+    // — never the mailbox address (`langyo@acgsyzx.me`) — and it does not
+    // carry `email_verified` at all (2026-12-03 production callback).
+    //
+    // 1. The provider's USERNAME against the mailbox's local part, over the
+    //    hosted domains. The username is the IdP account's own handle: the
+    //    visitor proved it by signing in there, and the administrator
+    //    pre-created the mailbox under that same handle.
+    // 2. A VERIFIED email exactly equal to the mailbox address (for IdPs
+    //    that do hand out mailbox-shaped addresses).
+    //
+    // Both are CLAIMS on a mailbox the administrator already created — the
+    // identity is LINKED to it, and nothing is provisioned. Ambiguity is a
+    // refusal: two mailboxes matching one username means the administrator
+    // has to resolve it, not that the visitor picks.
+    let stored = app.store.load().ok()?;
+    let username = login
+        .profile
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(|name| name.to_ascii_lowercase());
+    let verified_email = if login.profile.email_verified == Some(true) {
+        login
+            .profile
+            .email
+            .as_deref()
+            .map(|email| email.trim().to_ascii_lowercase())
+    } else {
+        None
+    };
+
+    let mut matches: Vec<&ayane_proto::Account> = Vec::new();
+    for row in &stored.desired.accounts {
+        let address = row.address.to_string();
+        let (local, _domain) = match address.split_once('@') {
+            Some(pair) => pair,
+            None => continue,
+        };
+        let by_username = username
+            .as_deref()
+            .is_some_and(|name| local.eq_ignore_ascii_case(name));
+        let by_email = verified_email
+            .as_deref()
+            .is_some_and(|email| address.eq_ignore_ascii_case(email));
+        if by_username || by_email {
+            matches.push(row);
+        }
+    }
+    // MUT:claim-unique-match — zero or several matches are a refusal for
+    // the visitor and an `info` for the administrator; the code never
+    // picks for them.
+    if matches.len() != 1 {
         return None;
     }
-    let email = login.profile.email.as_deref()?.trim().to_ascii_lowercase();
-    let stored = app.store.load().ok()?;
-    let row = stored
-        .desired
-        .accounts
-        .iter()
-        .find(|row| row.address.to_string().eq_ignore_ascii_case(&email))?;
+    let row = matches.remove(0);
     let claim = Claim::new(
         login.identity.clone(),
         row.address.clone(),
