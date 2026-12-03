@@ -2,6 +2,8 @@
 // The first-sign-in registration card (HkAuthCard shell): the editable
 // mailbox handle sits beside the fixed domain, on one baseline.
 .claim-domain {
+  // hikari 0.55.536: the affix carries the field's type triple itself —
+  // no host-side font fix needed.
   opacity: 0.75;
   user-select: none;
 }
