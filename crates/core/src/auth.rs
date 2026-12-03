@@ -583,7 +583,13 @@ pub struct ReqwestFetcher {
 }
 
 impl ReqwestFetcher {
-    /// The family posture: no redirects, 15 s total timeout.
+    /// The family posture: no redirects, 45 s total timeout. The family
+    /// IdP sits behind the frp tunnel (a cross-border + home-broadband
+    /// round trip): production measured 3.6-16 s per leg with heavy
+    /// jitter (2026-12-03 user report — the token exchange timed out at
+    /// 15 s and the sign-in died). 45 s covers the worst observed leg
+    /// with room; the browser's own patience is the real ceiling and the
+    /// consent hop already costs the visitor more.
     ///
     /// # Errors
     ///
@@ -591,7 +597,7 @@ impl ReqwestFetcher {
     pub fn new() -> Result<Self, AuthError> {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(45))
             .build()
             .map_err(|error| AuthError::Transport(error.without_url().to_string()))?;
         Ok(Self { client })
