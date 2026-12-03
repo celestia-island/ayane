@@ -85,6 +85,27 @@ describe("the first-sign-in registration form", () => {
     expect(template).toContain("readonly");
   });
 
+  it("gates the credentials card on the server's password flag", () => {
+    // R2 F-R2-6: under the federated sign-in the credentials card would
+    // submit to a server that refuses password logins. The gate reads the
+    // discovery's own word, and it is MUT-pinned (carrying the card
+    // unconditionally is the regression).
+    expect(scriptCode).toContain("loginPolicy.value.password === true");
+    expect(scriptCode).toContain("mailboxAllowed ? [mailbox] : []");
+  });
+
+  it("reads the claim query before stripping it", () => {
+    // R1 F2: the URL strip used to run BEFORE the reads, so the form
+    // always rendered an empty mailbox. The read index must precede the
+    // replace index in the mounted hook.
+    const readAt = scriptCode.indexOf("String(route.query.address");
+    const stripAt = scriptCode.indexOf("router.replace({ path: \"/login\"");
+    expect(readAt).toBeGreaterThan(0);
+    expect(stripAt).toBeGreaterThan(0);
+    // MUT:claim-read-after-strip — swapping the order reddens this.
+    expect(readAt).toBeLessThan(stripAt);
+  });
+
   it("carries its copy in every locale", () => {
     // A missing key renders the raw key in front of a first-time visitor.
     for (const key of [

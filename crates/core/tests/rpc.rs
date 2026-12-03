@@ -1878,7 +1878,14 @@ async fn the_discovery_names_celestia_and_never_a_passkey_lane() {
     let methods = policy["methods"].as_array().expect("methods list");
     assert_eq!(methods.len(), 1, "exactly the celestia lane: {reply}");
     assert_eq!(methods[0]["provider"], json!("celestia"), "{reply}");
+    // The label IS the branding the 2026-12-02 ruling was about: a relabel
+    // (`"Celestia"`, a localized string, a blank) would drift the lane's
+    // name without touching anything else this pin checks. `kind` is the
+    // protocol shape the browser switches on. Both are pinned separately
+    // from `provider` so a serializer change cannot ride through.
     assert_eq!(methods[0]["kind"], json!("oauth"), "{reply}");
+    assert_eq!(methods[0]["label"], json!("celestia"), "{reply}");
+    assert_eq!(methods[0]["id"], json!("celestia"), "{reply}");
 
     // The HTTP face serves the same document (one contract, two faces) —
     // same entries, same absence.
