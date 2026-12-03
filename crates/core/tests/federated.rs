@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -2516,6 +2516,237 @@ async fn a_link_and_a_refused_start_are_logged_too() {
         assert!(
             !all.contains(secret),
             "{secret:?} reached the sign-in log:\n{all}"
+        );
+    }
+}
+
+// ── the identity resolution's refusals ───────────────────────────────────
+
+/// A store whose `load` answers an error once told to: what a snapshot
+/// that cannot be read looks like to the identity resolution.
+struct Flaky {
+    inner: Arc<RedbStateStore>,
+    refuse_load: AtomicBool,
+}
+
+impl StateStore for Flaky {
+    fn load(&self) -> Result<StoredState, StoreError> {
+        if self.refuse_load.load(Ordering::SeqCst) {
+            return Err(StoreError::Backend(
+                "the snapshot cannot be read".to_owned(),
+            ));
+        }
+        self.inner.load()
+    }
+
+    fn save(&self, state: &StoredState) -> Result<(), StoreError> {
+        self.inner.save(state)
+    }
+
+    fn update(
+        &self,
+        edit: &mut dyn FnMut(&mut StoredState) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError> {
+        self.inner.update(edit)
+    }
+
+    fn list_templates(&self, owner: &str) -> Result<Vec<Template>, StoreError> {
+        self.inner.list_templates(owner)
+    }
+
+    fn save_template(&self, template: &Template) -> Result<(), StoreError> {
+        self.inner.save_template(template)
+    }
+
+    fn delete_template(&self, owner: &str, id: &str) -> Result<(), StoreError> {
+        self.inner.delete_template(owner, id)
+    }
+
+    fn shared_imap_password(&self, address: &str) -> Result<String, StoreError> {
+        self.inner.shared_imap_password(address)
+    }
+}
+
+#[tokio::test]
+async fn a_refused_identity_resolution_is_logged_by_its_reason() {
+    let mut fx = fixture("log-refused-identity");
+    let (log, _guard) = Log::install();
+    let code = "authz-CODE-7q3X";
+    let mut secrets = vec![code.to_owned(), "authz-CODE-7q3Y".to_owned()];
+
+    // MUT:identity-refused-unlogged — the identity resolution's `refused`
+    // outcome is a warn event naming the reason the browser is redirected
+    // with, for each of its three reasons, and the mailbox address is
+    // never a field. First `store`: a sign-in for a linked identity while
+    // the snapshot cannot be read.
+    let flaky = Arc::new(Flaky {
+        inner: fx.store.clone(),
+        refuse_load: AtomicBool::new(false),
+    });
+    fx.surface = RpcSurface {
+        app: AppState {
+            store: flaky.clone(),
+            ..fx.surface.app.clone()
+        },
+        sessions: fx.surface.sessions.clone(),
+    };
+    fx.app = ayane::api::full_router(fx.surface.clone());
+    IdentityLinks::new(fx.store.clone())
+        .link(
+            &ExternalIdentity::opaque("github", SUBJECT.to_string()),
+            account_id(&fx, "alice@example.test"),
+        )
+        .await
+        .expect("pre-link");
+    flaky.refuse_load.store(true, Ordering::SeqCst);
+    let mark = log.mark();
+    let (href, authorize, binding) = start(&fx, json!({ "provider": "github" })).await;
+    secrets.push(href.split("ticket=").nth(1).expect("ticket").to_owned());
+    secrets.push(query_value(&authorize, "state").expect("state"));
+    secrets.push(binding.clone());
+    let landed = callback(&fx, &authorize, &format!("code={code}"), Some(&binding)).await;
+    assert_eq!(landed, "/login?oauth_error=store");
+    assert_eq!(
+        shapes_since(&log, mark, "provider sign-in callback"),
+        [level_shape(
+            "provider sign-in callback",
+            "INFO",
+            &["provider=github", "outcome=ok", "purpose=login"]
+        )]
+    );
+    assert_eq!(
+        shapes_since(&log, mark, "provider sign-in identity"),
+        [level_shape(
+            "provider sign-in identity",
+            "WARN",
+            &[
+                "provider=github",
+                "outcome=refused",
+                "reason=store",
+                "purpose=login"
+            ]
+        )]
+    );
+    flaky.refuse_load.store(false, Ordering::SeqCst);
+
+    // Then `already_linked`: a link attempt for an identity that belongs to
+    // another mailbox — a fresh subject at the provider, since the fixture's
+    // own is alice's now.
+    fx.http.subject.store(67800, Ordering::SeqCst);
+    let mark = log.mark();
+    let bob = call(
+        &fx.surface,
+        "session.login",
+        json!({ "address": "bob@example.test", "password": PASSWORD }),
+    )
+    .await;
+    let token = bob["result"]["token"].as_str().expect("token").to_owned();
+    let begun = call(
+        &fx.surface,
+        "session.linkIdentity",
+        json!({ "token": token, "provider": "github" }),
+    )
+    .await;
+    let href = begun["result"]["href"].as_str().expect("href").to_owned();
+    assert_eq!(link_round_trip(&fx, &href).await, "/account?linked=github");
+    let alice = call(
+        &fx.surface,
+        "session.login",
+        json!({ "address": "alice@example.test", "password": PASSWORD }),
+    )
+    .await;
+    let token = alice["result"]["token"].as_str().expect("token").to_owned();
+    let begun = call(
+        &fx.surface,
+        "session.linkIdentity",
+        json!({ "token": token, "provider": "github" }),
+    )
+    .await;
+    let href = begun["result"]["href"].as_str().expect("href").to_owned();
+    secrets.push(href.split("ticket=").nth(1).expect("ticket").to_owned());
+    let (authorize, binding) = navigate(&fx, &href).await;
+    secrets.push(query_value(&authorize, "state").expect("state"));
+    secrets.push(binding.clone());
+    let landed = callback(&fx, &authorize, "code=authz-CODE-7q3Y", Some(&binding)).await;
+    assert_eq!(landed, "/account?oauth_error=already_linked");
+    assert_eq!(
+        shapes_since(&log, mark, "provider sign-in identity"),
+        [
+            level_shape(
+                "provider sign-in identity",
+                "INFO",
+                &["provider=github", "outcome=linked", "purpose=link"]
+            ),
+            level_shape(
+                "provider sign-in identity",
+                "WARN",
+                &[
+                    "provider=github",
+                    "outcome=refused",
+                    "reason=already_linked",
+                    "purpose=link"
+                ]
+            ),
+        ]
+    );
+
+    // Then `link_failed`: the authenticated mailbox vanished between the
+    // link attempt and its callback.
+    let mark = log.mark();
+    let bob = call(
+        &fx.surface,
+        "session.login",
+        json!({ "address": "bob@example.test", "password": PASSWORD }),
+    )
+    .await;
+    let token = bob["result"]["token"].as_str().expect("token").to_owned();
+    let begun = call(
+        &fx.surface,
+        "session.linkIdentity",
+        json!({ "token": token, "provider": "github" }),
+    )
+    .await;
+    let href = begun["result"]["href"].as_str().expect("href").to_owned();
+    secrets.push(href.split("ticket=").nth(1).expect("ticket").to_owned());
+    let (authorize, binding) = navigate(&fx, &href).await;
+    secrets.push(query_value(&authorize, "state").expect("state"));
+    secrets.push(binding.clone());
+    let mut stored = fx.store.load().expect("load");
+    stored
+        .desired
+        .accounts
+        .retain(|account| account.address.as_str() != "bob@example.test");
+    fx.store.save(&stored).expect("save");
+    let landed = callback(&fx, &authorize, "code=authz-CODE-7q3Z", Some(&binding)).await;
+    assert_eq!(landed, "/account?oauth_error=link_failed");
+    assert_eq!(
+        shapes_since(&log, mark, "provider sign-in identity"),
+        [level_shape(
+            "provider sign-in identity",
+            "WARN",
+            &[
+                "provider=github",
+                "outcome=refused",
+                "reason=link_failed",
+                "purpose=link"
+            ]
+        )]
+    );
+
+    // MUT:identity-outcome — no ticket, state, binding or code reached a
+    // line, and neither did a mailbox address.
+    secrets.push("authz-CODE-7q3Z".to_owned());
+    let all = log.lines().join("\n");
+    for secret in &secrets {
+        assert!(
+            !all.contains(secret.as_str()),
+            "{secret:?} reached the sign-in log:\n{all}"
+        );
+    }
+    for address in ["alice@example.test", "bob@example.test"] {
+        assert!(
+            !all.contains(address),
+            "{address} reached the sign-in log:\n{all}"
         );
     }
 }
