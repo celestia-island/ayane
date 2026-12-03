@@ -102,7 +102,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         Arc::new(NoFetcher)
     };
-    let auth = Arc::new(AuthState::new(catalog, http));
+    let auth = Arc::new(AuthState::new(catalog.clone(), http.clone()));
+    // The family IdP's verification keys, pulled ONCE at startup so every
+    // sign-in verifies the id_token LOCALLY and skips the UserInfo tunnel
+    // leg (2026-12-03: each leg crosses the frp tunnel at 1-16 s). A failed
+    // pull leaves the cache empty — sign-in degrades to the UserInfo path
+    // (slower, working) instead of failing, and the warning names it.
+    if catalog.has_providers() {
+        let fetcher = ReqwestFetcher::new()?;
+        match fetcher.pull_id_token_keys().await {
+            Ok(keys) => auth.set_id_token_keys(keys),
+            Err(error) => {
+                tracing::warn!(%error, "IdP JWKS pull failed — sign-in falls back to UserInfo")
+            }
+        }
+    }
 
     // The engine seam. With the mail section enabled the driver is a handle on
     // the running service (reload = hot swap, traffic = counters); with it

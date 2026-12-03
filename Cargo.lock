@@ -201,6 +201,7 @@ dependencies = [
  "coset",
  "getrandom 0.3.4",
  "hickory-resolver",
+ "jsonwebtoken",
  "kirino",
  "kirino-config",
  "lettre",
@@ -1785,9 +1786,9 @@ dependencies = [
 
 [[package]]
 name = "kirino"
-version = "0.11.0"
+version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fecf6dfef046ed48c6c07e701a859d63735ed88ede1b96e34bc0d4b9984bf197"
+checksum = "0bb1ff8da55cbef6489e89d97833c0da3423321beb5be42c9ef57241530e9f52"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1850,9 +1851,9 @@ dependencies = [
 
 [[package]]
 name = "kirino-macro"
-version = "0.11.0"
+version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "baaa8d2a6b01acd82541caede61d9908fdafa4cf4309afe97410aed28f5abb69"
+checksum = "b1fbc44d9cd9eb184db76c0af5187f249f36076a1c8ea0e1fb3761d86a74539b"
 dependencies = [
  "proc-macro2",
  "quote",

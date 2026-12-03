@@ -148,6 +148,10 @@ pub const CELESTIA_AUTHORIZE_URL: &str = "https://auth.celestia.world/oauth/auth
 pub const CELESTIA_TOKEN_URL: &str = "https://auth.celestia.world/api/oauth/token";
 /// The issuer's UserInfo endpoint.
 pub const CELESTIA_USERINFO_URL: &str = "https://auth.celestia.world/api/oauth/userinfo";
+/// Where the family IdP publishes its verification keys (the discovery
+/// document's `jwks_uri`; `EdDSA` over Ed25519). The keys are pulled once
+/// per process and cached — see [`id_token_keys`].
+pub const CELESTIA_JWKS_URL: &str = "https://auth.celestia.world/api/oauth/jwks";
 
 /// How long a ticket (the right to start one attempt) stays usable.
 pub const TICKET_TTL: Duration = Duration::from_secs(10 * 60);
@@ -361,14 +365,26 @@ impl ProviderCatalog {
                 // broke every external literal at once), and the lock only
                 // postpones that for a build that resolves fresh.
                 metadata: {
+                    // The family IdP is the one provider whose id_token
+                    // ayane verifies LOCALLY (EdDSA via its JWKS): the
+                    // userinfo leg is deliberately left unwired so kirino
+                    // prefers the verified id_token — one tunnel round
+                    // trip instead of two (2026-12-03 production callback
+                    // measured 5-37 s across both legs). GitHub/Google
+                    // keep their userinfo endpoints (no id_token minted
+                    // there).
                     let metadata = ProviderMetadata::new(
                         built_in.id,
                         endpoint(built_in.authorize_url),
                         endpoint(built_in.token_url),
-                    )
-                    .with_userinfo_url(endpoint(built_in.userinfo_url))
-                    .with_token_body(built_in.token_body)
-                    .with_scopes(built_in.scopes.iter().copied());
+                    );
+                    let metadata = if built_in.id == "celestia" {
+                        metadata
+                    } else {
+                        metadata.with_userinfo_url(endpoint(built_in.userinfo_url))
+                    };
+                    let metadata = metadata.with_token_body(built_in.token_body);
+                    let metadata = metadata.with_scopes(built_in.scopes.iter().copied());
                     match built_in.issuer {
                         Some(issuer) => metadata.with_issuer(issuer),
                         None => metadata,
@@ -601,6 +617,56 @@ impl ReqwestFetcher {
             .build()
             .map_err(|error| AuthError::Transport(error.without_url().to_string()))?;
         Ok(Self { client })
+    }
+
+    /// Pull the family IdP's JWKS and decode every key into a
+    /// [`jsonwebtoken::DecodingKey`]. Called ONCE at startup (see
+    /// `main`): a failure answers an empty vec and the process runs
+    /// exactly as before this existed (UserInfo path).
+    ///
+    /// # Errors
+    ///
+    /// Transport failures; a non-2xx answer is an error too.
+    pub async fn pull_id_token_keys(&self) -> Result<Vec<jsonwebtoken::DecodingKey>, AuthError> {
+        let jwks = self
+            .get_json_public(&Url::parse(CELESTIA_JWKS_URL).expect("constant"))
+            .await?;
+        let mut keys = Vec::new();
+        if let Some(list) = jwks.get("keys").and_then(|keys| keys.as_array()) {
+            for jwk in list {
+                // A key this build cannot parse is skipped, not fatal: the
+                // IdP may publish algorithms we do not support.
+                if let Ok(key) = jsonwebtoken::DecodingKey::from_jwk(
+                    &serde_json::from_value::<jsonwebtoken::jwk::Jwk>(jwk.clone())
+                        .map_err(|error| AuthError::Transport(error.to_string()))?,
+                ) {
+                    keys.push(key);
+                }
+            }
+        }
+        Ok(keys)
+    }
+
+    /// An UNAUTHENTICATED GET returning JSON — the one shape kirino's
+    /// `HttpFetcher` does not carry (its `get_bearer` is for UserInfo),
+    /// and the one the family IdP's JWKS needs. Only the concrete fetcher
+    /// exposes it: the JWKS pull happens once at construction, before any
+    /// `dyn` widening.
+    ///
+    /// # Errors
+    ///
+    /// Transport failures; a non-2xx answer is an error too.
+    pub async fn get_json_public(&self, url: &Url) -> Result<serde_json::Value, AuthError> {
+        self.client
+            .get(url.clone())
+            .send()
+            .await
+            .map_err(|error| AuthError::Transport(error.without_url().to_string()))?
+            .error_for_status()
+            .map_err(|error| AuthError::Transport(error.without_url().to_string()))?
+            .json::<serde_json::Value>()
+            .await
+            .map_err(|error| AuthError::Transport(error.without_url().to_string()))
     }
 
     /// A request that never produced an answer: a timeout is a timeout,
@@ -1419,6 +1485,12 @@ pub struct AuthState {
     pub attempts: AttemptStore,
     /// The transport kirino's `finish` speaks through.
     pub http: Arc<dyn HttpFetcher>,
+    /// The family IdP's verification keys, pulled once from its JWKS on
+    /// the first callback. Empty until then (and on a failed pull) — an
+    /// empty set sends kirino down the UserInfo path, which is the exact
+    /// pre-JWKS behaviour, so a failed pull degrades instead of breaking
+    /// sign-in.
+    pub id_token_keys: Arc<tokio::sync::Mutex<Vec<jsonwebtoken::DecodingKey>>>,
 }
 
 impl std::fmt::Debug for AuthState {
@@ -1439,6 +1511,15 @@ impl AuthState {
             catalog,
             attempts: AttemptStore::new(),
             http,
+            id_token_keys: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+        }
+    }
+
+    /// Cache the family IdP's verification keys (startup, once). An empty
+    /// vec means the UserInfo fallback applies.
+    pub fn set_id_token_keys(&self, keys: Vec<jsonwebtoken::DecodingKey>) {
+        if let Ok(mut guard) = self.id_token_keys.try_lock() {
+            *guard = keys;
         }
     }
 
@@ -1740,13 +1821,21 @@ pub async fn complete(
         _ => None,
     };
     let link = matches!(purpose, Some(AttemptPurpose::Link { .. }));
+    // The family IdP's verification keys, pulled ONCE (then cached for the
+    // process's life). With keys present kirino verifies the id_token
+    // LOCALLY and skips the userinfo leg — one tunnel round trip instead
+    // of two (2026-12-03 production callback: 5-37 s across both legs, the
+    // userinfo leg alone measured 1.2 s best-case and 16 s worst). A failed
+    // or empty pull degrades to the UserInfo path, which is the exact
+    // pre-JWKS behaviour — sign-in slows, it does not break.
+    let keys = id_token_keys(app);
     let finished = finish(
         app.auth.http.as_ref(),
         &app.auth.attempts,
         &built_in.metadata,
         &built_in.client,
         &redirect_uri,
-        Callback::new(query, binding, &[]),
+        Callback::new(query, binding, &keys),
     )
     .await;
     let login = match finished {
@@ -1940,6 +2029,20 @@ async fn claimable(app: &AppState, login: &RelayLogin) -> Option<CallbackOutcome
         address,
         display_name,
     })
+}
+
+/// The family IdP's verification keys for THIS callback: whatever the
+/// process cached at startup (see [`ReqwestFetcher::pull_id_token_keys`]),
+/// else an EMPTY set — which sends kirino down the UserInfo path, the
+/// exact pre-JWKS behaviour. Sign-in slows; it does not break.
+fn id_token_keys(app: &AppState) -> Vec<jsonwebtoken::DecodingKey> {
+    let cached = app
+        .auth
+        .id_token_keys
+        .try_lock()
+        .map(|guard| guard.clone())
+        .unwrap_or_default();
+    cached
 }
 
 /// The link leg: an authenticated session asked for this identity to be
@@ -2338,10 +2441,10 @@ mod tests {
             CELESTIA_AUTHORIZE_URL
         );
         assert_eq!(provider.metadata.token_url.as_str(), CELESTIA_TOKEN_URL);
-        assert_eq!(
-            provider.metadata.userinfo_url.as_ref().map(Url::as_str),
-            Some(CELESTIA_USERINFO_URL)
-        );
+        // 2026-12-03: the family IdP's userinfo endpoint is DELIBERATELY
+        // unwired — ayane verifies the id_token locally (JWKS keys pulled
+        // at startup) and skips the UserInfo tunnel leg entirely.
+        assert_eq!(provider.metadata.userinfo_url, None);
         assert_eq!(provider.metadata.issuer.as_deref(), Some(CELESTIA_ISSUER));
         assert_eq!(provider.metadata.provider, "celestia");
         // A form token body: RFC 6749 §4.1.3, what the issuer accepts first.
