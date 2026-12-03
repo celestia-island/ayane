@@ -7,6 +7,7 @@ import {
   HkAuthHandoff,
   HkButton,
   HkAuthCard,
+  HkInput,
   HkLoginFlow,
   hkIsSameOriginPath,
   hkLoginPlanFromDiscovery,
@@ -543,24 +544,30 @@ function onHandoffBack(): void {
       :logo-src="logoUrl"
     >
       <form class="s-auth-form" @submit.prevent="submitClaim">
-        <label class="claim-field">
-          <span>{{ t("claim.addressLabel") }}</span>
-          <span class="claim-mailbox">
-            <input
-              v-model="claimLocal"
-              type="text"
-              maxlength="64"
-              autocomplete="username"
-              spellcheck="false"
-              required
-            />
+        <HkInput
+          v-model="claimLocal"
+          :label="t('claim.addressLabel')"
+          type="text"
+          name="mailbox-local"
+          maxlength="64"
+          autocomplete="username"
+          :spellcheck="false"
+          required
+        >
+          <!-- The suffix slot (see HkInput's forwarding contract): the
+               domain is the server's, never the visitor's. -->
+          <template #suffix>
             <span class="claim-domain">{{ claimDomain }}</span>
-          </span>
-        </label>
-        <label class="claim-field">
-          <span>{{ t("claim.nameLabel") }}</span>
-          <input v-model="claimName" type="text" maxlength="120" autocomplete="name" />
-        </label>
+          </template>
+        </HkInput>
+        <HkInput
+          v-model="claimName"
+          :label="t('claim.nameLabel')"
+          type="text"
+          name="mailbox-display"
+          maxlength="120"
+          autocomplete="name"
+        />
         <HkAlert v-if="claimError" variant="error" :message="claimError" />
         <HkButton type="submit" variant="primary" :loading="claimPending" :disabled="claimPending">
           {{ claimPending ? t("claim.pending") : t("claim.submit") }}

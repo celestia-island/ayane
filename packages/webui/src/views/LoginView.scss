@@ -1,51 +1,7 @@
 
 // The first-sign-in registration card (HkAuthCard shell): the editable
 // mailbox handle sits beside the fixed domain, on one baseline.
-.claim-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-block: 10px;
-
-  > span:first-child {
-    font-size: 13px;
-    opacity: 0.75;
-  }
-
-  input {
-    width: 100%;
-    box-sizing: border-box;
-    padding: 10px 12px;
-    border-radius: 8px;
-    border: 1px solid rgb(255 255 255 / 14%);
-    background: rgb(255 255 255 / 4%);
-    color: inherit;
-    font: inherit;
-
-    &[readonly] {
-      opacity: 0.6;
-    }
-  }
-}
-
-.claim-mailbox {
-  display: flex;
-  align-items: baseline;
-  gap: 0;
-
-  input {
-    flex: 1;
-    border-right: 0;
-    border-radius: 8px 0 0 8px;
-    text-align: right;
-  }
-
-  .claim-domain {
-    padding: 10px 12px;
-    border: 1px solid rgb(255 255 255 / 14%);
-    border-radius: 0 8px 8px 0;
-    background: rgb(255 255 255 / 7%);
-    opacity: 0.75;
-    user-select: none;
-  }
+.claim-domain {
+  opacity: 0.75;
+  user-select: none;
 }
