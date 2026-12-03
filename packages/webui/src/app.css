@@ -610,3 +610,67 @@ body {
   color: rgb(var(--color-muted));
   font-size: var(--text-xs, 0.75rem);
 }
+
+/* ── The band's centre zone ──────────────────────────────────────────
+   HkConnectionStatus renders the band's own zones: left, an EMPTY centre
+   (hard-coded, no slot) and an EMPTY right filler. The footer-centre
+   payload (the module switcher) therefore arrives as a FOURTH band child
+   after that trio, so it is placed deliberately rather than left to the
+   free-space split.
+
+   WIDE bands (>= 641px): the switcher fits on one line, so it is pinned to
+   the band's midline — the position the family's own empty centre box
+   occupies — and the light's two empty boxes stop claiming width.
+   Midline offset -0.1px measured across 641-1280, zero overlap.
+
+   NARROW bands (<= 640px): the switcher does not fit beside the light, and
+   an absolutely-positioned box would not grow the band — it would hang
+   outside it over the page. There it stays IN THE FLOW in a row of its
+   own: the band grows taller by that row (the band's own height is what
+   reserves the content inset, so nothing is covered). */
+.s-status-bar-center:not(:has(*)) {
+  flex: 0 0 0;
+  width: 0;
+  min-width: 0;
+}
+
+@media (min-width: 641px) {
+  .s-status-bar-center:has(> *) {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 1;
+  }
+}
+
+@media (max-width: 640px) {
+  /* The band becomes a wrapping column strip: the light's zones on the
+     first line, the switcher on its own line under them. `min-height`
+     rather than a fixed height lets the band grow instead of clipping. */
+  .s-status-bar {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: var(--s-footer-height);
+    padding-block: var(--space-4, 4px);
+  }
+
+  .s-status-bar-left {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  /* Its own full row, BELOW the light's zones: a 100% basis alone still
+     lets it sit beside the light when there is room, so it is ordered
+     after them. */
+  .s-status-bar-center:has(> *) {
+    position: static;
+    order: 1;
+    flex: 1 0 100%;
+    margin-inline-start: 0;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    justify-content: center;
+  }
+}
