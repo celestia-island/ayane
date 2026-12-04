@@ -101,6 +101,9 @@ const who = ref<Whoami | null>(null);
 const linkFailure = ref("");
 
 /** Link and unlink are offered only to a session proven unlocked and idle. */
+// MUT:passkey-can-change — the one hinge every lock gate on this page
+// reads; dropping either conjunct re-opens a locked session's actions
+// (the server refuses regardless — this keeps the posture honest).
 const canChange = computed(() => locked.value === false && busy.value === null);
 
 /* ── the avatar (browser-local; the note says so) ─────────────────── */

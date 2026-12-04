@@ -33,6 +33,13 @@ const source = viewSource.replace(/<!--[\s\S]*?-->/g, "");
 
 describe("the passkey card is always offered", () => {
   it("the security row and the roster section carry no availability gate", () => {
+    // The hinge the gates read: both conjuncts (lock proven false AND
+    // no identity op in flight). R27: dropping EITHER conjunct alone
+    // was invisible — reintroducing the R4 defect at five sites at
+    // once. MUT:passkey-can-change — deleting a conjunct reddens this.
+    expect(source).toContain(
+      "const canChange = computed(() => locked.value === false && busy.value === null);",
+    );
     // The row follows the TOTP row above it: unconditional.
     const rowAt = source.indexOf(':title="t(\'account.passkeyTitle\')"');
     expect(rowAt).toBeGreaterThan(0);
