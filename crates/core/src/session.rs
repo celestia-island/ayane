@@ -33,14 +33,23 @@ pub enum LoginError {
     /// The session's mailbox is not locked, so there is nothing to unlock.
     #[error("the mailbox is not locked")]
     NotLocked,
-    /// The password verified, but the account carries a TOTP factor and
-    /// the caller offered no code: a distinct outcome on purpose, so the
-    /// panel asks for the authenticator's six digits instead of claiming
-    /// the password was wrong. (That it does confirm the password is the
-    /// two-stage protocol's inherent shape, shared with every mainstream
-    /// implementer; the code stage remains the gate.)
-    #[error("a totp code is required")]
-    TotpRequired,
+    /// The password verified, but the account carries a second factor
+    /// and the caller offered no proof: a distinct outcome on purpose, so
+    /// the panel asks for the factor instead of claiming the password was
+    /// wrong. (That it does confirm the password is the two-stage
+    /// protocol's inherent shape, shared with every mainstream
+    /// implementer; the factor stage remains the gate.)
+    ///
+    /// `factors` is the account's ANNOUNCED factor set in its display
+    /// order: `totp` when a TOTP secret is enrolled, `passkey` when at
+    /// least one credential is (the chest posture — a passkey the account
+    /// holds is a proof it may offer at this step, never an opening lane
+    /// on the login page). Empty never leaves this function.
+    #[error("a second factor is required")]
+    FactorRequired {
+        /// The account's announced factors in display order.
+        factors: Vec<&'static str>,
+    },
     /// The password verified but the CODE did not. A distinct internal
     /// variant so the panel keeps the card on the code box (the password
     /// is already proven; asking for it again would be the wrong next
@@ -49,6 +58,22 @@ pub enum LoginError {
     /// message must not.
     #[error("invalid totp code")]
     TotpInvalid,
+}
+
+/// The account's announced second-factor set in display order. TOTP
+/// first (the older factor), passkey after it when the account holds at
+/// least one credential. Empty = the account has no second factor.
+fn announced_factors(account: Option<&ayane_proto::Account>) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if let Some(account) = account {
+        if account.totp.is_some() {
+            out.push("totp");
+        }
+        if !account.passkeys.is_empty() {
+            out.push("passkey");
+        }
+    }
+    out
 }
 
 /// Verify `code` against `factor` and move the factor's replay bound
@@ -280,8 +305,9 @@ impl SessionStore {
     ///
     /// [`LoginError::UnknownAccount`] when the address has no account,
     /// [`LoginError::InvalidCredentials`] when the password does not match,
-    /// [`LoginError::TotpRequired`] when the password matches but the
-    /// account has a factor and no code was offered.
+    /// [`LoginError::FactorRequired`] when the password matches but the
+    /// account has a factor and no proof was offered; `factors` names the
+    /// account's announced set (totp / passkey).
     pub fn login(
         &self,
         store: &dyn StateStore,
@@ -308,10 +334,47 @@ impl SessionStore {
             .iter()
             .find(|account| account.address == address);
         // The second factor is checked BEFORE anything mintable leaves this
-        // function: a session without its TOTP code proven is never born.
-        if let Some(factor) = account.and_then(|account| account.totp.as_ref()) {
-            let code = totp_code.ok_or(LoginError::TotpRequired)?;
-            accept_totp(store, &address, factor, code).map_err(|_| LoginError::TotpInvalid)?;
+        // function: a session without its factor proven is never born.
+        //
+        // The announced set is the account's own: TOTP when a secret is
+        // enrolled, passkey when at least one credential is. A passkey
+        // proves the SAME account through the address-scoped ceremony
+        // (`session.passkeyBegin {address}` → `session.passkeyLogin`),
+        // so a session minted that way is complete here — the password
+        // stage already proved and the ceremony the second proof.
+        // The announced set is the account's own: TOTP when a secret is
+        // enrolled, passkey when at least one credential is. A passkey
+        // proves the SAME account through the address-scoped ceremony
+        // (`session.passkeyBegin {address}` → `session.passkeyLogin`),
+        // so a session minted that way is complete here — the password
+        // stage already proved and the ceremony the second proof.
+        //
+        // MUT:passkey-not-bypassable — a TOTP code is a proof ONLY when the
+        // account actually holds a TOTP factor. A passkey-only account that
+        // is handed a code must NOT be minted on the password arm (anyone
+        // with the password could then stuff a fake code and skip the
+        // ceremony); the only way through is the ceremony itself.
+        let totp_factor = account.and_then(|account| account.totp.as_ref());
+        match (totp_factor, totp_code) {
+            // TOTP enrolled and the code offered: verify it.
+            (Some(factor), Some(code)) => {
+                accept_totp(store, &address, factor, code).map_err(|_| LoginError::TotpInvalid)?;
+            }
+            // TOTP enrolled, no code: ask for a factor.
+            (Some(_), None) => {
+                return Err(LoginError::FactorRequired {
+                    factors: announced_factors(account),
+                });
+            }
+            // No TOTP but a passkey: the password arm never mints here —
+            // the ceremony is the only second proof.
+            (None, _) if !account.is_some_and(|a| a.passkeys.is_empty()) => {
+                return Err(LoginError::FactorRequired {
+                    factors: announced_factors(account),
+                });
+            }
+            // No second factor at all.
+            _ => {}
         }
         let display_name = account
             .map(|account| account.display_name.clone())
@@ -412,16 +475,18 @@ impl SessionStore {
         // second; a TOTP factor rides the second stage, so a locked
         // session whose account carries one still owes the six digits
         // before the lock clears.
-        if let Some(factor) = stored
+        let account = stored
             .desired
             .accounts
             .iter()
-            .find(|account| account.address == session.address)
-            .and_then(|account| account.totp.as_ref())
-        {
-            let code = totp_code.ok_or(LoginError::TotpRequired)?;
-            accept_totp(store, &session.address, factor, code)
-                .map_err(|_| LoginError::TotpInvalid)?;
+            .find(|account| account.address == session.address);
+        let factors = announced_factors(account);
+        if !factors.is_empty() {
+            let code = totp_code.ok_or(LoginError::FactorRequired { factors })?;
+            if let Some(factor) = account.and_then(|account| account.totp.as_ref()) {
+                accept_totp(store, &session.address, factor, code)
+                    .map_err(|_| LoginError::TotpInvalid)?;
+            }
         }
         // MUT:unlock-verify-then-clear — the lock clears only after the
         // hash verified; a wrong password leaves the session locked.
@@ -975,6 +1040,114 @@ mod tests {
         store
     }
 
+    /// A store whose account holds the password and ONE passkey row (no
+    /// TOTP): the shape a chest-style enrollee has.
+    fn store_with_passkey(address: &str, password: &str) -> RedbStateStore {
+        let dir = std::env::temp_dir().join(format!("ayane-session-{}", uuid::Uuid::new_v4()));
+        let store = RedbStateStore::open(dir.join("state.redb")).expect("open");
+        let address = Address::parse(address).expect("addr");
+        let stored = StoredState {
+            desired: DesiredState {
+                domains: vec![MailDomain {
+                    name: "example.test".to_owned(),
+                    catch_all: None,
+                    enabled: true,
+                    dkim: None,
+                }],
+                accounts: vec![Account {
+                    id: uuid::Uuid::new_v4(),
+                    address: address.clone(),
+                    display_name: "Test".to_owned(),
+                    quota_bytes: 0,
+                    totp: None,
+                    admin: false,
+                    passkey_user_handle: Some("dGVzdC1oYW5kbGU".to_owned()),
+                    passkeys: vec![ayane_proto::PasskeyCredential {
+                        id: "dGVzdC1jcmVk".to_owned(),
+                        public_key_cose: "AQID".to_owned(),
+                        sign_counter: 0,
+                        name: "Test key".to_owned(),
+                        created_at: 0,
+                        transports: Vec::new(),
+                    }],
+                }],
+                ..Default::default()
+            },
+            password_hashes: HashMap::from([(
+                address.to_string(),
+                password::hash_password(password).expect("hash"),
+            )]),
+            external_identities: Vec::new(),
+        };
+        store.save(&stored).expect("save");
+        store
+    }
+
+    #[test]
+    fn a_passkey_is_announced_as_a_second_factor() {
+        // MUT:announced-factors — the account's passkey row makes the
+        // password login stop for a factor and NAME passkey in the set;
+        // the panel may then run the address-scoped ceremony. A login
+        // that hardcoded `["totp"]` (the pre-announcement shape) reddens
+        // this.
+        let store = store_with_passkey("test@example.test", "correct-horse-battery");
+        let sessions = SessionStore::new();
+        let err = sessions
+            .login(&store, "test@example.test", "correct-horse-battery", None)
+            .expect_err("no session without the factor");
+        assert!(
+            matches!(err, LoginError::FactorRequired { ref factors } if factors.as_slice() == ["passkey"]),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn totp_and_passkey_are_announced_in_display_order() {
+        // Both enrolled: totp first (the older factor), passkey after.
+        let secret = totp::generate_secret().expect("entropy");
+        let store = store_with_totp("test@example.test", "correct-horse-battery", &secret);
+        let mut stored = store.load().expect("load");
+        stored.desired.accounts[0].passkeys = vec![ayane_proto::PasskeyCredential {
+            id: "dGVzdC1jcmVk".to_owned(),
+            public_key_cose: "AQID".to_owned(),
+            sign_counter: 0,
+            name: "Test key".to_owned(),
+            created_at: 0,
+            transports: Vec::new(),
+        }];
+        store.save(&stored).expect("save");
+        let sessions = SessionStore::new();
+        let err = sessions
+            .login(&store, "test@example.test", "correct-horse-battery", None)
+            .expect_err("no session without the factor");
+        assert!(
+            matches!(err, LoginError::FactorRequired { ref factors } if factors.as_slice() == ["totp", "passkey"]),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn a_passkey_only_account_cannot_be_bypassed_with_a_totp_code() {
+        // MUT:passkey-not-bypassable — a code offered for a TOTP-less
+        // account is NOT a proof: the session is not minted on the password
+        // arm, the factor is still asked for, and the ceremony remains the
+        // only way through.
+        let store = store_with_passkey("test@example.test", "correct-horse-battery");
+        let sessions = SessionStore::new();
+        let err = sessions
+            .login(
+                &store,
+                "test@example.test",
+                "correct-horse-battery",
+                Some("123456"),
+            )
+            .expect_err("a fake code must not skip the ceremony");
+        assert!(
+            matches!(err, LoginError::FactorRequired { ref factors } if factors.as_slice() == ["passkey"]),
+            "{err:?}"
+        );
+    }
+
     /// The code for the step one AHEAD of now: its acceptance window
     /// (`now ± 1`) covers the wall clock wherever inside this second the
     /// verification lands, so the test cannot flake on a step boundary
@@ -996,7 +1169,7 @@ mod tests {
         // for BY NAME, so the panel knows to show the six-digit box.
         assert!(matches!(
             sessions.login(&store, "test@example.test", "correct-horse-battery", None),
-            Err(LoginError::TotpRequired)
+            Err(LoginError::FactorRequired { ref factors }) if factors.as_slice() == ["totp"]
         ));
         // A wrong code refuses with its own named variant — the password
         // is proven, so the panel keeps the card on the code box.

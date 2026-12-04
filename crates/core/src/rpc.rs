@@ -863,13 +863,16 @@ fn unlock_mailbox(
                 "this session owes no mailbox password",
             ));
         }
-        // The password stage passed but the account carries a TOTP factor:
-        // the same challenge shape `session.login` answers with, so the
-        // panel's verify card switches to the six digits either way.
-        Err(LoginError::TotpRequired) => {
+        // The password stage passed but the account carries a second
+        // factor: the same challenge shape `session.login` answers with.
+        // The unlock path takes the TOTP code only — a passkey ceremony
+        // on a locked session is the account page's job, not the unlock
+        // card's — so the set is announced for the card's information
+        // but only `totp` is proven here.
+        Err(LoginError::FactorRequired { factors }) => {
             return Ok(json!({
                 "totp_required": true,
-                "factors": ["totp"],
+                "factors": factors,
             }));
         }
         Err(LoginError::TotpInvalid) => {
@@ -989,12 +992,17 @@ fn login(
                 "admin": session.admin,
             }))
         }
-        // The password stage passed but the account carries a TOTP factor:
-        // no token leaves, and the panel asks for the authenticator's six
-        // digits (the family factor shape the verify card switches on).
-        Err(LoginError::TotpRequired) => Ok(json!({
+        // The password stage passed but the account carries a second
+        // factor: no token leaves, and the panel asks for one of the
+        // account's ANNOUNCED factors (the family factor shape the verify
+        // card switches on). `passkey` in the set means the panel may run
+        // the address-scoped ceremony — the proof of a credential the
+        // account already holds, never an opening lane on the login page.
+        // MUT:announced-factors — dropping `passkey` from the set (or
+        // hardcoding it) reddens the rpc test.
+        Err(LoginError::FactorRequired { factors }) => Ok(json!({
             "totp_required": true,
-            "factors": ["totp"],
+            "factors": factors,
         })),
         // The password verified; only the code was wrong. Same prose as a
         // credentials failure (the message must not confirm the password),

@@ -19,6 +19,7 @@ import {
 
 import { oauthErrorKey, t } from "../lib/i18n";
 import { ensureLoginPolicy, loginPolicy } from "../lib/loginPolicy";
+import { PasskeyCancelled, passkeySupported, startPasskeyLogin } from "../utils/passkey";
 import { toastError, toastSuccess } from "../lib/toast";
 
 import { RpcError, rpc, setSessionToken } from "../lib/rpc";
@@ -445,9 +446,33 @@ function onAccountSubmit(_channel: string, username: string): void {
  * resets the card.
  */
 async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
-  if (kind !== "password" && kind !== "totp") return;
+  if (kind !== "password" && kind !== "totp" && kind !== "passkey") return;
   const generation = `verify:${attemptGeneration}`;
   const stale = () => generation !== `verify:${attemptGeneration}`;
+  // MUT:passkey-factor-ceremony — a `passkey` proof is the browser
+  // ceremony against the announced account, never a typed string: the
+  // address-scoped assertion mints the session itself (the password
+  // stage already proved, the ceremony the second factor). The unlock
+  // path (a locked provider session) takes the TOTP code only.
+  if (kind === "passkey") {
+    if (unlockAddress.value !== null || !passkeySupported()) return;
+    pendingGens.add(generation);
+    try {
+      const result = await startPasskeyLogin(account.value);
+      if (stale()) return;
+      setSessionToken(result.token);
+      remember(result.address, result.address);
+      verifyOpen.value = false;
+      await router.push(landingPath()).catch(() => {});
+    } catch (e) {
+      if (stale()) return;
+      // The browser's own cancel is silence, not a refusal.
+      if (!(e instanceof PasskeyCancelled)) toastError(e);
+    } finally {
+      pendingGens.delete(generation);
+    }
+    return;
+  }
   pendingGens.add(generation);
   let landed: { token: string; address: string; display_name: string } | "unlocked" | null = null;
   let landAt: string | null = null;
@@ -455,13 +480,15 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
     if (kind === "password") stagePassword = proof;
     const totpCode = kind === "totp" ? proof : undefined;
     if (unlockAddress.value !== null) {
-      const result = await rpc.call<{ totp_required?: boolean }>("session.unlockMailbox", {
+      const result = await rpc.call<{ totp_required?: boolean; factors?: string[] }>("session.unlockMailbox", {
         password: stagePassword,
         totp_code: totpCode,
       });
       if (stale()) return;
       if (result.totp_required) {
         totpStage = true;
+        // The unlock card proves the TOTP code only; a passkey on a locked
+        // session is the account page's business.
         verifyFactors.value = ["totp"];
         return;
       }
@@ -469,14 +496,28 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
       landed = "unlocked";
       landAt = landingPath(providerReturnTo.value);
     } else {
-      const result = await rpc.call<{ totp_required?: boolean; token: string; address: string; display_name: string }>(
-        "session.login",
-        { address: account.value, password: stagePassword, totp_code: totpCode },
-      );
+      const result = await rpc.call<{
+        totp_required?: boolean;
+        factors?: string[];
+        token: string;
+        address: string;
+        display_name: string;
+      }>("session.login", {
+        address: account.value,
+        password: stagePassword,
+        totp_code: totpCode,
+      });
       if (stale()) return;
       if (result.totp_required) {
         totpStage = true;
-        verifyFactors.value = ["totp"];
+        // MUT:announced-factors — the card announces what the SERVER
+        // announced: `passkey` rides beside `totp` when the account holds
+        // a credential, and only where the platform can run the ceremony
+        // (otherwise the tile would promise a ceremony it cannot run).
+        const announced = (result.factors ?? ["totp"]).filter(
+          (f): f is "totp" | "passkey" => f === "totp" || (f === "passkey" && passkeySupported()),
+        );
+        verifyFactors.value = announced.length ? announced : ["totp"];
         return;
       }
       resetTotpStage();
