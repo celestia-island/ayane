@@ -33,6 +33,9 @@ describe("the verify card announces the server's factor set", () => {
     expect(flatBody).not.toContain('|| f === "sms"');
     expect(flatBody).not.toContain('|| f === "passkey"');
     expect(flatBody).not.toContain('|| f === (');
+    // The legacy-server fallback is ["totp"] (R16-A: ["passkey"] survived
+    // — it would hand a TOTP-less account a box no code can satisfy).
+    expect(flatBody).toContain('result.factors ?? ["totp"]');
     // The hardcoded shape must be gone from the login arm.
     expect(body).not.toContain('verifyFactors.value = ["totp"];\n        return;');
   });
@@ -56,17 +59,24 @@ describe("the verify card announces the server's factor set", () => {
     expect(awaitAt).toBeGreaterThan(armStart);
     const preAwait = source.slice(armStart, awaitAt);
     expect(preAwait).toContain("pendingGens.add(generation);");
-    // And the arm releases its registration in the finally (R14-B: the
-    // delete was never pinned; a stale spinner-out is the failure shape).
-    // The release must be the ARM'S OWN (its finally sits before the
-    // shared TOTP path's add, which is the next `pendingGens` occurrence
-    // after the await — R15-C: the unbounded form matched the shared
-    // path's release instead).
-    const sharedAt = source.indexOf("pendingGens.add(generation);", awaitAt);
-    expect(sharedAt).toBeGreaterThan(awaitAt);
-    const releaseAt = source.indexOf("pendingGens.delete(generation);", awaitAt);
-    expect(releaseAt).toBeGreaterThan(awaitAt);
-    expect(releaseAt).toBeLessThan(sharedAt);
+    // And the arm releases its registration in its OWN finally (R14-B:
+    // the delete was never pinned; R15-C: the unbounded form matched the
+    // shared TOTP path's release instead of the arm's; R16-A: moving the
+    // delete out of the finally kept the position). Bounded: the arm's
+    // finally is the first `finally` inside the slice, and its body must
+    // carry the delete.
+    const finallyAt = body.indexOf("} finally {");
+    expect(finallyAt).toBeGreaterThan(0);
+    // Bound the finally by its OWN closing brace — a delete moved out of
+    // the block (R16-A M-A) falls outside the slice and reddens.
+    const finallyClose = body.indexOf("\n    }", finallyAt);
+    expect(finallyClose).toBeGreaterThan(finallyAt);
+    const finallyBody = body.slice(finallyAt, finallyClose);
+    expect(finallyBody).toContain("pendingGens.delete(generation);");
+    // A stray cross-arm delete before the shared add is refused too.
+    expect(finallyBody.indexOf("pendingGens.delete(generation);")).toBe(
+      finallyBody.lastIndexOf("pendingGens.delete(generation);"),
+    );
     // The card CLOSES on success (R12-B M7: deleting the close survived —
     // the session lands while the doomed card stays up).
     expect(body).toContain("verifyOpen.value = false;");
@@ -77,8 +87,10 @@ describe("the verify card announces the server's factor set", () => {
     // (R13-B SW11: `push("/inbox")` survived — landingPath consults
     // `returnTo`).
     expect(body).toContain("router.push(landingPath())");
-    // The browser's own cancel is silence.
-    expect(body).toContain("instanceof PasskeyCancelled");
+    // The browser's own cancel is silence. The EXACT filter statement —
+    // a decoy string elsewhere in the window satisfied the bare substring
+    // (R15-B M22b).
+    expect(body).toContain("if (!(e instanceof PasskeyCancelled)) toastError(e);");
   });
 
   it("the unlock card offers the ceremony and exits terminally when nothing is provable", () => {
