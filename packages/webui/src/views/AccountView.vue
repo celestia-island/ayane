@@ -364,7 +364,12 @@ async function enrollPasskey(): Promise<void> {
     // failure — both the browser's InvalidStateError and the server's
     // named refusal classify here.
     const kind = classifyPasskeyFailure(err);
-    if (kind === "already_registered" || String(err).includes("Passkey.AlreadyRegistered")) {
+    // The server's refusal is matched on the STRUCTURED path, never the
+    // message prose (the master law for this card).
+    if (
+      kind === "already_registered" ||
+      (err instanceof RpcError && err.path === "Passkey.AlreadyRegistered")
+    ) {
       passkeyError.value = t("account.passkeyAlreadyRegistered");
     } else {
       passkeyError.value = String(err instanceof Error ? err.message : err);
@@ -833,12 +838,16 @@ onMounted(async () => {
           size="sm"
           :message="t('account.passkeyUnsupported')"
         />
+
+        <!-- C4 (chest posture): Edge keeps two passkey stores; the
+             advisory lives INSIDE the enrolment form, not card-wide. -->
         <HkAlert
           v-if="edgeLike"
           variant="warning"
           size="sm"
           :message="t('account.passkeyEdgeAdvisory')"
         />
+
         <HkAlert v-if="passkeyError" variant="error" size="sm" :message="passkeyError" />
       </div>
       <template #footer>

@@ -397,10 +397,12 @@ pub async fn account_register(
             .iter()
             .any(|passkey| passkey.id == credential_id)
         {
-            // MUT:already-registered-code — chest's posture: a duplicate
-            // enrolment is a DISTINCT outcome (the browser's
-            // InvalidStateError maps to it) so the panel can answer "use
-            // it to sign in" instead of a generic failure.
+            // Chest's posture: a duplicate enrolment is a DISTINCT
+            // outcome (the browser's InvalidStateError maps to it) so the
+            // panel can answer "use it to sign in" instead of a generic
+            // failure. Wire-level coverage needs a crafted-attestation
+            // register ceremony (a follow-up); the frontend classification
+            // and this split are reviewed as a pair.
             return Err(AppError::new(
                 ERR_ALREADY_REGISTERED,
                 "this credential is already enrolled on the account",

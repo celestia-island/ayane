@@ -242,12 +242,18 @@ describe("the verify card announces the server's factor set", () => {
     // MUT:i18n-key-exists — R5-B's S-f: deleting the `en` entry left all
     // suites green and the toast rendered the literal key. Mirrors
     // loginClaim.contract.test.ts's every-locale precedent.
-    const key = "login.unlock.passkeyOnly";
+    const keys = [
+      "login.unlock.passkeyOnly",
+      "account.passkeyAlreadyRegistered",
+      "account.passkeyEdgeAdvisory",
+    ];
     for (const [name, table] of Object.entries(TABLES)) {
-      expect(table[key], `${name} carries ${key}`).toBeTypeOf("string");
-      expect((table[key] as string).length, `${name}: ${key} non-empty`).toBeGreaterThan(0);
+      for (const key of keys) {
+        expect(table[key], `${name} carries ${key}`).toBeTypeOf("string");
+        expect((table[key] as string).length, `${name}: ${key} non-empty`).toBeGreaterThan(0);
+      }
     }
-    expect(t(key)).not.toBe(key);
+    expect(t(keys[0])).not.toBe(keys[0]);
   });
 
   it("the opening lanes stay two (no passkey tab on the login page)", () => {

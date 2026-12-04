@@ -83,7 +83,10 @@ export function classifyPasskeyFailure(err: unknown): PasskeyFailureKind {
  *  opaque browser error deep inside the ceremony. */
 export function rpIdValidForOrigin(rpId: string, origin: string): boolean {
   try {
-    const host = new URL(origin).host;
+    // .hostname (not .host): the RP ID never carries a port, and a
+    // non-default-port deployment must not fail the pre-flight — the
+    // server's own origin handling strips the port the same way.
+    const host = new URL(origin).hostname;
     return host === rpId || host.endsWith(`.${rpId}`);
   } catch {
     return false;
@@ -150,7 +153,7 @@ export async function registerPasskey(name: string): Promise<{ id: string }> {
   // C3: structural pre-check before the ceremony — a mismatched RP ID
   // would otherwise fail deep inside createCredential with an opaque
   // browser error instead of a named one.
-  if (options.rp_id && !rpIdValidForOrigin(options.rp_id, window.location.origin)) {
+  if (!rpIdValidForOrigin(options.rp_id, window.location.origin)) {
     throw new Error(`passkey: RP ID ${options.rp_id} is not valid for ${window.location.origin}`);
   }
   const registration = await createCredential(options);
@@ -190,7 +193,7 @@ export async function startPasskeyLogin(
   });
   // C3: same structural pre-check as enrolment — a mismatched RP ID
   // fails with a named reason instead of an opaque browser error.
-  if (options.rp_id && !rpIdValidForOrigin(options.rp_id, window.location.origin)) {
+  if (!rpIdValidForOrigin(options.rp_id, window.location.origin)) {
     throw new Error(`passkey: RP ID ${options.rp_id} is not valid for ${window.location.origin}`);
   }
   const assertion = await getAssertion(options);
