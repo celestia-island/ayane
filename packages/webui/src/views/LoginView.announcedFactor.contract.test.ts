@@ -58,8 +58,15 @@ describe("the verify card announces the server's factor set", () => {
     expect(preAwait).toContain("pendingGens.add(generation);");
     // And the arm releases its registration in the finally (R14-B: the
     // delete was never pinned; a stale spinner-out is the failure shape).
+    // The release must be the ARM'S OWN (its finally sits before the
+    // shared TOTP path's add, which is the next `pendingGens` occurrence
+    // after the await — R15-C: the unbounded form matched the shared
+    // path's release instead).
+    const sharedAt = source.indexOf("pendingGens.add(generation);", awaitAt);
+    expect(sharedAt).toBeGreaterThan(awaitAt);
     const releaseAt = source.indexOf("pendingGens.delete(generation);", awaitAt);
     expect(releaseAt).toBeGreaterThan(awaitAt);
+    expect(releaseAt).toBeLessThan(sharedAt);
     // The card CLOSES on success (R12-B M7: deleting the close survived —
     // the session lands while the doomed card stays up).
     expect(body).toContain("verifyOpen.value = false;");
