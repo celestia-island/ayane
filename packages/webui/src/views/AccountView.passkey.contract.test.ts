@@ -25,6 +25,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { passkeySupported } from "../utils/passkey";
 import passkeyUtilSource from "../utils/passkey.ts?raw";
 import viewSource from "./AccountView.vue?raw";
 
@@ -132,10 +133,45 @@ describe("the passkey card is always offered", () => {
     // MUT:passkey-capability-check — dropping the PublicKeyCredential
     // leg reddens this (a credentials-API-only browser would be
     // promised a ceremony the create call crashes out of; chest's
-    // isPasskeyAvailable checks all three).
+    // isPasskeyAvailable checks all three). R32: the textual pin was
+    // satisfied by the util's own comment — the EXECUTED function is
+    // pinned below, in a stubbed window.
     expect(passkeyUtilSource).toContain(
       'typeof window.PublicKeyCredential !== "undefined"',
     );
+  });
+
+  it("passkeySupported executes the WebAuthn interface check (R32 finding)", () => {
+    // MUT:passkey-capability-exec — deleting the PublicKeyCredential
+    // conjunct reddens this: the stubbed window HAS a secure context
+    // and the credentials API but no WebAuthn interface, so the
+    // executed answer must be false.
+    const originalPKC = window.PublicKeyCredential;
+    const originalSecure = Object.getOwnPropertyDescriptor(window, "isSecureContext");
+    const originalCredentials = Object.getOwnPropertyDescriptor(navigator, "credentials");
+    const set = (target: object, key: string, value: unknown): void => {
+      Object.defineProperty(target, key, { value, configurable: true });
+    };
+    try {
+      set(window, "isSecureContext", true);
+      set(window, "PublicKeyCredential", undefined);
+      set(navigator, "credentials", {});
+      // Secure context + credentials API but NO WebAuthn interface.
+      expect(passkeySupported()).toBe(false);
+      // With the interface present the answer flips true.
+      set(window, "PublicKeyCredential", class {});
+      expect(passkeySupported()).toBe(true);
+      // No credentials API at all: false even with the interface.
+      set(navigator, "credentials", undefined);
+      expect(passkeySupported()).toBe(false);
+    } finally {
+      if (originalSecure) Object.defineProperty(window, "isSecureContext", originalSecure);
+      else delete (window as { isSecureContext?: unknown }).isSecureContext;
+      if (originalPKC !== undefined) set(window, "PublicKeyCredential", originalPKC);
+      else delete (window as { PublicKeyCredential?: unknown }).PublicKeyCredential;
+      if (originalCredentials) Object.defineProperty(navigator, "credentials", originalCredentials);
+      else delete (navigator as { credentials?: unknown }).credentials;
+    }
   });
 
   it("the ceremony windows are not closable mid-ceremony (R24 finding)", () => {
@@ -173,12 +209,16 @@ describe("the passkey card is always offered", () => {
     // the window opens (R31 M14: the guard after the open reopens the
     // window mid-ceremony — R24's two-concurrent-credentials defect).
     // MUT:passkey-opener-order — moving the guard below the open
-    // reddens this.
+    // reddens this. R32: the guard's POLARITY is pinned too — an
+    // inverted or always-false condition would leave the exact literal
+    // absent.
     const openAt = source.indexOf("function openPasskeyEnroll");
     const openBody = source.slice(openAt, openAt + 240);
     const guardAt = openBody.indexOf("if (passkeyBusy.value) return;");
     expect(guardAt).toBeGreaterThan(0);
     expect(guardAt).toBeLessThan(openBody.indexOf("passkeyEnrolling.value = true;"));
+    expect(openBody).not.toContain("if (!passkeyBusy.value) return;");
+    expect(openBody).not.toContain("if (passkeyBusy.value === false) return;");
   });
 
   it("every way-in action on the page carries the lock gate (R28 finding)", () => {
