@@ -1399,6 +1399,14 @@ mod passkey_ceremony {
             "{reply}"
         );
         assert!(reply["result"]["token"].as_str().is_some(), "{reply}");
+        // MUT:ceremony-mint-occupies-store — R10-B F3: the minted token
+        // must be resolvable in the SESSION STORE the connection uses, not
+        // minted into a throwaway; deleting the store write reddens this.
+        let minted = reply["result"]["token"].as_str().unwrap().to_owned();
+        surface
+            .sessions
+            .resolve(&minted)
+            .expect("the ceremony's session occupies the store");
         // The counter write persisted: the admin view reads back 6.
         let token = admin_token(&surface).await;
         let state = call(

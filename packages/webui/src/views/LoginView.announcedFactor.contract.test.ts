@@ -87,6 +87,10 @@ describe("the verify card announces the server's factor set", () => {
     // pinned inside the exit block.
     expect(exitBlock).toContain("unlock: undefined");
     expect(exitBlock).toContain("router");
+    // The strip must SPREAD the existing query (R10-A MUT-A: dropping
+    // `returnTo` from the rebuild survives everything else, and the
+    // visitor's detour target would be lost).
+    expect(exitBlock).toContain("...route.query");
     // The R5 livelock shapes — a restored `onVerifyBack();` or a
     // close-then-reopen `verifyOpen.value = true;` inside the exit —
     // redden this: neither statement can appear in the block.
