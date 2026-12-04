@@ -22,6 +22,10 @@ describe("the verify card announces the server's factor set", () => {
     expect(at).toBeGreaterThan(loginCallAt);
     const body = source.slice(at, at + 900);
     expect(body).toContain("result.factors ??");
+    // The admission guard names exactly the two provable factors (R7-A:
+    // widening it to admit `sms` — which onVerify silently drops —
+    // survived every other assertion).
+    expect(body).toContain('(f): f is "totp" | "passkey" =>');
     expect(body).toContain('f === "passkey" && passkeySupported()');
     // The hardcoded shape must be gone from the login arm.
     expect(body).not.toContain('verifyFactors.value = ["totp"];\n        return;');
@@ -53,6 +57,10 @@ describe("the verify card announces the server's factor set", () => {
     expect(loginAt).toBeGreaterThan(at);
     const body = source.slice(at, loginAt);
     expect(body).toContain('(result.factors ?? ["totp"]).filter(');
+    // The admission guard names exactly the two provable factors (R7-A:
+    // widening it to admit `sms` — which onVerify silently drops —
+    // survived every other assertion).
+    expect(body).toContain('(f): f is "totp" | "passkey" =>');
     expect(body).toContain('f === "passkey" && passkeySupported()');
     expect(body).toContain("verifyFactors.value = announced;");
     // The empty-announced exit is TERMINAL and must be asserted per BLOCK:
@@ -89,6 +97,20 @@ describe("the verify card announces the server's factor set", () => {
     expect(body).toContain("startPasskeyLogin(target)");
     // The first-cut guard that stranded the visitor must be gone.
     expect(body).not.toContain('if (unlockAddress.value !== null || !passkeySupported()) return;');
+  });
+
+  it("the ceremony's catch drops stale answers before toasting", () => {
+    // MUT:catch-stale-guard — R7-B S8: the catch-side stale guard
+    // survived deletion (effect: a spurious toast on an abandoned
+    // attempt). Pinned by ORDER inside the arm's catch.
+    const armAt = source.indexOf('if (kind === "passkey") {');
+    const catchAt = source.indexOf("} catch (e) {", armAt);
+    expect(catchAt).toBeGreaterThan(armAt);
+    const catchBody = source.slice(catchAt, catchAt + 300);
+    const guardAt = catchBody.indexOf("if (stale()) return;");
+    const toastAt = catchBody.indexOf("toastError");
+    expect(guardAt).toBeGreaterThan(0);
+    expect(toastAt).toBeGreaterThan(guardAt);
   });
 
   it("a late-landing ceremony cannot mint for an abandoned attempt", () => {
@@ -136,6 +158,10 @@ describe("the verify card announces the server's factor set", () => {
     // context to re-open) — the UNLOCK arm's block, sliced above, must
     // not contain the call (asserted in its own pin).
     expect(loginExit).toContain("onVerifyBack()");
+    // Clearing the unlock context is the UNLOCK arm's signature move
+    // (R7-A: injecting it here survived every other assertion); the
+    // login arm has no unlock context to clear.
+    expect(loginExit).not.toContain("unlockAddress.value = null;");
     expect(source).not.toContain('announced.length ? announced : ["totp"]');
   });
 

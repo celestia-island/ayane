@@ -518,6 +518,14 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
           resetTotpStage();
           verifyOpen.value = false;
           toastWarning(t("login.unlock.passkeyOnly"));
+          // MUT:unlock-terminal-strip — strip the `unlock` query too: the
+          // flag re-arms unlock mode from localStorage on every reload or
+          // Back (onMounted reads it whenever the query is present), which
+          // would replay this card against a lock the server no longer
+          // holds — the correct password refused as wrong, forever.
+          router
+            .replace({ query: { ...route.query, unlock: undefined } })
+            .catch(() => {});
           return;
         }
         verifyFactors.value = announced;
