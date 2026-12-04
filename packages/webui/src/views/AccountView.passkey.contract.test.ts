@@ -175,6 +175,10 @@ describe("the roster's states", () => {
     const notConfiguredAt = catchBody.indexOf('err.path === "Passkey.NotConfigured"');
     const catchAfter = catchBody.slice(notConfiguredAt, catchBody.indexOf("return;", notConfiguredAt));
     expect(catchAfter).toContain("passkeys.value = [];");
+    // R10: the arm's own flag line — without this, flagging an
+    // unconfigured deployment as "unknown" stayed green, inverting the
+    // false-negative the unknown state exists to prevent.
+    expect(catchAfter).toContain("passkeyUnknown.value = false;");
     // Any other refusal: unknown AND rows cleared (stale rows must not
     // pose as a fresh answer, and a cleared flag over kept rows would
     // be exactly that).
