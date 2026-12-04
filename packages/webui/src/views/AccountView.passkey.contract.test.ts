@@ -214,9 +214,14 @@ describe("the passkey card is always offered", () => {
     // absent.
     const openAt = source.indexOf("function openPasskeyEnroll");
     const openBody = source.slice(openAt, openAt + 240);
-    const guardAt = openBody.indexOf("if (passkeyBusy.value) return;");
+    // R33 M17: the LIVE (last) occurrences — a dead pinned block planted
+    // early must not satisfy the order; the last occurrences are the
+    // shipped path.
+    const guardAt = openBody.lastIndexOf("if (passkeyBusy.value) return;");
     expect(guardAt).toBeGreaterThan(0);
-    expect(guardAt).toBeLessThan(openBody.indexOf("passkeyEnrolling.value = true;"));
+    const openLineAt = openBody.lastIndexOf("passkeyEnrolling.value = true;");
+    expect(openLineAt).toBeGreaterThan(0);
+    expect(guardAt).toBeLessThan(openLineAt);
     expect(openBody).not.toContain("if (!passkeyBusy.value) return;");
     expect(openBody).not.toContain("if (passkeyBusy.value === false) return;");
   });
@@ -392,6 +397,19 @@ describe("the roster's states", () => {
     // The page keeps exactly ONE unlock call site (the locked strip at
     // the top) — the unknown state must not add a second.
     expect(source.match(/unlockRedirect\(route\.fullPath\)/g)?.length).toBe(1);
+  });
+
+  it("the enrol handler awaits the ceremony and closes on success (R33 finding)", () => {
+    // MUT:passkey-enrol-await-and-close — firing the ceremony without
+    // awaiting it, or removing the close-after-success (a window that
+    // never closes after the credential is minted) reddens this.
+    const enrolAt = source.indexOf("async function enrollPasskey");
+    expect(enrolAt).toBeGreaterThan(0);
+    const enrolBody = source.slice(enrolAt, source.indexOf("async function applyRename"));
+    const awaitedAt = enrolBody.indexOf("await registerPasskey(name);");
+    expect(awaitedAt).toBeGreaterThan(0);
+    const closeAt = enrolBody.indexOf("passkeyEnrolling.value = false;", awaitedAt);
+    expect(closeAt).toBeGreaterThan(awaitedAt);
   });
 
   it("the unknown flag has a lifecycle, not just a branch (R8 finding)", () => {
