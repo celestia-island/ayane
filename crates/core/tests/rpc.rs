@@ -1257,6 +1257,45 @@ mod passkey_ceremony {
 
     const PROBE_IP: &str = "10.1.1.1";
 
+    /// Hand-rolled minimal CBOR for the `none` attestation format:
+    /// { "fmt": "none", "attStmt": {}, "authData": <bytes> }.
+    fn none_attestation_object(auth_data: &[u8]) -> Vec<u8> {
+        let mut out = vec![0xa3]; // map of 3
+        out.extend_from_slice(b"\x63fmt");
+        out.extend_from_slice(b"\x64none");
+        out.extend_from_slice(b"\x67attStmt");
+        out.push(0xa0); // map of 0
+        out.extend_from_slice(b"\x68authData");
+        out.extend_from_slice(&[0x59]); // byte string, 2-byte length
+        out.extend_from_slice(&(auth_data.len() as u16).to_be_bytes());
+        out.extend_from_slice(auth_data);
+        out
+    }
+
+    /// The registration counterpart of `client_data_json`: type
+    /// `webauthn.create` over the same origin.
+    fn create_client_data_json(challenge: &str) -> Vec<u8> {
+        format!(
+            r#"{{"type":"webauthn.create","challenge":"{challenge}","origin":"{ORIGIN}","crossOrigin":false,"secureContext":true}}"#
+        )
+        .into_bytes()
+    }
+
+    /// Call with a session token on the CONNECTION (the `account.passkey.*`
+    /// rows resolve the caller from `ctx.token`, not from params).
+    async fn call_with_ctx(
+        surface: &RpcSurface,
+        ctx: &mut ayane::rpc::WsContext,
+        request: Value,
+    ) -> Value {
+        let text = ayane::transport::handle_one_for_tests(surface, ctx, &request.to_string())
+            .await
+            .expect("reply for request");
+        serde_json::from_str(&text).expect("json reply")
+    }
+
+
+
     /// `call`, from a named client address — the per-IP challenge throttle
     /// only counts ceremonies that arrived from a resolvable address.
     async fn call_from(surface: &RpcSurface, request: Value, ip: Option<&str>) -> Value {
@@ -1491,6 +1530,119 @@ mod passkey_ceremony {
                 .as_str()
                 .is_some_and(|m| m.contains("too many challenges")),
             "the 21st challenge must refuse: {last}"
+        );
+    }
+
+
+    #[tokio::test]
+    async fn a_duplicate_enrolment_refusal_carries_its_own_code() {
+        // MUT:already-registered-wire — the crafted-attestation ceremony
+        // the first thirteen rounds deferred: registering the SAME
+        // credential id twice must refuse with the NAMED code
+        // (`Passkey.AlreadyRegistered` — the frontend's structured-path
+        // match), never the generic `Passkey.Invalid`.
+        let (surface, _root) = surface_with("dup-register-wire", demo_accounts()).await;
+        let login = call(
+            &surface,
+            rpc_request(
+                "session.login",
+                json!({ "address": "test@example.test", "password": PASSWORD }),
+                json!(1),
+            ),
+        )
+        .await;
+        let token = login["result"]["token"].as_str().expect("session").to_owned();
+        let mut ctx = ayane::rpc::WsContext::new();
+        ctx.token = Some(token);
+        ctx.remote_ip = Some(PROBE_IP.to_owned());
+
+        let options = call_with_ctx(
+            &surface,
+            &mut ctx,
+            rpc_request("account.passkey.options", json!({}), json!(2)),
+        )
+        .await;
+        let challenge = options["result"]["challenge_b64"].as_str().expect("challenge").to_owned();
+        let (id, _key, cose_b64) = enrolled_keypair(0x21);
+        let cose = kirino::auth::passport::webauthn::base64url_decode(cose_b64.as_str()).expect("cose");
+
+        // CREATE authData: rpIdHash || UP|UV|AT || counter(0) || aaguid ||
+        // credIdLen || credId || COSE key.
+        let client_data = create_client_data_json(&challenge);
+        let mut auth = {
+            use sha2::Digest;
+            sha2::Sha256::digest(RP_ID.as_bytes()).to_vec()
+        };
+        auth.push(0x45);
+        auth.extend_from_slice(&0u32.to_be_bytes());
+        auth.extend_from_slice(&[0u8; 16]);
+        let cred_id = kirino::auth::passport::webauthn::base64url_decode(id.as_str()).expect("cred id");
+        auth.extend_from_slice(&(cred_id.len() as u16).to_be_bytes());
+        auth.extend_from_slice(&cred_id);
+        auth.extend_from_slice(&cose);
+        let attestation = none_attestation_object(&auth);
+
+        let reply = call_with_ctx(
+            &surface,
+            &mut ctx,
+            rpc_request(
+                "account.passkey.register",
+                json!({
+                    "id": id,
+                    "raw_id_b64": id,
+                    "transports": [],
+                    "attestation_object_b64": b64url(&attestation),
+                    "client_data_json_b64": b64url(&client_data),
+                    "name": "Test key",
+                }),
+                json!(3),
+            ),
+        )
+        .await;
+        assert!(reply.get("error").is_none(), "first enrolment: {reply}");
+        assert_eq!(reply["result"]["enrolled"], json!(true), "{reply}");
+
+        // The SAME credential id, a fresh ceremony: the named refusal.
+        let options = call_with_ctx(
+            &surface,
+            &mut ctx,
+            rpc_request("account.passkey.options", json!({}), json!(4)),
+        )
+        .await;
+        let challenge = options["result"]["challenge_b64"].as_str().expect("challenge").to_owned();
+        let client_data = create_client_data_json(&challenge);
+        let mut auth = {
+            use sha2::Digest;
+            sha2::Sha256::digest(RP_ID.as_bytes()).to_vec()
+        };
+        auth.push(0x45);
+        auth.extend_from_slice(&0u32.to_be_bytes());
+        auth.extend_from_slice(&[0u8; 16]);
+        auth.extend_from_slice(&(cred_id.len() as u16).to_be_bytes());
+        auth.extend_from_slice(&cred_id);
+        auth.extend_from_slice(&cose);
+        let attestation = none_attestation_object(&auth);
+        let reply = call_with_ctx(
+            &surface,
+            &mut ctx,
+            rpc_request(
+                "account.passkey.register",
+                json!({
+                    "id": id,
+                    "raw_id_b64": id,
+                    "transports": [],
+                    "attestation_object_b64": b64url(&attestation),
+                    "client_data_json_b64": b64url(&client_data),
+                    "name": "Test key",
+                }),
+                json!(5),
+            ),
+        )
+        .await;
+        let message = reply["error"]["message"].as_str().expect("refusal");
+        assert!(
+            message.starts_with("Passkey.AlreadyRegistered:"),
+            "the named refusal, not the generic code: {message}"
         );
     }
 

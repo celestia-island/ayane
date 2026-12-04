@@ -106,7 +106,9 @@ export function rpIdValidForOrigin(rpId: string, origin: string): boolean {
  *  through one and later asserting through the other fails signature
  *  verification server-side. The advisory is UA-triggered, like chest's. */
 export function isEdgeLike(): boolean {
-  return /\bEdg\//.test(navigator.userAgent);
+  return /\bEdg(?:A|iOS)?\//.test(navigator.userAgent);
+  // Desktop Edg/, Android EdgA/ and iOS EdgiOS/ all carry the dual-store
+  // concern (R14-B S3: mobile Edge never saw the advisory).
 }
 
 /** The ceremony lifetime belongs to the browser: when a platform

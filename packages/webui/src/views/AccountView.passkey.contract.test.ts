@@ -541,7 +541,7 @@ describe("the enrolment flow classifies the authenticator's refusals (WP-C)", ()
     expect(source).toContain('classifyPasskeyFailure(err)');
     expect(source).toContain('kind === "already_registered"');
     // The server refusal is matched on the STRUCTURED path (the master
-    // law: err.path, never the message prose) — R1-t2-a.
+    // law: err.path, never the message prose) — MUT:already-registered-structured.
     expect(source).toContain('err.path === "Passkey.AlreadyRegistered"');
     expect(source).not.toContain('includes("Passkey.AlreadyRegistered")');
     // The branch BODY reads the friendly key (R7-t6-b M5c: reverting the
@@ -551,6 +551,11 @@ describe("the enrolment flow classifies the authenticator's refusals (WP-C)", ()
     const armAt = source.indexOf('kind === "already_registered" ||');
     const elseAt = source.indexOf('passkeyError.value = String(err instanceof Error', armAt);
     expect(elseAt).toBeGreaterThan(armAt);
+    // The region INCLUDING the else's generic assignment: an appended
+    // overwrite after the else (R14-A's escape) would make the generic
+    // count 2 instead of the exactly-one legitimate else assignment.
+    const region = source.slice(armAt, elseAt + 240);
+    expect(region.split('passkeyError.value = String(err instanceof Error').length - 1).toBe(1);
     const armBlock = source.slice(armAt, elseAt);
     expect(armBlock).toContain('passkeyError.value = t("account.passkeyAlreadyRegistered")');
     expect(armBlock).not.toContain('passkeyError.value = String');
