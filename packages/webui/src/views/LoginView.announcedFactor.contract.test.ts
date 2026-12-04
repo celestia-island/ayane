@@ -58,9 +58,9 @@ describe("the verify card announces the server's factor set", () => {
   it("the ceremony serves a locked session as its way forward", () => {
     const at = source.indexOf('if (kind === "passkey") {');
     expect(at).toBeGreaterThan(0);
-    const body = source.slice(at, at + 700);
+    const body = source.slice(at, at + 1100);
     // The address is the UNLOCKING one when a lock is in play.
-    expect(body).toContain("unlockAddress.value ?? account.value");
+    expect(body).toContain("unlockAddress.value || account.value");
     expect(body).toContain("startPasskeyLogin(target)");
     // The first-cut guard that stranded the visitor must be gone.
     expect(body).not.toContain('if (unlockAddress.value !== null || !passkeySupported()) return;');
@@ -79,6 +79,22 @@ describe("the verify card announces the server's factor set", () => {
     expect(mintAt).toBeGreaterThan(guardAt);
     // The remembered name is the display name when the server gave one.
     expect(after).toContain("result.display_name ?? result.address");
+  });
+
+  it("multi-factor accounts get a picker; unsupported platforms get no doomed box", () => {
+    // MUT:picker-when-multiple — hardcoding the picker off again reddens
+    // this (a TOTP+passkey account was staged passkey-first with no way to
+    // reach the six digits).
+    expect(source).toContain(':verify-show-factor-picker="verifyFactors.length > 1"');
+    // MUT:no-doomed-box — the login arm's `["totp"]` fallback drew a box
+    // whose every code the server refuses for a passkey-only account on a
+    // platform without WebAuthn; the honest exit replaced it.
+    const at = source.indexOf("if (announced.length === 0)");
+    expect(at).toBeGreaterThan(0);
+    const body = source.slice(at, at + 400);
+    expect(body).toContain('toastWarning(t("login.unlock.passkeyOnly"))');
+    expect(body).toContain("onVerifyBack()");
+    expect(body).not.toContain('announced.length ? announced : ["totp"]');
   });
 
   it("the opening lanes stay two (no passkey tab on the login page)", () => {

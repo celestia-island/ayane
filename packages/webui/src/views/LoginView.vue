@@ -84,8 +84,9 @@ const pendingGens = new Set<string>();
 const pending = computed(() => pendingGens.size > 0);
 /**
  * The factors the verify card announces. `password` is the default stage;
- * when a login answer comes back `totp_required`, the card switches to the
- * authenticator's six digits — the family's factor shape (`HkLoginFlow`
+ * when a login answer comes back `totp_required` (the legacy key that now
+ * means "a second factor is required"), the card switches to the server's
+ * announced set — the family's factor shape (`HkLoginFlow`
  * renders the code box from the announced factors alone).
  */
 const verifyFactors = ref<HkMfaFactor[]>(["password"]);
@@ -434,8 +435,8 @@ function onAccountSubmit(_channel: string, username: string): void {
  * Stage two: the password, then — when the account carries a TOTP factor
  * — the authenticator's six digits on the same card. The password stage's
  * proof is replayed with the code (`session.login` takes both in one
- * call); a `totp_required` answer swaps the card's announced factor to
- * `totp` and keeps the stage open, never minting a session early.
+ * call); a `totp_required` answer swaps the card onto the server's
+ * announced set and keeps the stage open, never minting a session early.
  *
  * Generation discipline: the call registers itself in `pendingGens`, and
  * an answer whose attempt was abandoned is dropped BEFORE any effect —
@@ -462,7 +463,7 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
     // way forward: it proves the credential and mints an UNLOCKED session
     // of its own. Refusing here (the first cut) stranded the visitor on a
     // dead card.
-    const target = unlockAddress.value ?? account.value;
+    const target = unlockAddress.value || account.value;
     pendingGens.add(generation);
     try {
       const result = await startPasskeyLogin(target);
@@ -494,8 +495,10 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
       if (stale()) return;
       if (result.totp_required) {
         totpStage = true;
-        // The unlock card proves the TOTP code only; a passkey on a locked
-        // session is the account page's business. A passkey-ONLY account
+        // The unlock card proves a typed code only; a passkey rides the
+        // ceremony (below), which mints an unlocked session of its own —
+        // the account-page remark below was the first cut and is gone. A
+        // passkey-ONLY account
         // has no typed proof here at all (the server refuses any code —
         // MUT:unlock-passkey-only-refuses): tell the visitor so instead of
         // drawing a six-digit box that would never be accepted.
@@ -541,12 +544,21 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
         totpStage = true;
         // MUT:announced-factors — the card announces what the SERVER
         // announced: `passkey` rides beside `totp` when the account holds
-        // a credential, and only where the platform can run the ceremony
-        // (otherwise the tile would promise a ceremony it cannot run).
+        // a credential, and only where the platform can run the ceremony.
         const announced = (result.factors ?? ["totp"]).filter(
           (f): f is "totp" | "passkey" => f === "totp" || (f === "passkey" && passkeySupported()),
         );
-        verifyFactors.value = announced.length ? announced : ["totp"];
+        if (announced.length === 0) {
+          // The server announced factors but this browser can prove none
+          // (a passkey-only account on a platform without WebAuthn): the
+          // old `["totp"]` fallback drew a box whose every code the server
+          // refuses — an endless loop. Say so instead.
+          // MUT:no-doomed-box — hardcoding the fallback back reddens this.
+          toastWarning(t("login.unlock.passkeyOnly"));
+          onVerifyBack();
+          return;
+        }
+        verifyFactors.value = announced;
         return;
       }
       resetTotpStage();
@@ -659,7 +671,7 @@ function onHandoffBack(): void {
       :verify-factors="verifyFactors"
       :verify-account-name="account"
       :verify-loading="pending"
-      :verify-show-factor-picker="false"
+      :verify-show-factor-picker="verifyFactors.length > 1"
       :verify-title="unlockAddress !== null ? t('login.unlock.title') : undefined"
       :verify-subtitle="unlockAddress !== null ? t('login.unlock.subtitle', { name: account }) : undefined"
       :logo-src="logoUrl"

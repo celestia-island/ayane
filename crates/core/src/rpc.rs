@@ -865,10 +865,9 @@ fn unlock_mailbox(
         }
         // The password stage passed but the account carries a second
         // factor: the same challenge shape `session.login` answers with.
-        // The unlock path takes the TOTP code only — a passkey ceremony
-        // on a locked session is the account page's job, not the unlock
-        // card's — so the set is announced for the card's information
-        // but only `totp` is proven here.
+        // `unlock_mailbox` itself proves a typed code only; the card may
+        // route a `passkey` in the set through the ceremony, which mints
+        // an unlocked session of its own (see LoginView's passkey arm).
         Err(LoginError::FactorRequired { factors }) => {
             return Ok(json!({
                 "totp_required": true,

@@ -307,7 +307,9 @@ impl SessionStore {
     /// [`LoginError::InvalidCredentials`] when the password does not match,
     /// [`LoginError::FactorRequired`] when the password matches but the
     /// account has a factor and no proof was offered; `factors` names the
-    /// account's announced set (totp / passkey).
+    /// account's announced set (totp / passkey). A `totp_code` offered for
+    /// a passkey-only account is deliberately NOT ignored: the code is no
+    /// proof there, and the ceremony stays the only way through.
     pub fn login(
         &self,
         store: &dyn StateStore,
@@ -1156,6 +1158,65 @@ mod tests {
             matches!(err, LoginError::FactorRequired { ref factors } if factors.as_slice() == ["passkey"]),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn a_totp_account_unlock_without_any_code_refuses_and_the_lock_survives() {
+        // MUT:unlock-totp-none-branch — R3-B's M10-a2: wrapping the code in
+        // `if let Some` (no else) survived every suite, because every test
+        // passed Some(code). Deleting the refusal lets a TOTP account clear
+        // its lock with NO proof at all — the same class as the S0, one
+        // factor over.
+        let secret = totp::generate_secret().expect("entropy");
+        let store = store_with_totp("test@example.test", "correct-horse-battery", &secret);
+        let sessions = SessionStore::new();
+        let address = Address::parse("test@example.test").expect("addr");
+        let (token, session) = sessions
+            .mint_provider(address, "Test".to_owned(), false, None, false)
+            .expect("a locked provider session");
+        assert!(session.needs_mailbox_password);
+        let err = sessions
+            .unlock_mailbox(&store, &token, "correct-horse-battery", None)
+            .expect_err("no code, no unlock");
+        assert!(
+            matches!(err, LoginError::FactorRequired { ref factors } if factors.as_slice() == ["totp"]),
+            "{err:?}"
+        );
+        let session = sessions.resolve(&token).expect("the session survives");
+        assert!(
+            session.needs_mailbox_password,
+            "the lock survives the refusal"
+        );
+    }
+
+    #[test]
+    fn a_ceremony_clears_a_totp_passkey_accounts_lock_by_design() {
+        // MUT:ceremony-supersedes-totp — deliberate family design, now
+        // pinned: a passkey credential can only be enrolled through a
+        // mailbox-proven session, so the ceremony IS a full second proof
+        // even for an account that also holds a TOTP (chest's posture:
+        // "the ceremony is the second-factor proof, never step-up"). The
+        // unlock card may offer both; taking the ceremony drops the TOTP
+        // demand BY DESIGN, not by accident.
+        let secret = totp::generate_secret().expect("entropy");
+        let mut store = store_with_totp("test@example.test", "correct-horse-battery", &secret);
+        let mut stored = store.load().expect("load");
+        stored.desired.accounts[0].passkeys = vec![ayane_proto::PasskeyCredential {
+            id: "dGVzdC1jcmVk".to_owned(),
+            public_key_cose: "AQID".to_owned(),
+            sign_counter: 0,
+            name: "Test key".to_owned(),
+            created_at: 0,
+            transports: Vec::new(),
+        }];
+        store.save(&stored).expect("save");
+        let sessions = SessionStore::new();
+        let address = Address::parse("test@example.test").expect("addr");
+        let (token, session) = sessions
+            .login_passkey(&store, address)
+            .expect("the ceremony mints");
+        assert!(!session.needs_mailbox_password, "unlocked by design");
+        assert!(matches!(session.origin, SessionOrigin::Passkey));
     }
 
     #[test]
