@@ -25,6 +25,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import passkeyUtilSource from "../utils/passkey.ts?raw";
 import viewSource from "./AccountView.vue?raw";
 
 /** HTML comments stripped: the assertions read the rendered shape. */
@@ -79,6 +80,28 @@ describe("the passkey card is always offered", () => {
   it("the retired probe flag is gone", () => {
     expect(source).not.toContain("passkeyReady");
     expect(source).not.toContain("passkeyOffered");
+  });
+
+  it("the capability gate names the WebAuthn interface (R24 finding)", () => {
+    // MUT:passkey-capability-check — dropping the PublicKeyCredential
+    // leg reddens this (a credentials-API-only browser would be
+    // promised a ceremony the create call crashes out of; chest's
+    // isPasskeyAvailable checks all three).
+    expect(passkeyUtilSource).toContain(
+      'typeof window.PublicKeyCredential !== "undefined"',
+    );
+  });
+
+  it("the ceremony windows are not closable mid-ceremony (R24 finding)", () => {
+    // MUT:passkey-dialogs-closable — dropping either :closable reddens
+    // this (Escape/overlay/✕ during the browser prompt would close the
+    // window and let the header "+" reopen it into a second concurrent
+    // ceremony — two permanent credentials).
+    expect(source).toContain(':closable="!passkeyBusy"');
+    // ...and the opener short-circuits while a ceremony is live.
+    const openAt = source.indexOf("function openPasskeyEnroll");
+    const openBody = source.slice(openAt, openAt + 240);
+    expect(openBody).toContain("if (passkeyBusy.value) return;");
   });
 
   it("the enrolment window's error lane resets on each open (R11 finding)", () => {
@@ -243,12 +266,13 @@ describe("the roster's states", () => {
     const tail = catchBody.slice(catchBody.indexOf("return;", notConfiguredAt));
     expect(tail).toContain("passkeys.value = [];");
     expect(tail).toContain("passkeyUnknown.value = true;");
-    // The locked session's refusal is stated by the strip above; the
-    // toast is suppressed there (R15 persona c) — the gate is part of
-    // the fix.
-    // MUT:passkey-locked-refusal-no-toast — dropping the gate reddens
-    // this.
-    expect(tail).toContain("if (locked.value !== true) toastError(err);");
+    // R25: the unknown card IS the statement of the refusal — the catch
+    // never toasts (the gate this replaces could not see the strip's
+    // render timing, and toasting the card's own sentence a second time
+    // is duplication in every regime).
+    // MUT:passkey-refusal-no-toast — re-adding any toast to the read
+    // path reddens this.
+    expect(loadBody).not.toContain("toastError");
     // The settle latch is the hinge between "loading" and "answered":
     // without this pin, dropping the finally's write reintroduces the
     // skeleton-forever defect silently (R12).

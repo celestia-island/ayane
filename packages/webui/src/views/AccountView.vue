@@ -264,8 +264,12 @@ const passkeyRenaming = ref<string | null>(null);
  *  whatever was open before it opens its own, so two editors can never be
  *  unfolded at once — and an editor is always reachable again from its
  *  own ⋯ (the state that had no close path when two were open). */
-/** The enrolment editor's single entry point (the ⋯ menu). */
+/** The enrolment editor's single entry point (the ⋯ menu, the header
+ *  "+", the empty state's action): short-circuits while a ceremony is
+ *  in flight, so a closed-mid-ceremony window cannot be reopened into
+ *  a second concurrent ceremony (R24). */
 function openPasskeyEnroll(): void {
+  if (passkeyBusy.value) return;
   closeEditors();
   passkeyError.value = "";
   passkeyEnrolling.value = true;
@@ -309,11 +313,15 @@ async function loadPasskeys(): Promise<void> {
     // Only a config-less deployment's refusal means "there is no
     // roster" — the list genuinely reads as empty there (the chest
     // posture: the ceremony reports its own missing config inside the
-    // enrolment window). Every OTHER refusal is a refusal, not a fact:
-    // a locked session is refused BEFORE the ceremony is consulted
-    // (`account.passkey.list` dispatches through `require_mailbox_
-    // unlocked` first), and telling such a session "No passkeys yet"
-    // would state something false about its own credentials. The rows
+    // enrolment window). Every OTHER refusal renders the unknown state
+    // and nothing else: the card IS the persistent statement of the
+    // refusal, in every regime — a locked session is refused before
+    // the ceremony is consulted (`account.passkey.list` dispatches
+    // through `require_mailbox_unlocked` first) and its strip owns the
+    // unlock affordance; an unknown lock (the whoami read itself
+    // failed) has no strip, so toasting there would be the card's own
+    // sentence a second time; and telling any of them "No passkeys
+    // yet" would state something false about its credentials. The rows
     // go too: a page renders only what THIS cycle proved — stale rows
     // with no marker would pose old data as a fresh answer (R8).
     if (err instanceof RpcError && err.path === "Passkey.NotConfigured") {
@@ -323,11 +331,6 @@ async function loadPasskeys(): Promise<void> {
     }
     passkeys.value = [];
     passkeyUnknown.value = true;
-    // A locked session's refusal is already stated by the locked strip
-    // at the top of this page — the unlock affordance lives there, so
-    // toasting the same fact a third time (unknown card + toast +
-    // strip) is noise, not honesty (R15 persona c).
-    if (locked.value !== true) toastError(err);
   } finally {
     // The roster stops loading either way: rows, the explicit empty
     // state, or the unknown state follow from the flags above.
@@ -752,6 +755,7 @@ onMounted(async () => {
       :model-value="passkeyRenaming !== null"
       :title="t('account.passkeyRename')"
       width="28rem"
+      :closable="!passkeyBusy"
       @update:model-value="(v: boolean) => { if (!v) passkeyRenaming = null; }"
     >
       <div class="ay-dialog-form">
@@ -773,7 +777,12 @@ onMounted(async () => {
 
     <!-- The enrolment window: the label, then the browser ceremony — the
          header's "+" (the page's one create action) opens it. -->
-    <HkAdaptiveDialog v-model="passkeyEnrolling" :title="t('account.passkeyAdd')" width="28rem">
+    <HkAdaptiveDialog
+      v-model="passkeyEnrolling"
+      :title="t('account.passkeyAdd')"
+      width="28rem"
+      :closable="!passkeyBusy"
+    >
       <div class="ay-dialog-form">
         <HkInput
           v-model="passkeyAddName"

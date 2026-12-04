@@ -40,10 +40,20 @@ interface AssertionOptionsResponse {
   require_user_verification?: boolean;
 }
 
-/** The platform can run the ceremony at all: secure context plus the
- *  credentials API. A plain HTTP origin (no TLS) can never. */
+/** The platform can run the ceremony at all: secure context, the
+ *  credentials API, AND the WebAuthn interface itself — a browser can
+ *  expose `navigator.credentials` without `PublicKeyCredential`, and
+ *  gating only on the former let the enrolment window promise a
+ *  ceremony the create call would crash out of (chest's
+ *  `isPasskeyAvailable` checks all three). A plain HTTP origin (no TLS)
+ *  can never. */
 export function passkeySupported(): boolean {
-  return typeof window !== "undefined" && window.isSecureContext === true && !!navigator.credentials;
+  return (
+    typeof window !== "undefined" &&
+    window.isSecureContext === true &&
+    typeof window.PublicKeyCredential !== "undefined" &&
+    !!navigator.credentials
+  );
 }
 
 /** The browser-side DOM categories, separated for the hosts' copy:
