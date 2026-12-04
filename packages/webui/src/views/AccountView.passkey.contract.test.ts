@@ -73,13 +73,45 @@ describe("the passkey card is always offered", () => {
   });
 
   it("an always-offered surface still respects the mailbox lock (R4 finding)", () => {
-    // The roster rows' ⋯ menu and the rename dialog's Save carry the
-    // lock gate like every sibling row action; the handlers re-check it.
-    // MUT:passkey-lock-gates — dropping either attribute or a handler
-    // guard reddens this.
-    expect(source).toContain(':disabled="!canChange || passkeyBusy"');
+    // The roster rows' ⋯ menu, the rename dialog's Save and the handlers
+    // each carry the lock gate like every sibling row action on the page.
+    // SITE-ANCHORED on purpose (R6 finding): the gates appear at several
+    // call sites with identical text, so a file-wide `toContain` would be
+    // satisfied by a sibling while the roster reverted — the R4 S2 crept
+    // back in as a surviving mutation. Each assertion therefore scopes to
+    // the element that owns it.
+    // MUT:passkey-lock-gates — reverting ANY single site reddens this:
+    // the row menu's gate, the rename Save's gate, or either handler's
+    // re-check.
+    const rowMenuAt = source.indexOf('v-for="entry in passkeys"');
+    expect(rowMenuAt).toBeGreaterThan(0);
+    // The row's own ⋯ lane sits AFTER its v-for in the template.
+    const rowMenuTagAt = source.indexOf("<HkRowActions", rowMenuAt);
+    expect(rowMenuTagAt).toBeGreaterThan(rowMenuAt);
+    // Scope to THAT tag only — up to its self-closing "/>" — so a sibling
+    // lane (the empty state's add button carries the same expression)
+    // cannot satisfy the assertion on the reverted row's behalf.
+    const rowMenuTagEnd = source.indexOf("/>", rowMenuTagAt);
+    expect(rowMenuTagEnd).toBeGreaterThan(rowMenuTagAt);
+    expect(source.slice(rowMenuTagAt, rowMenuTagEnd)).toContain(
+      ':disabled="!canChange || passkeyBusy"',
+    );
+
+    // The rename dialog's Save, anchored on its own click binding.
     expect(source).toContain(':disabled="!canChange"\n          @click="applyRename');
-    expect(source).toContain("if (!entry || !canChange.value) return;");
+
+    // Both handlers re-check the lock themselves (severally, not jointly):
+    // applyRename's guard, then dropPasskey's, each in its own function.
+    const applyAt = source.indexOf("async function applyRename");
+    const dropAt = source.indexOf("async function dropPasskey");
+    expect(applyAt).toBeGreaterThan(0);
+    expect(dropAt).toBeGreaterThan(applyAt);
+    expect(source.slice(applyAt, dropAt)).toContain(
+      "if (!entry || !canChange.value) return;",
+    );
+    expect(source.slice(dropAt, dropAt + 400)).toContain(
+      "if (!entry || !canChange.value) return;",
+    );
   });
 });
 
