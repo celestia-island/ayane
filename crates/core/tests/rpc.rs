@@ -311,6 +311,9 @@ async fn the_unlock_wire_refuses_a_passkey_only_account() {
     .await;
     assert!(reply.get("error").is_none(), "{reply}");
     assert_eq!(reply["result"]["totp_required"], json!(true), "{reply}");
+    // The no-code reply names the factor too — R7-B's R11: hardcoding
+    // `["totp"]` in the unlock arm survived on the stuffed-code reply
+    // alone, because this first assertion was missing.
     assert_eq!(reply["result"]["factors"], json!(["passkey"]), "{reply}");
 
     // And the stuffed code does not unlock it.

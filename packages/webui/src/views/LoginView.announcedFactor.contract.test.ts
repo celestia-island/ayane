@@ -55,16 +55,29 @@ describe("the verify card announces the server's factor set", () => {
     expect(body).toContain('(result.factors ?? ["totp"]).filter(');
     expect(body).toContain('f === "passkey" && passkeySupported()');
     expect(body).toContain("verifyFactors.value = announced;");
-    // The empty-announced exit is terminal: bump, reset, CLOSE, toast —
-    // never onVerifyBack (its unlock guard would re-open the card and
-    // livelock password→toast→password, R5 finding).
-    expect(body).toContain("if (announced.length === 0)");
-    expect(body).toContain("attemptGeneration += 1;");
-    expect(body).toContain("verifyOpen.value = false;");
-    expect(body).toContain('toastWarning(t("login.unlock.passkeyOnly"))');
-    // The comment names the trap; the CODE must not call it (the call
-    // statement carries the semicolon — the comment's mention does not).
-    expect(body).not.toContain("onVerifyBack();");
+    // The empty-announced exit is TERMINAL and must be asserted per BLOCK:
+    // the exit block runs from its `if` to the arm's own
+    // `verifyFactors.value = announced;` — a fixed window overruns into
+    // neighbouring code whose tokens satisfy the assertions vacuously
+    // (round-5 and round-6 findings).
+    const exitAt = body.indexOf("if (announced.length === 0)");
+    expect(exitAt).toBeGreaterThan(0);
+    const exitEnd = body.indexOf("verifyFactors.value = announced;", exitAt);
+    expect(exitEnd).toBeGreaterThan(exitAt);
+    const exitBlock = body.slice(exitAt, exitEnd);
+    expect(exitBlock).toContain("unlockAddress.value = null;");
+    expect(exitBlock).toContain("attemptGeneration += 1;");
+    expect(exitBlock).toContain("resetTotpStage();");
+    expect(exitBlock).toContain("verifyOpen.value = false;");
+    expect(exitBlock).toContain('toastWarning(t("login.unlock.passkeyOnly"))');
+    // The toast must carry the i18n KEY, not a literal (R7-B W19: a
+    // literal copy survived the toast-pin deletion).
+    expect(exitBlock).toContain('t("login.unlock.passkeyOnly")');
+    // The R5 livelock shapes — a restored `onVerifyBack();` or a
+    // close-then-reopen `verifyOpen.value = true;` inside the exit —
+    // redden this: neither statement can appear in the block.
+    expect(exitBlock).not.toContain("onVerifyBack();");
+    expect(exitBlock).not.toContain("verifyOpen.value = true;");
   });
 
   it("the ceremony serves a locked session as its way forward", () => {
@@ -108,10 +121,20 @@ describe("the verify card announces the server's factor set", () => {
     const loginAt = source.indexOf('}>("session.login", {');
     expect(unlockAt).toBeGreaterThan(0);
     expect(loginAt).toBeGreaterThan(unlockAt);
-    const unlockExit = source.slice(source.indexOf("if (announced.length === 0)", unlockAt), source.indexOf("if (announced.length === 0)", unlockAt) + 900);
+    // Per-block: each exit is bounded by its own trailing assignment.
+    const unlockExit = source.slice(
+      source.indexOf("if (announced.length === 0)", unlockAt),
+      source.indexOf("verifyFactors.value = announced;", source.indexOf("if (announced.length === 0)", unlockAt)),
+    );
     expect(unlockExit).toContain('toastWarning(t("login.unlock.passkeyOnly"))');
-    const loginExit = source.slice(source.indexOf("if (announced.length === 0)", loginAt), source.indexOf("if (announced.length === 0)", loginAt) + 1000);
+    const loginExit = source.slice(
+      source.indexOf("if (announced.length === 0)", loginAt),
+      source.indexOf("verifyFactors.value = announced;", source.indexOf("if (announced.length === 0)", loginAt)),
+    );
     expect(loginExit).toContain('toastWarning(t("login.unlock.passkeyOnly"))');
+    // The login arm legitimately escapes via onVerifyBack (no unlock
+    // context to re-open) — the UNLOCK arm's block, sliced above, must
+    // not contain the call (asserted in its own pin).
     expect(loginExit).toContain("onVerifyBack()");
     expect(source).not.toContain('announced.length ? announced : ["totp"]');
   });

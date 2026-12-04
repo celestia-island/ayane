@@ -97,9 +97,6 @@ const verifyFactors = ref<HkMfaFactor[]>(["password"]);
  * is never persisted and never leaves this component.
  */
 let stagePassword = "";
-/** Whether the current verify stage is the TOTP one (the password has
- *  already been proven once and the card is collecting the code). */
-let totpStage = false;
 /**
  * The sign-in attempt's generation. Every entry into the verify flow (a
  * new account submitted, a back navigation, a reset) bumps it; an answer
@@ -511,6 +508,12 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
           // unlock guard re-sets verifyOpen while the factors reset to
           // ["password"]), and the password can never succeed for this
           // account — a toast→password→toast livelock (round-5 finding).
+          // Clear the unlock context too: with it set, the account card's
+          // resubmit would route straight back into this doomed card
+          // (round-6 finding: a 3-click livelock). Without it the
+          // resubmit runs the standard login ladder, which refuses again
+          // with the same explanation — user-driven, never automatic.
+          unlockAddress.value = null;
           attemptGeneration += 1;
           resetTotpStage();
           verifyOpen.value = false;
@@ -537,7 +540,6 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
       });
       if (stale()) return;
       if (result.totp_required) {
-        totpStage = true;
         // MUT:announced-factors — the card announces what the SERVER
         // announced: `passkey` rides beside `totp` when the account holds
         // a credential, and only where the platform can run the ceremony.

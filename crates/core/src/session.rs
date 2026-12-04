@@ -442,7 +442,11 @@ impl SessionStore {
     ///
     /// [`LoginError::NotLocked`] when the session owes no password,
     /// [`LoginError::InvalidCredentials`] when the token is unknown,
-    /// expired, or the password does not match.
+    /// expired, or the password does not match,
+    /// [`LoginError::TotpInvalid`] when the TOTP code does not verify,
+    /// [`LoginError::FactorRequired`] when the account carries a second
+    /// factor the typed path cannot prove (a passkey-only account, or a
+    /// TOTP account whose code was not offered).
     pub fn unlock_mailbox(
         &self,
         store: &dyn StateStore,
