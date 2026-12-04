@@ -196,7 +196,10 @@ async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<v
           </HkListRow>
         </template>
         <template #empty>
-          <HkSkeletonList :count="2" />
+          <div class="ay-card-loading">
+            <HkSkeletonList v-if="loading" :count="2" />
+            <p v-else class="muted">{{ t("net.lists.empty") }}</p>
+          </div>
         </template>
       </HkCardList>
     </section>
@@ -226,7 +229,9 @@ async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<v
           </HkListRow>
         </template>
         <template #empty>
-          <HkSkeletonList :count="SWITCHES.length" />
+          <div class="ay-card-loading">
+            <HkSkeletonList :count="SWITCHES.length" />
+          </div>
         </template>
       </HkCardList>
     </section>
@@ -269,6 +274,13 @@ async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<v
 </template>
 
 <style scoped>
+/* An in-card loading lane (the skeletons): the card is unpadded by
+   contract, so the lane carries the rows' own inset — full-bleed bars
+   would be cut through by the card's rounded corners. */
+.ay-card-loading {
+  padding: var(--space-12, 0.75rem) var(--space-16, 1rem);
+}
+
 /* The secondary window's field stack: one column, the note under the
    input, mirroring the family's dialog forms. */
 .ay-dialog-form {
