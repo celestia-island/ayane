@@ -44,10 +44,25 @@ describe("the passkey card is always offered", () => {
     // inverting the assignment inverted every gate in the app while the
     // suite stayed green). The pre-reset is pinned with it — a stale
     // answer must never survive a load.
-    // MUT:passkey-lock-source — inverting the assignment or dropping
-    // the pre-reset reddens this.
-    expect(source).toContain("locked.value = null;");
-    expect(source).toContain("locked.value = whoami.needs_mailbox_password;");
+    // MUT:passkey-lock-source — inverting the assignment, moving it out
+    // of the try, string-neutering it, or parking a carrier decoy in
+    // another function: ALL redden this. Structural, not textual: the
+    // page carries exactly two `locked.value =` writes; the pre-reset
+    // precedes the try; the try body assigns the whoami field as a
+    // statement (newline + row indent — an in-string copy does not
+    // match).
+    const loadFnAt = source.indexOf("async function load(): Promise<void>");
+    expect(loadFnAt).toBeGreaterThan(0);
+    expect(source.match(/locked\.value = /g)?.length).toBe(2);
+    const lockLoadBody = source.slice(loadFnAt, source.indexOf("onMounted(load)"));
+    const lockTryStart = lockLoadBody.indexOf("try {");
+    const lockTryBody = lockLoadBody.slice(lockTryStart, lockLoadBody.indexOf("} catch"));
+    expect(lockTryBody).toContain(
+      "\n    locked.value = whoami.needs_mailbox_password;",
+    );
+    const preResetAt = lockLoadBody.indexOf("locked.value = null;");
+    expect(preResetAt).toBeGreaterThan(0);
+    expect(preResetAt).toBeLessThan(lockTryStart);
     // The row follows the TOTP row above it: unconditional.
     const rowAt = source.indexOf(':title="t(\'account.passkeyTitle\')"');
     expect(rowAt).toBeGreaterThan(0);
@@ -132,21 +147,21 @@ describe("the passkey card is always offered", () => {
     expect(source.slice(enrolTagAt, enrolTagEnd)).toContain(
       ':closable="!passkeyBusy"',
     );
-    // Anchor on the @update handler — it sits AFTER :closable in the
-    // tag's attribute order, so the back-to-tag slice includes the gate
-    // (R29 M11: the :model-value anchor preceded :closable and the slice
-    // excluded it).
-    const renameAt = source.indexOf(
-      '@update:model-value="(v: boolean) => { if (!v) passkeyRenaming = null; }"',
-    );
-    expect(renameAt).toBeGreaterThan(0);
-    const renameTagAt = source.lastIndexOf("<HkAdaptiveDialog", renameAt);
+    // Anchor on the dialog's OWN :title key — the one attribute that
+    // cannot be reordered away (it IS the dialog's identity) — and take
+    // the whole block up to the next dialog: order-agnostic within the
+    // tag, so an attribute reorder cannot drop the gate from the window
+    // (R30: the @update anchor preceded :closable and a
+    // semantics-preserving reorder excluded it).
+    const renameTitleAt = source.indexOf(':title="t(\'account.passkeyRename\')"');
+    expect(renameTitleAt).toBeGreaterThan(0);
+    const renameTagAt = source.lastIndexOf("<HkAdaptiveDialog", renameTitleAt);
     expect(renameTagAt).toBeGreaterThan(0);
-    const renameTagEnd = source.indexOf(">\n", renameAt);
-    expect(renameTagEnd).toBeGreaterThan(renameAt);
-    expect(source.slice(renameTagAt, renameTagEnd)).toContain(
-      ':closable="!passkeyBusy"',
-    );
+    const renameNextAt = source.indexOf("<HkAdaptiveDialog", renameTitleAt);
+    const renameEnd = renameNextAt > 0 ? renameNextAt : renameTitleAt + 800;
+    const renameWindow = source.slice(renameTagAt, renameEnd);
+    expect(renameWindow).toContain(':closable="!passkeyBusy"');
+    expect(renameWindow).toContain(':model-value="passkeyRenaming !== null"');
     // ...and the opener short-circuits while a ceremony is live.
     const openAt = source.indexOf("function openPasskeyEnroll");
     const openBody = source.slice(openAt, openAt + 240);
