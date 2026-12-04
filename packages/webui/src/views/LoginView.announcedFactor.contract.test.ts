@@ -261,6 +261,11 @@ describe("the verify card announces the server's factor set", () => {
       ).not.toBe(table["account.passkeyAlreadyRegistered"]);
     }
     expect(t(keys[0])).not.toBe(keys[0]);
+    // The en table is the copy's source of truth: the passkeyOnly slot
+    // must not carry the already-registered sentence (R13-A CA/CD/CH:
+    // inequality alone missed wrong-distinct-prose and full swaps).
+    expect(TABLES.en["login.unlock.passkeyOnly"]).not.toContain("already registered");
+    expect(TABLES.en["account.passkeyAlreadyRegistered"]).toContain("already registered");
   });
 
   it("the opening lanes stay two (no passkey tab on the login page)", () => {
