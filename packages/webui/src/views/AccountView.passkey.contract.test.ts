@@ -119,7 +119,7 @@ describe("the roster's states", () => {
   it("settled-empty is an explicit empty state, never a skeleton", () => {
     const emptySlotAt = source.indexOf("<template #empty>", source.indexOf("passkeyRoster"));
     expect(emptySlotAt).toBeGreaterThan(0);
-    const emptyBody = source.slice(emptySlotAt, emptySlotAt + 700);
+    const emptyBody = source.slice(emptySlotAt, emptySlotAt + 1600);
     expect(emptyBody).toContain("<HkEmptyState");
     // Attribute-bound expressions quote the key with single quotes.
     expect(emptyBody).toContain("t('account.passkeyEmptyTitle')");
@@ -127,6 +127,34 @@ describe("the roster's states", () => {
     expect(emptyBody).not.toContain("<HkSkeletonList");
     // The empty state names the way out: the add action.
     expect(emptyBody).toContain('t("account.passkeyAdd")');
+  });
+
+  it("a refused read is an unknown state, never a false 'none yet' (R7 finding)", () => {
+    // A locked session is refused BEFORE the ceremony is consulted
+    // (`account.passkey.list` dispatches through require_mailbox_unlocked
+    // first), so the roster must render "unavailable", not "no passkeys".
+    // MUT:passkey-refusal-not-a-fact — collapsing the unknown state back
+    // into the empty one reddens this.
+    const emptySlotAt = source.indexOf("<template #empty>", source.indexOf("passkeyRoster"));
+    const emptyBody = source.slice(emptySlotAt, emptySlotAt + 1600);
+    // The unknown branch leads, keyed on its own flag.
+    expect(emptyBody).toContain('v-if="passkeyUnknown"');
+    const unknownAt = emptyBody.indexOf('v-if="passkeyUnknown"');
+    expect(unknownAt).toBeGreaterThan(0);
+    expect(emptyBody).toContain("t('account.passkeyUnknownTitle')");
+    expect(emptyBody).toContain("t('account.passkeyUnknownHint')");
+    // The genuine empty state is the `v-else` arm.
+    const elseAt = emptyBody.indexOf("<HkEmptyState\n            v-else");
+    expect(elseAt).toBeGreaterThan(unknownAt);
+    // ...and the flag is driven by the refusal path only.
+    const loadAt = source.indexOf("async function loadPasskeys");
+    const loadBody = source.slice(loadAt, source.indexOf("async function enrollPasskey"));
+    expect(loadBody).toContain("passkeyUnknown.value = true;");
+    // NotConfigured is still the "no roster" answer, not an unknown read.
+    expect(loadBody).toContain('err.path === "Passkey.NotConfigured"');
+    // The page keeps exactly ONE unlock call site (the locked strip at
+    // the top) — the unknown state must not add a second.
+    expect(source.match(/unlockRedirect\(route\.fullPath\)/g)?.length).toBe(1);
   });
 
   it("the roster skeleton is the loading lane only", () => {

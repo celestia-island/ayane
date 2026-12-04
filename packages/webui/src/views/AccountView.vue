@@ -245,6 +245,11 @@ async function disableTotp(): Promise<void> {
 const passkeys = ref<PasskeyEntry[]>([]);
 /** The roster RPC has answered; rows or the empty state follow it. */
 const passkeyLoaded = ref(false);
+/** The roster read was REFUSED or failed: the state is unknown, which
+ *  is not the same statement as "no passkeys". A locked session is
+ *  refused before the ceremony is consulted, so this is the ordinary
+ *  shape for it — never render "none yet" over an unknown answer. */
+const passkeyUnknown = ref(false);
 /** The platform can run the ceremony: secure context + credentials API. */
 const passkeyPlatformOk = passkeySupportedCheck();
 const passkeyBusy = ref(false);
@@ -299,16 +304,26 @@ interface PasskeyEntry {
 async function loadPasskeys(): Promise<void> {
   try {
     passkeys.value = await listPasskeys();
+    passkeyUnknown.value = false;
   } catch (err) {
+    // Only a config-less deployment's refusal means "there is no
+    // roster" — the list genuinely reads as empty there (the chest
+    // posture: the ceremony reports its own missing config inside the
+    // enrolment window). Every OTHER refusal is a refusal, not a fact:
+    // a locked session is refused BEFORE the ceremony is consulted
+    // (`account.passkey.list` dispatches through `require_mailbox_
+    // unlocked` first), and telling such a session "No passkeys yet"
+    // would state something false about its own credentials.
     if (err instanceof RpcError && err.path === "Passkey.NotConfigured") {
-      // A deployment without a relying party owns no roster: the list
-      // reads as empty and the management surface stays offered (the
-      // chest posture — the ceremony reports its own missing config in
-      // the enrolment window). Never a toast, never a hidden card.
-    } else {
-      toastError(err);
+      passkeys.value = [];
+      passkeyUnknown.value = false;
+      return;
     }
+    passkeyUnknown.value = true;
+    toastError(err);
   } finally {
+    // The roster stops loading either way: rows, the explicit empty
+    // state, or the unknown state follow from the flags above.
     passkeyLoaded.value = true;
   }
 }
@@ -692,8 +707,21 @@ onMounted(async () => {
         </template>
         <template #empty>
           <!-- Settled-empty is an explicit state, never a skeleton: a
-               skeleton means loading, and this lane is the answer. -->
+               skeleton means loading, and this lane is the answer. An
+               UNKNOWN answer (a refused read — the locked session's
+               ordinary shape) is not "none yet": saying so would be a
+               false statement about the account's own credentials. -->
+          <!-- The unknown state names no button of its own: the locked
+               strip at the top of this page already carries the unlock
+               action, and this page may hold exactly ONE such call site
+               (loginRedirect.contract.test.ts pins the count). -->
           <HkEmptyState
+            v-if="passkeyUnknown"
+            :title="t('account.passkeyUnknownTitle')"
+            :description="t('account.passkeyUnknownHint')"
+          />
+          <HkEmptyState
+            v-else
             :title="t('account.passkeyEmptyTitle')"
             :description="t('account.passkeyEmptyHint')"
           >
