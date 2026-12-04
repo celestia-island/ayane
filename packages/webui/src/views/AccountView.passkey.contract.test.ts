@@ -40,6 +40,14 @@ describe("the passkey card is always offered", () => {
     expect(source).toContain(
       "const canChange = computed(() => locked.value === false && busy.value === null);",
     );
+    // ...and the hinge's INPUT is pinned to its polarity source (R29:
+    // inverting the assignment inverted every gate in the app while the
+    // suite stayed green). The pre-reset is pinned with it — a stale
+    // answer must never survive a load.
+    // MUT:passkey-lock-source — inverting the assignment or dropping
+    // the pre-reset reddens this.
+    expect(source).toContain("locked.value = null;");
+    expect(source).toContain("locked.value = whoami.needs_mailbox_password;");
     // The row follows the TOTP row above it: unconditional.
     const rowAt = source.indexOf(':title="t(\'account.passkeyTitle\')"');
     expect(rowAt).toBeGreaterThan(0);
@@ -124,7 +132,13 @@ describe("the passkey card is always offered", () => {
     expect(source.slice(enrolTagAt, enrolTagEnd)).toContain(
       ':closable="!passkeyBusy"',
     );
-    const renameAt = source.indexOf(':model-value="passkeyRenaming !== null"');
+    // Anchor on the @update handler — it sits AFTER :closable in the
+    // tag's attribute order, so the back-to-tag slice includes the gate
+    // (R29 M11: the :model-value anchor preceded :closable and the slice
+    // excluded it).
+    const renameAt = source.indexOf(
+      '@update:model-value="(v: boolean) => { if (!v) passkeyRenaming = null; }"',
+    );
     expect(renameAt).toBeGreaterThan(0);
     const renameTagAt = source.lastIndexOf("<HkAdaptiveDialog", renameAt);
     expect(renameTagAt).toBeGreaterThan(0);
