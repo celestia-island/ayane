@@ -64,8 +64,33 @@ describe("the rules list's empty slot", () => {
     // MUT:lists-failure-flag — removing the flag's set or reset reddens
     // this.
     const loadAt = source.indexOf("async function load");
-    const loadBody = source.slice(loadAt, loadAt + 900);
+    // Element-scoped: the whole function, to the mount call that follows
+    // it (a fixed-width window broke when R17's fix grew the body — the
+    // fragility R15 recorded, now fixed).
+    const loadBody = source.slice(loadAt, source.indexOf("onMounted(load)"));
     expect(loadBody).toContain("loadFailed.value = false;");
     expect(loadBody).toContain("loadFailed.value = true;");
+    // The refusal also clears the data: stale rules posing as a fresh
+    // answer would keep the failure state unreachable (R17 — the
+    // precedence fix; MUT:lists-failure-clears-rows).
+    expect(loadBody).toContain("rules.allowlist = [];");
+    expect(loadBody).toContain("rules.denylist = [];");
+  });
+
+  it("a refused read wins over stale rows in BOTH cards (R17 precedence)", () => {
+    // The switches card's rows are static, so without a template gate
+    // they would render cleared positions as facts while the failure
+    // state sat unreachable in a slot that can never fire.
+    // MUT:lists-switches-precedence — dropping the rows' loadFailed term
+    // (or the switches failure arm) reddens this.
+    const switchesAt = source.indexOf('v-for="row in SWITCHES"');
+    expect(switchesAt).toBeGreaterThan(0);
+    const gateAt = source.lastIndexOf('v-if="!loading && !loadFailed"', switchesAt);
+    expect(gateAt).toBeGreaterThan(0);
+    const switchesEmptyAt = source.indexOf("<template #empty>", switchesAt);
+    expect(switchesEmptyAt).toBeGreaterThan(switchesAt);
+    const switchesBody = source.slice(switchesEmptyAt, switchesEmptyAt + 600);
+    expect(switchesBody).toContain('v-else-if="loadFailed"');
+    expect(switchesBody).toContain("t('net.lists.loadFailedTitle')");
   });
 });

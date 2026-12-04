@@ -99,8 +99,18 @@ async function load(): Promise<void> {
     loadFailed.value = false;
   } catch (e) {
     // An unknown answer renders as unknown (the failure state), never
-    // as the settled-empty copy.
+    // as the settled-empty copy — and never as stale rows posing as a
+    // fresh answer: the roster clears its rows on every non-success
+    // (R8) and this page does the same (R17). Otherwise a failed
+    // reload keeps the old deny list on screen, unlabelled — the
+    // deployment's most security-relevant fact, stated without having
+    // seen it.
     loadFailed.value = true;
+    rules.allowlist = [];
+    rules.denylist = [];
+    for (const key of Object.keys(variants) as (keyof AddressVariants)[]) {
+      variants[key] = false;
+    }
     toastError(e);
   } finally {
     loading.value = false;
@@ -228,7 +238,7 @@ async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<v
         :description="t('net.lists.variantsHint')"
       />
       <HkCardList>
-        <template v-if="!loading">
+        <template v-if="!loading && !loadFailed">
           <HkListRow
             v-for="row in SWITCHES"
             :key="row.key"
@@ -247,7 +257,15 @@ async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<v
         </template>
         <template #empty>
           <div class="ay-card-loading">
-            <HkSkeletonList :count="SWITCHES.length" />
+            <HkSkeletonList v-if="loading" :count="SWITCHES.length" />
+            <!-- A refused read leaves the switch positions unknown:
+                 rendering them as facts would be the same lie the rules
+                 list's emptiness would be (R17). -->
+            <HkEmptyState
+              v-else-if="loadFailed"
+              :title="t('net.lists.loadFailedTitle')"
+              :description="t('net.lists.loadFailedHint')"
+            />
           </div>
         </template>
       </HkCardList>
