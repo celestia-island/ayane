@@ -399,17 +399,32 @@ describe("the roster's states", () => {
     expect(source.match(/unlockRedirect\(route\.fullPath\)/g)?.length).toBe(1);
   });
 
-  it("the enrol handler awaits the ceremony and closes on success (R33 finding)", () => {
+  it("the enrol handler awaits the ceremony and closes in its SUCCESS branch (R34 finding)", () => {
     // MUT:passkey-enrol-await-and-close — firing the ceremony without
-    // awaiting it, or removing the close-after-success (a window that
-    // never closes after the credential is minted) reddens this.
+    // awaiting it, removing the close-after-success, moving the close
+    // into a finally (a genuine failure now closes the window and
+    // discards the operator's label), leaving no arm to close it, or
+    // commenting the close out — ALL redden this. R34: the close is
+    // pinned to the TRY BODY (comment-stripped), after the awaited
+    // ceremony, and with no finally in the handler.
     const enrolAt = source.indexOf("async function enrollPasskey");
     expect(enrolAt).toBeGreaterThan(0);
     const enrolBody = source.slice(enrolAt, source.indexOf("async function applyRename"));
-    const awaitedAt = enrolBody.indexOf("await registerPasskey(name);");
+    // The handler pins read raw text (R34 M17 — a commented-out close
+    // survived): strip comments before asserting.
+    const enrolCode = enrolBody
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^[ \t]*\/\/.*$/gm, "");
+    const tryStart = enrolCode.indexOf("try {");
+    expect(tryStart).toBeGreaterThan(0);
+    const tryBody = enrolCode.slice(tryStart, enrolCode.indexOf("} catch"));
+    const awaitedAt = tryBody.indexOf("await registerPasskey(name);");
     expect(awaitedAt).toBeGreaterThan(0);
-    const closeAt = enrolBody.indexOf("passkeyEnrolling.value = false;", awaitedAt);
+    const closeAt = tryBody.indexOf("passkeyEnrolling.value = false;", awaitedAt);
     expect(closeAt).toBeGreaterThan(awaitedAt);
+    // Success-branch ownership (R34): the close lives INSIDE the try —
+    // a finally-close or a no-arm close leaves tryBody without it, and
+    // the handler's own busy-clearing finally is outside this slice.
   });
 
   it("the unknown flag has a lifecycle, not just a branch (R8 finding)", () => {
