@@ -28,10 +28,11 @@ describe("the verify card announces the server's factor set", () => {
     expect(body).toContain("result.factors ??");
     // Same whole-condition pin on the collapsed text (R12: appended
     // clauses survived the substring and single-line forms).
-    expect(flat).toContain('(f): f is "totp" | "passkey" => f === "totp" || (f === "passkey" && passkeySupported())');
-    expect(flat).not.toContain('|| f === "sms"');
-    expect(flat).not.toContain('|| f === "passkey"');
-    expect(flat).not.toContain('|| f === (');
+    const flatBody = body.replace(/\s+/g, " ");
+    expect(flatBody).toContain('(f): f is "totp" | "passkey" => f === "totp" || (f === "passkey" && passkeySupported())');
+    expect(flatBody).not.toContain('|| f === "sms"');
+    expect(flatBody).not.toContain('|| f === "passkey"');
+    expect(flatBody).not.toContain('|| f === (');
     // The hardcoded shape must be gone from the login arm.
     expect(body).not.toContain('verifyFactors.value = ["totp"];\n        return;');
   });
@@ -48,6 +49,13 @@ describe("the verify card announces the server's factor set", () => {
     // The card CLOSES on success (R12-B M7: deleting the close survived —
     // the session lands while the doomed card stays up).
     expect(body).toContain("verifyOpen.value = false;");
+    // The ceremony registers its generation (R13-B SW10: deleting it
+    // survived — the longest await in the flow ran with no spinner) ...
+    expect(body).toContain("pendingGens.add(generation);");
+    // ... and lands on the visitor's detour target, not a literal
+    // (R13-B SW11: `push("/inbox")` survived — landingPath consults
+    // `returnTo`).
+    expect(body).toContain("router.push(landingPath())");
     // The browser's own cancel is silence.
     expect(body).toContain("instanceof PasskeyCancelled");
   });
@@ -70,10 +78,14 @@ describe("the verify card announces the server's factor set", () => {
     // prior shapes (substring tokens, single-line pin) were evaded by
     // appended clauses (R7-A sms; R12 `|| f === "sms"`, `|| f === "passkey"`,
     // `|| f === ("sms" as "totp")`).
-    expect(flat).toContain('(f): f is "totp" | "passkey" => f === "totp" || (f === "passkey" && passkeySupported())');
-    expect(flat).not.toContain('|| f === "sms"');
-    expect(flat).not.toContain('|| f === "passkey"');
-    expect(flat).not.toContain('|| f === (');
+    // Per-ARM: the identical predicate exists in both arms, so a
+    // file-wide `toContain` is satisfied by the OTHER arm's copy while
+    // this arm's filter mutates (R13-A). Scope it to this arm's slice.
+    const flatBody = body.replace(/\s+/g, " ");
+    expect(flatBody).toContain('(f): f is "totp" | "passkey" => f === "totp" || (f === "passkey" && passkeySupported())');
+    expect(flatBody).not.toContain('|| f === "sms"');
+    expect(flatBody).not.toContain('|| f === "passkey"');
+    expect(flatBody).not.toContain('|| f === (');
     expect(body).toContain("verifyFactors.value = announced;");
     // The empty-announced exit is TERMINAL and must be asserted per BLOCK:
     // the exit block runs from its `if` to the arm's own
