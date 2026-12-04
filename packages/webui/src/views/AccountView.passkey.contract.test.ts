@@ -72,6 +72,19 @@ describe("the passkey card is always offered", () => {
     expect(source).not.toContain("passkeyOffered");
   });
 
+  it("the enrolment window's error lane resets on each open (R11 finding)", () => {
+    // A failed ceremony leaves its error in the alert; reopening the
+    // window against a changed context must not re-render it.
+    // MUT:passkey-error-reset — dropping the reset reddens this.
+    const openAt = source.indexOf("function openPasskeyEnroll");
+    expect(openAt).toBeGreaterThan(0);
+    const openBody = source.slice(openAt, openAt + 220);
+    expect(openBody).toContain('passkeyError.value = "";');
+    expect(openBody.indexOf("passkeyEnrolling.value = true;")).toBeGreaterThan(
+      openBody.indexOf('passkeyError.value = "";'),
+    );
+  });
+
   it("an always-offered surface still respects the mailbox lock (R4 finding)", () => {
     // The roster rows' ⋯ menu, the rename dialog's Save and the handlers
     // each carry the lock gate like every sibling row action on the page.
