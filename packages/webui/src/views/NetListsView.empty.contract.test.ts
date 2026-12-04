@@ -18,13 +18,33 @@ import viewSource from "./NetListsView.vue?raw";
 const source = viewSource.replace(/<!--[\s\S]*?-->/g, "");
 
 describe("the rules list's empty slot", () => {
-  it("skeleton while loading, copy when settled-empty", () => {
+  it("skeleton while loading, failure state on a refused read, copy when settled-empty", () => {
     const emptyAt = source.indexOf("<template #empty>", source.indexOf("v-for=\"rule in rules"));
     expect(emptyAt).toBeGreaterThan(0);
-    const body = source.slice(emptyAt, emptyAt + 400);
+    const body = source.slice(emptyAt, emptyAt + 700);
     expect(body).toContain('v-if="loading"');
     expect(body).toContain("<HkSkeletonList");
     expect(body).toContain('t("net.lists.empty")');
+    // A refused read is an unknown answer, never the empty copy — the
+    // deny list's emptiness is a security-relevant fact (R9).
+    // MUT:lists-refusal-not-a-fact — collapsing the failure branch into
+    // the empty copy reddens this.
+    const failedAt = body.indexOf('v-else-if="loadFailed"');
+    expect(failedAt).toBeGreaterThan(body.indexOf('v-if="loading"'));
+    // Attribute-bound expressions quote the key with single quotes.
+    expect(body).toContain("t('net.lists.loadFailedTitle')");
+    // ...and the plain empty copy is the LAST arm, after the failure one.
+    const emptyCopyAt = body.indexOf('t("net.lists.empty")');
+    expect(emptyCopyAt).toBeGreaterThan(failedAt);
     expect(body.indexOf('v-else')).toBeGreaterThan(body.indexOf('v-if="loading"'));
+  });
+
+  it("the load records its own failure", () => {
+    // MUT:lists-failure-flag — removing the flag's set or reset reddens
+    // this.
+    const loadAt = source.indexOf("async function load");
+    const loadBody = source.slice(loadAt, loadAt + 900);
+    expect(loadBody).toContain("loadFailed.value = false;");
+    expect(loadBody).toContain("loadFailed.value = true;");
   });
 });

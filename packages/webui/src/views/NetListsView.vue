@@ -6,6 +6,7 @@ import {
   HkAdaptiveDialog,
   HkButton,
   HkCardList,
+  HkEmptyState,
   HkInput,
   HkListRow,
   HkPageHeader,
@@ -48,6 +49,10 @@ const variants = reactive<AddressVariants>({
   outbound_plus: false,
 });
 const loading = ref(true);
+/** The load was REFUSED or failed: an unknown answer is not a fact, and
+ *  "no rules yet" would state the list's most security-relevant fact
+ *  (an empty deny list) about data the page never saw (R9). */
+const loadFailed = ref(false);
 const busy = ref(false);
 
 /** The two editable lists, in the reading order the page shows them. */
@@ -91,7 +96,11 @@ async function load(): Promise<void> {
     for (const key of Object.keys(variants) as (keyof AddressVariants)[]) {
       variants[key] = result.variants?.[key] === true;
     }
+    loadFailed.value = false;
   } catch (e) {
+    // An unknown answer renders as unknown (the failure state), never
+    // as the settled-empty copy.
+    loadFailed.value = true;
     toastError(e);
   } finally {
     loading.value = false;
@@ -198,6 +207,14 @@ async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<v
         <template #empty>
           <div class="ay-card-loading">
             <HkSkeletonList v-if="loading" :count="2" />
+            <!-- An unknown answer is not a fact: the failure state says
+                 so instead of "no rules" (a false statement about the
+                 deployment's deny list — R9). -->
+            <HkEmptyState
+              v-else-if="loadFailed"
+              :title="t('net.lists.loadFailedTitle')"
+              :description="t('net.lists.loadFailedHint')"
+            />
             <p v-else class="muted">{{ t("net.lists.empty") }}</p>
           </div>
         </template>

@@ -313,12 +313,15 @@ async function loadPasskeys(): Promise<void> {
     // a locked session is refused BEFORE the ceremony is consulted
     // (`account.passkey.list` dispatches through `require_mailbox_
     // unlocked` first), and telling such a session "No passkeys yet"
-    // would state something false about its own credentials.
+    // would state something false about its own credentials. The rows
+    // go too: a page renders only what THIS cycle proved — stale rows
+    // with no marker would pose old data as a fresh answer (R8).
     if (err instanceof RpcError && err.path === "Passkey.NotConfigured") {
       passkeys.value = [];
       passkeyUnknown.value = false;
       return;
     }
+    passkeys.value = [];
     passkeyUnknown.value = true;
     toastError(err);
   } finally {

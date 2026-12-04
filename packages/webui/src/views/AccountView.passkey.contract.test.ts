@@ -157,6 +157,32 @@ describe("the roster's states", () => {
     expect(source.match(/unlockRedirect\(route\.fullPath\)/g)?.length).toBe(1);
   });
 
+  it("the unknown flag has a lifecycle, not just a branch (R8 finding)", () => {
+    // MUT:passkey-unknown-lifecycle — dropping the success-path reset,
+    // the refusal's row clear, or the failure's row clear reddens this.
+    // R8: a stale roster plus a set flag read as fresh data; the rows
+    // must clear on EVERY non-success answer.
+    const loadAt = source.indexOf("async function loadPasskeys");
+    const loadBody = source.slice(loadAt, source.indexOf("async function enrollPasskey"));
+    const tryEnd = loadBody.indexOf("} catch");
+    const catchEnd = loadBody.indexOf("} finally");
+    const tryBody = loadBody.slice(0, tryEnd);
+    const catchBody = loadBody.slice(tryEnd, catchEnd);
+    // Success: rows land AND the flag resets.
+    expect(tryBody).toContain("passkeys.value = await listPasskeys();");
+    expect(tryBody).toContain("passkeyUnknown.value = false;");
+    // NotConfigured: a genuine zero — rows cleared, flag stays false.
+    const notConfiguredAt = catchBody.indexOf('err.path === "Passkey.NotConfigured"');
+    const catchAfter = catchBody.slice(notConfiguredAt, catchBody.indexOf("return;", notConfiguredAt));
+    expect(catchAfter).toContain("passkeys.value = [];");
+    // Any other refusal: unknown AND rows cleared (stale rows must not
+    // pose as a fresh answer, and a cleared flag over kept rows would
+    // be exactly that).
+    const tail = catchBody.slice(catchBody.indexOf("return;", notConfiguredAt));
+    expect(tail).toContain("passkeys.value = [];");
+    expect(tail).toContain("passkeyUnknown.value = true;");
+  });
+
   it("the roster skeleton is the loading lane only", () => {
     const loadingAt = source.indexOf('v-if="!passkeyLoaded"');
     expect(loadingAt).toBeGreaterThan(0);
