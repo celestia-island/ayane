@@ -310,6 +310,7 @@ const en: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "Unlock your mailbox",
+  "login.unlock.passkeyOnly": "This account's second factor is a passkey, which cannot be proven here. Open the account page to sign in with it.",
   "login.unlock.subtitle": "{name}: enter your mailbox password once to read your mail.",
   "login.error.denied": "The sign-in was cancelled at the provider.",
   "login.error.state": "This sign-in has expired or was already used. Start again.",
@@ -663,6 +664,7 @@ const zhHans: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "解锁邮箱",
+  "login.unlock.passkeyOnly": "此账户的第二因素是通行密钥，无法在这里证明。请到账户页用它登录。",
   "login.unlock.subtitle": "{name}：输入一次邮箱密码即可读取邮件。",
   "login.error.denied": "登录已在提供方处取消。",
   "login.error.state": "此次登录已过期或已被使用，请重新开始。",
@@ -1016,6 +1018,7 @@ const zhHant: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "解鎖信箱",
+  "login.unlock.passkeyOnly": "此帳戶的第二因素是通行金鑰，無法在這裡證明。請到帳戶頁用它登入。",
   "login.unlock.subtitle": "{name}：輸入一次信箱密碼即可讀取郵件。",
   "login.error.denied": "登入已在提供者處取消。",
   "login.error.state": "此次登入已過期或已被使用，請重新開始。",
@@ -1369,6 +1372,7 @@ const ja: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "メールボックスのロックを解除",
+  "login.unlock.passkeyOnly": "このアカウントの第二要素はパスキーで、ここでは証明できません。アカウントページからサインインしてください。",
   "login.unlock.subtitle": "{name}：メールボックスのパスワードを一度入力するとメールを読めます。",
   "login.error.denied": "プロバイダー側でサインインがキャンセルされました。",
   "login.error.state": "このサインインは期限切れか、すでに使用されています。最初からやり直してください。",
@@ -1715,6 +1719,7 @@ const ko: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "메일함 잠금 해제",
+  "login.unlock.passkeyOnly": "이 계정의 두 번째 요소는 패스키로, 여기서는 증명할 수 없습니다. 계정 페이지에서 로그인하세요.",
   "login.unlock.subtitle": "{name}: 메일함 비밀번호를 한 번 입력하면 메일을 읽을 수 있습니다.",
   "login.error.denied": "제공업체에서 로그인이 취소되었습니다.",
   "login.error.state": "이 로그인은 만료되었거나 이미 사용되었습니다. 다시 시작하세요.",
@@ -2061,6 +2066,7 @@ const de: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "Postfach entsperren",
+  "login.unlock.passkeyOnly": "Der zweite Faktor dieses Kontos ist ein Passkey und lässt sich hier nicht nachweisen. Melden Sie sich auf der Kontoseite damit an.",
   "login.unlock.subtitle": "{name}: Gib einmal das Postfach-Passwort ein, um deine Mails zu lesen.",
   "login.error.denied": "Die Anmeldung wurde beim Anbieter abgebrochen.",
   "login.error.state": "Diese Anmeldung ist abgelaufen oder wurde bereits verwendet. Beginne von vorn.",
@@ -2407,6 +2413,7 @@ const fr: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "Déverrouiller votre boîte",
+  "login.unlock.passkeyOnly": "Le second facteur de ce compte est une clé d'accès, qui ne peut pas être prouvée ici. Connectez-vous avec depuis la page du compte.",
   "login.unlock.subtitle": "{name} : saisissez une fois le mot de passe de votre boîte pour lire vos messages.",
   "login.error.denied": "La connexion a été annulée chez le fournisseur.",
   "login.error.state": "Cette connexion a expiré ou a déjà été utilisée. Recommencez.",
@@ -2753,6 +2760,7 @@ const es: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "Desbloquear tu buzón",
+  "login.unlock.passkeyOnly": "El segundo factor de esta cuenta es una clave de acceso, que no se puede demostrar aquí. Inicia sesión con ella desde la página de la cuenta.",
   "login.unlock.subtitle": "{name}: introduce una vez la contraseña del buzón para leer tu correo.",
   "login.error.denied": "El inicio de sesión se canceló en el proveedor.",
   "login.error.state": "Este inicio de sesión ha caducado o ya se ha usado. Vuelve a empezar.",
@@ -3099,6 +3107,7 @@ const ru: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "Разблокировать ящик",
+  "login.unlock.passkeyOnly": "Второй фактор этой учётной записи — пассключ, его нельзя подтвердить здесь. Войдите с ним на странице учётной записи.",
   "login.unlock.subtitle": "{name}: один раз введите пароль ящика, чтобы читать почту.",
   "login.error.denied": "Вход был отменён у провайдера.",
   "login.error.state": "Этот вход истёк или уже использован. Начните заново.",

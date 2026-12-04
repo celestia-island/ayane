@@ -34,6 +34,16 @@ async fn surface(tag: &str) -> (RpcSurface, PathBuf) {
     seeded_surface(tag, demo_accounts(), false).await
 }
 
+/// [`surface`] with the caller's account roster — the announced-factor
+/// tests need an account that already holds a credential row.
+async fn surface_with(
+    tag: &str,
+    accounts: Vec<ayane_proto::Account>,
+    webauthn: bool,
+) -> (RpcSurface, PathBuf) {
+    seeded_surface(tag, accounts, webauthn).await
+}
+
 /// The stock single-account seed every control-plane test has always had.
 fn demo_accounts() -> Vec<ayane_proto::Account> {
     vec![ayane_proto::Account {
@@ -209,6 +219,65 @@ async fn notifications_are_never_answered() {
             .is_none(),
         "notifications must produce no reply"
     );
+}
+
+/// A passkey-holding account: the 2026-12-04 announced-factor posture.
+/// One credential row, no TOTP — the shape a chest-style enrollee has.
+fn account_with_passkey() -> Vec<ayane_proto::Account> {
+    let mut accounts = demo_accounts();
+    accounts[0].passkeys = vec![ayane_proto::PasskeyCredential {
+        id: "dGVzdC1jcmVk".to_owned(),
+        public_key_cose: "AQID".to_owned(),
+        sign_counter: 0,
+        name: "Test key".to_owned(),
+        created_at: 0,
+        transports: Vec::new(),
+    }];
+    accounts[0].passkey_user_handle = Some("dGVzdC1oYW5kbGU".to_owned());
+    accounts
+}
+
+#[tokio::test]
+async fn a_passkey_holding_account_announces_passkey_on_the_wire() {
+    // MUT:announced-factors-wire — the RPC's `factors` is the account's own
+    // set, not a hardcoded `["totp"]`: the contract test on the webui side
+    // can only read source text; this pins the wire. Three parallel
+    // reviewers found the Rust side had no pin on the JSON body at all.
+    let (surface, _) = surface_with("announced-passkey", account_with_passkey(), false).await;
+    let reply = call(
+        &surface,
+        rpc_request(
+            "session.login",
+            json!({ "address": "test@example.test", "password": PASSWORD }),
+            json!(7),
+        ),
+    )
+    .await;
+    assert!(reply.get("error").is_none(), "{reply}");
+    assert_eq!(reply["result"]["totp_required"], json!(true), "{reply}");
+    assert_eq!(reply["result"]["factors"], json!(["passkey"]), "{reply}");
+    // No token leaves on the factor arm.
+    assert!(reply["result"]["token"].is_null(), "{reply}");
+}
+
+#[tokio::test]
+async fn a_passkey_only_account_is_not_bypassed_with_a_code_on_the_wire() {
+    // The password arm never mints for a passkey-only account, whatever
+    // code is stuffed in: the factor is still asked for, by name.
+    let (surface, _) = surface_with("announced-bypass", account_with_passkey(), false).await;
+    let reply = call(
+        &surface,
+        rpc_request(
+            "session.login",
+            json!({ "address": "test@example.test", "password": PASSWORD, "totp_code": "000000" }),
+            json!(8),
+        ),
+    )
+    .await;
+    assert!(reply.get("error").is_none(), "{reply}");
+    assert_eq!(reply["result"]["totp_required"], json!(true), "{reply}");
+    assert_eq!(reply["result"]["factors"], json!(["passkey"]), "{reply}");
+    assert!(reply["result"]["token"].is_null(), "{reply}");
 }
 
 #[tokio::test]

@@ -20,7 +20,7 @@ import {
 import { oauthErrorKey, t } from "../lib/i18n";
 import { ensureLoginPolicy, loginPolicy } from "../lib/loginPolicy";
 import { PasskeyCancelled, passkeySupported, startPasskeyLogin } from "../utils/passkey";
-import { toastError, toastSuccess } from "../lib/toast";
+import { toastError, toastSuccess, toastWarning } from "../lib/toast";
 
 import { RpcError, rpc, setSessionToken } from "../lib/rpc";
 import logoUrl from "../res/ayane.webp";
@@ -461,7 +461,7 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
       const result = await startPasskeyLogin(account.value);
       if (stale()) return;
       setSessionToken(result.token);
-      remember(result.address, result.address);
+      remember(result.address, result.display_name ?? result.address);
       verifyOpen.value = false;
       await router.push(landingPath()).catch(() => {});
     } catch (e) {
@@ -488,8 +488,19 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
       if (result.totp_required) {
         totpStage = true;
         // The unlock card proves the TOTP code only; a passkey on a locked
-        // session is the account page's business.
-        verifyFactors.value = ["totp"];
+        // session is the account page's business. A passkey-ONLY account
+        // has no typed proof here at all (the server refuses any code —
+        // MUT:unlock-passkey-only-refuses): tell the visitor so instead of
+        // drawing a six-digit box that would never be accepted.
+        // MUT:unlock-passkey-only-honest — hardcoding `["totp"]` back
+        // reddens the contract test.
+        if ((result.factors ?? []).includes("totp")) {
+          verifyFactors.value = ["totp"];
+        } else {
+          resetTotpStage();
+          verifyOpen.value = false;
+          toastWarning(t("login.unlock.passkeyOnly"));
+        }
         return;
       }
       resetTotpStage();

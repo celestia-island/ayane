@@ -342,12 +342,6 @@ impl SessionStore {
         // (`session.passkeyBegin {address}` → `session.passkeyLogin`),
         // so a session minted that way is complete here — the password
         // stage already proved and the ceremony the second proof.
-        // The announced set is the account's own: TOTP when a secret is
-        // enrolled, passkey when at least one credential is. A passkey
-        // proves the SAME account through the address-scoped ceremony
-        // (`session.passkeyBegin {address}` → `session.passkeyLogin`),
-        // so a session minted that way is complete here — the password
-        // stage already proved and the ceremony the second proof.
         //
         // MUT:passkey-not-bypassable — a TOTP code is a proof ONLY when the
         // account actually holds a TOTP factor. A passkey-only account that
@@ -481,12 +475,30 @@ impl SessionStore {
             .iter()
             .find(|account| account.address == session.address);
         let factors = announced_factors(account);
-        if !factors.is_empty() {
-            let code = totp_code.ok_or(LoginError::FactorRequired { factors })?;
-            if let Some(factor) = account.and_then(|account| account.totp.as_ref()) {
+        //
+        // MUT:unlock-passkey-only-refuses — the hole three parallel
+        // reviewers found: the gate demanded a code for ANY non-empty
+        // factor set but verified it only when a TOTP secret existed, so a
+        // passkey-only account's lock cleared on `totp_code: "000000"`.
+        // A passkey is NOT provable on the unlock card — the ceremony is
+        // the account page's — so an account whose only second factor is a
+        // passkey cannot be unlocked with a typed code at all: the refusal
+        // stands and the lock survives.
+        let totp_factor = account.and_then(|account| account.totp.as_ref());
+        match totp_factor {
+            Some(factor) => {
+                let code = totp_code.ok_or(LoginError::FactorRequired {
+                    factors: announced_factors(account),
+                })?;
                 accept_totp(store, &session.address, factor, code)
                     .map_err(|_| LoginError::TotpInvalid)?;
             }
+            None if !account.is_some_and(|a| a.passkeys.is_empty()) => {
+                return Err(LoginError::FactorRequired {
+                    factors: announced_factors(account),
+                });
+            }
+            None => {}
         }
         // MUT:unlock-verify-then-clear — the lock clears only after the
         // hash verified; a wrong password leaves the session locked.
@@ -1145,6 +1157,37 @@ mod tests {
         assert!(
             matches!(err, LoginError::FactorRequired { ref factors } if factors.as_slice() == ["passkey"]),
             "{err:?}"
+        );
+    }
+
+    #[test]
+    fn a_passkey_only_locked_session_cannot_be_unlocked_with_a_code() {
+        // MUT:unlock-passkey-only-refuses — the hole three parallel
+        // reviewers found: the unlock gate demanded a code for any
+        // non-empty factor set but verified it only when a TOTP secret
+        // existed, so a passkey-only account's lock cleared on "000000".
+        // A passkey is not provable on the unlock card at all: the lock
+        // stays and the factor is asked for by name — the ceremony is the
+        // account page's.
+        let store = store_with_passkey("test@example.test", "correct-horse-battery");
+        let sessions = SessionStore::new();
+        let address = Address::parse("test@example.test").expect("addr");
+        let (token, session) = sessions
+            .mint_provider(address, "Test".to_owned(), false, None, false)
+            .expect("a locked provider session");
+        assert!(session.needs_mailbox_password, "the fixture starts locked");
+        let err = sessions
+            .unlock_mailbox(&store, &token, "correct-horse-battery", Some("000000"))
+            .expect_err("a garbage code must not clear the lock");
+        assert!(
+            matches!(err, LoginError::FactorRequired { ref factors } if factors.as_slice() == ["passkey"]),
+            "{err:?}"
+        );
+        // The lock is still on: the session still owes the mailbox password.
+        let session = sessions.resolve(&token).expect("the session still exists");
+        assert!(
+            session.needs_mailbox_password,
+            "the lock must survive the refusal"
         );
     }
 

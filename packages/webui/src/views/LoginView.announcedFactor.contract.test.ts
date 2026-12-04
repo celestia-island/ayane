@@ -36,6 +36,33 @@ describe("the verify card announces the server's factor set", () => {
     expect(body).toContain("instanceof PasskeyCancelled");
   });
 
+  it("the unlock card refuses honestly for a passkey-only account", () => {
+    // MUT:unlock-passkey-only-honest — hardcoding `["totp"]` back on the
+    // unlock arm reddens this (the server refuses any code for a
+    // passkey-only account; a six-digit box would never be accepted).
+    const at = source.indexOf('"session.unlockMailbox"');
+    expect(at).toBeGreaterThan(0);
+    const body = source.slice(at, at + 1200);
+    expect(body).toContain('(result.factors ?? []).includes("totp")');
+    expect(body).toContain('t("login.unlock.passkeyOnly")');
+    expect(body).not.toContain('verifyFactors.value = ["totp"];\n        return;');
+  });
+
+  it("a late-landing ceremony cannot mint for an abandoned attempt", () => {
+    // MUT:stale-guard — the generation guard sits between the await and
+    // the mint (R32 M7: deleting it survived every test because nothing
+    // mounts the view; this pins its ORDER in the arm).
+    const at = source.indexOf('const result = await startPasskeyLogin(account.value);');
+    expect(at).toBeGreaterThan(0);
+    const after = source.slice(at, at + 400);
+    const guardAt = after.indexOf("if (stale()) return;");
+    const mintAt = after.indexOf("setSessionToken(result.token)");
+    expect(guardAt).toBeGreaterThan(0);
+    expect(mintAt).toBeGreaterThan(guardAt);
+    // The remembered name is the display name when the server gave one.
+    expect(after).toContain("result.display_name ?? result.address");
+  });
+
   it("the opening lanes stay two (no passkey tab on the login page)", () => {
     // 12-02 ruling stands: factor ≠ opening lane.
     const at = source.indexOf("const channels = computed<HkLoginChannel[]>");
