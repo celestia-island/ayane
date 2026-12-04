@@ -63,10 +63,19 @@ describe("the passkey card is always offered", () => {
     expect(body).toContain("v-if=\"!passkeyPlatformOk\"");
     expect(body).toContain("t('account.passkeyUnsupported')");
     // ...and the ceremony submit is impossible where it cannot run:
-    // the exact attribute, not merely the expression's presence (the
-    // hint's v-if carries the same substring — R2's vacuous-assertion
-    // finding; MUT:passkey-submit-gate pins the attribute).
-    expect(body).toContain(':disabled="!canChange || !passkeyPlatformOk"');
+    // the exact attribute, on the SUBMIT BUTTON'S OWN TAG (R26: the
+    // 1200-char window decoupled the capability leg from its consumer —
+    // hardcoding the flag or dropping the submit gate walked through).
+    // MUT:passkey-submit-gate pins the attribute at its element.
+    const submitAt = source.indexOf('@click="enrollPasskey"');
+    expect(submitAt).toBeGreaterThan(dialogAt);
+    const submitTagAt = source.lastIndexOf("<HkButton", submitAt);
+    expect(submitTagAt).toBeGreaterThan(0);
+    const submitTagEnd = source.indexOf(">", submitAt);
+    expect(submitTagEnd).toBeGreaterThan(submitTagAt);
+    expect(source.slice(submitTagAt, submitTagEnd)).toContain(
+      ':disabled="!canChange || !passkeyPlatformOk"',
+    );
   });
 
   it("the refusal is matched on the structured path, never the message prose", () => {
@@ -93,11 +102,30 @@ describe("the passkey card is always offered", () => {
   });
 
   it("the ceremony windows are not closable mid-ceremony (R24 finding)", () => {
-    // MUT:passkey-dialogs-closable — dropping either :closable reddens
-    // this (Escape/overlay/✕ during the browser prompt would close the
-    // window and let the header "+" reopen it into a second concurrent
-    // ceremony — two permanent credentials).
-    expect(source).toContain(':closable="!passkeyBusy"');
+    // MUT:passkey-dialogs-closable — dropping EITHER dialog's gate
+    // reddens this: each gate is asserted on its own tag (R26 — a
+    // file-wide toContain was satisfied by the sibling while one
+    // reverted; Escape/overlay/✕ during the browser prompt would close
+    // the window and let the header "+" reopen it into a second
+    // concurrent ceremony — two permanent credentials).
+    const enrolAt = source.indexOf('v-model="passkeyEnrolling"');
+    expect(enrolAt).toBeGreaterThan(0);
+    const enrolTagAt = source.lastIndexOf("<HkAdaptiveDialog", enrolAt);
+    expect(enrolTagAt).toBeGreaterThan(0);
+    const enrolTagEnd = source.indexOf(">\n", enrolAt);
+    expect(enrolTagEnd).toBeGreaterThan(enrolAt);
+    expect(source.slice(enrolTagAt, enrolTagEnd)).toContain(
+      ':closable="!passkeyBusy"',
+    );
+    const renameAt = source.indexOf(':model-value="passkeyRenaming !== null"');
+    expect(renameAt).toBeGreaterThan(0);
+    const renameTagAt = source.lastIndexOf("<HkAdaptiveDialog", renameAt);
+    expect(renameTagAt).toBeGreaterThan(0);
+    const renameTagEnd = source.indexOf(">\n", renameAt);
+    expect(renameTagEnd).toBeGreaterThan(renameAt);
+    expect(source.slice(renameTagAt, renameTagEnd)).toContain(
+      ':closable="!passkeyBusy"',
+    );
     // ...and the opener short-circuits while a ceremony is live.
     const openAt = source.indexOf("function openPasskeyEnroll");
     const openBody = source.slice(openAt, openAt + 240);
