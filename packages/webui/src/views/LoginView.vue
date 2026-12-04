@@ -212,7 +212,10 @@ const channels = computed<HkLoginChannel[]>(() => {
   // 2026-12-02 user ruling: the login page offers TWO credentials — the
   // mailbox and Celestia ID. The passkey sign-in is a capability of
   // enrolled accounts (the account page enrolls; the RPC stays), not a
-  // third peer lane on this page.
+  // third peer lane on this page. (2026-12-04 user framing: passkey is
+  // the account's SECOND factor — set up after a password/provider
+  // sign-in exists, popping up mid-login when set — never an opening
+  // lane here.)
   const rows = plan.channels.filter(
     (entry): entry is HkLoginSsoChannel => entry.mode === "sso",
   );

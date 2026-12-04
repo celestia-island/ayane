@@ -10,6 +10,7 @@ import {
   HkAdaptiveDialog,
   HkCardList,
   HkConfirmDialog,
+  HkEmptyState,
   HkInput,
   HkListRow,
   HkPageHeader,
@@ -33,7 +34,7 @@ import {
 } from "../utils/passkey";
 import { avatarUrl, compressToAvatar, removeAvatar, setAvatar } from "../lib/avatar";
 import { oauthErrorKey, t } from "../lib/i18n";
-import { rpc } from "../lib/rpc";
+import { rpc, RpcError } from "../lib/rpc";
 import { toastError, toastSuccess, toastWarning } from "../lib/toast";
 import { usePageCreateAction } from "../lib/pageChrome";
 import { unlockRedirect } from "../lib/loginRedirect";
@@ -46,6 +47,18 @@ import { unlockRedirect } from "../lib/loginRedirect";
  * Linked section — each a `HkCardList` whose rows carry their `⋯`
  * actions, and every editor unfolds under the row it edits. The header's
  * avatar modal is gone; this page is the account's only surface.
+ *
+ * The passkey card is account-security furniture, ALWAYS offered — the
+ * chest posture: hiding it behind a capability or deployment-config
+ * probe made users believe passkey was missing entirely. The roster
+ * list is the dynamic answer (rows when keys exist, an explicit empty
+ * state when none); the browser's secure-context capability surfaces as
+ * a hint inside the enrolment window; and a deployment without a
+ * relying party answers its own ceremony with `Passkey.NotConfigured`
+ * (matched on the structured path, read as an empty roster). A skeleton
+ * means "loading", never "empty", and the in-card loading lanes sit
+ * inside the card's row inset so the card's rounded corners never cut
+ * through them.
  */
 
 interface LinkedIdentity {
@@ -88,6 +101,9 @@ const who = ref<Whoami | null>(null);
 const linkFailure = ref("");
 
 /** Link and unlink are offered only to a session proven unlocked and idle. */
+// MUT:passkey-can-change — the one hinge every lock gate on this page
+// reads; dropping either conjunct re-opens a locked session's actions
+// (the server refuses regardless — this keeps the posture honest).
 const canChange = computed(() => locked.value === false && busy.value === null);
 
 /* ── the avatar (browser-local; the note says so) ─────────────────── */
@@ -230,7 +246,13 @@ async function disableTotp(): Promise<void> {
 /* ── passkeys: roster, enrolment, rename, drop ────────────────────── */
 
 const passkeys = ref<PasskeyEntry[]>([]);
-const passkeyReady = ref(false);
+/** The roster RPC has answered; rows or the empty state follow it. */
+const passkeyLoaded = ref(false);
+/** The roster read was REFUSED or failed: the state is unknown, which
+ *  is not the same statement as "no passkeys". A locked session is
+ *  refused before the ceremony is consulted, so this is the ordinary
+ *  shape for it — never render "none yet" over an unknown answer. */
+const passkeyUnknown = ref(false);
 /** The platform can run the ceremony: secure context + credentials API. */
 const passkeyPlatformOk = passkeySupportedCheck();
 const passkeyBusy = ref(false);
@@ -245,21 +267,27 @@ const passkeyRenaming = ref<string | null>(null);
  *  whatever was open before it opens its own, so two editors can never be
  *  unfolded at once — and an editor is always reachable again from its
  *  own ⋯ (the state that had no close path when two were open). */
-/** The enrolment editor's single entry point (the ⋯ menu). */
+/** The enrolment editor's single entry point (the ⋯ menu, the header
+ *  "+", the empty state's action): short-circuits while a ceremony is
+ *  in flight, so a closed-mid-ceremony window cannot be reopened into
+ *  a second concurrent ceremony (R24). */
 function openPasskeyEnroll(): void {
+  if (passkeyBusy.value) return;
   closeEditors();
+  passkeyError.value = "";
   passkeyEnrolling.value = true;
 }
 
-/** The header "+": this page's one create action — enrol a passkey —
- *  visible only where a relying party is configured (the row and the
- *  roster follow the same posture). The form lives in the enrolment
+/** The header "+": this page's one create action — enrol a passkey.
+ *  Always offered (the chest posture: hiding the tile behind a
+ *  capability or config probe made users believe passkey was missing
+ *  entirely); a browser that cannot run the ceremony gets the hint
+ *  inside the enrolment window. The form lives in the enrolment
  *  window (the 2026-12-01 ruling), never in the page body. */
 usePageCreateAction({
   label: () => t("account.passkeyAdd"),
   onCreate: () => openPasskeyEnroll(),
   disabled: () => !canChange.value || passkeyBusy.value,
-  visible: () => passkeyReady.value && passkeyPlatformOk,
 });
 
 function closeEditors(): void {
@@ -283,14 +311,33 @@ interface PasskeyEntry {
 async function loadPasskeys(): Promise<void> {
   try {
     passkeys.value = await listPasskeys();
-    // NotConfigured never lands here: the deployment offers the card
-    // only when it configured a relying party.
-    passkeyReady.value = true;
+    passkeyUnknown.value = false;
   } catch (err) {
-    // A deployment without the configuration says so with one path —
-    // that hides the card instead of toasting a missing feature.
-    const message = String(err instanceof Error ? err.message : err);
-    if (!message.includes("Passkey.NotConfigured")) toastError(err);
+    // Only a config-less deployment's refusal means "there is no
+    // roster" — the list genuinely reads as empty there (the chest
+    // posture: the ceremony reports its own missing config inside the
+    // enrolment window). Every OTHER refusal renders the unknown state
+    // and nothing else: the card IS the persistent statement of the
+    // refusal, in every regime — a locked session is refused before
+    // the ceremony is consulted (`account.passkey.list` dispatches
+    // through `require_mailbox_unlocked` first) and its strip owns the
+    // unlock affordance; an unknown lock (the whoami read itself
+    // failed) has no strip, so toasting there would be the card's own
+    // sentence a second time; and telling any of them "No passkeys
+    // yet" would state something false about its credentials. The rows
+    // go too: a page renders only what THIS cycle proved — stale rows
+    // with no marker would pose old data as a fresh answer (R8).
+    if (err instanceof RpcError && err.path === "Passkey.NotConfigured") {
+      passkeys.value = [];
+      passkeyUnknown.value = false;
+      return;
+    }
+    passkeys.value = [];
+    passkeyUnknown.value = true;
+  } finally {
+    // The roster stops loading either way: rows, the explicit empty
+    // state, or the unknown state follow from the flags above.
+    passkeyLoaded.value = true;
   }
 }
 
@@ -313,7 +360,9 @@ async function enrollPasskey(): Promise<void> {
 }
 
 async function applyRename(entry: PasskeyEntry | null): Promise<void> {
-  if (!entry) return;
+  // A locked session owes the mailbox password before any way-in moves
+  // (the server refuses regardless; the guard keeps the posture honest).
+  if (!entry || !canChange.value) return;
   const name = passkeyNewName.value.trim();
   if (!name || name === entry.name) {
     passkeyRenaming.value = null;
@@ -334,7 +383,9 @@ async function applyRename(entry: PasskeyEntry | null): Promise<void> {
 
 async function dropPasskey(): Promise<void> {
   const entry = passkeyRemoving.value;
-  if (!entry) return;
+  // Same lock posture as applyRename: the server refuses a locked
+  // session's passkey mutations; the guard keeps the affordance honest.
+  if (!entry || !canChange.value) return;
   passkeyBusy.value = true;
   try {
     await deletePasskey(entry.id);
@@ -406,8 +457,8 @@ async function load(): Promise<void> {
   } finally {
     loading.value = false;
   }
-  // The passkey card's availability is its own answer; a deployment
-  // without the configuration hides the card rather than erroring here.
+  // The passkey roster is the account's own dynamic list; it answers
+  // independently of the policy fetch above.
   void loadPasskeys();
 }
 
@@ -548,7 +599,9 @@ onMounted(async () => {
           </HkListRow>
         </template>
         <template #empty>
-          <HkSkeletonList :count="1" />
+          <div class="ay-card-loading">
+            <HkSkeletonList :count="1" />
+          </div>
         </template>
       </HkCardList>
     </section>
@@ -597,11 +650,11 @@ onMounted(async () => {
             </template>
           </HkListRow>
 
-          <!-- Offered only where the deployment configured a relying
-               party: the row (and the roster below) disappear otherwise,
-               the posture the login page takes. -->
+          <!-- Always offered, like the TOTP row above it: the chest
+               posture — hiding the tile behind a capability or config
+               probe made users believe passkey was missing entirely.
+               The roster below carries the actual dynamic list. -->
           <HkListRow
-            v-if="passkeyReady && passkeyPlatformOk"
             :icon="Usb"
             icon-tone="muted"
             :title="t('account.passkeyTitle')"
@@ -621,20 +674,30 @@ onMounted(async () => {
           </HkListRow>
         </template>
         <template #empty>
-          <HkSkeletonList :count="3" />
+          <div class="ay-card-loading">
+            <HkSkeletonList :count="3" />
+          </div>
         </template>
       </HkCardList>
     </section>
 
     <!-- ── Passkeys: the roster ──────────────────────────────────────── -->
-    <section v-if="passkeyReady && passkeyPlatformOk" class="ay-section">
+    <section class="ay-section">
       <!-- No description here: the security card's passkey row already
            carries account.passkeyHint, and the two sat one above the
            other saying the same sentence. -->
       <HkSectionHeader level="h2" :title="t('account.passkeyRoster')" />
       <HkCardList>
-        <template v-for="entry in passkeys" :key="entry.id">
+        <!-- The roster's loading lane: the skeleton sits inside the
+             card's row inset — the card's rounded corners must never cut
+             through it. -->
+        <div v-if="!passkeyLoaded" class="ay-card-loading">
+          <HkSkeletonList :count="2" />
+        </div>
+        <template v-else>
           <HkListRow
+            v-for="entry in passkeys"
+            :key="entry.id"
             :icon="Usb"
             icon-tone="muted"
             :title="entry.name"
@@ -646,7 +709,7 @@ onMounted(async () => {
                   { key: 'rename', label: t('account.passkeyRename') },
                   { key: 'remove', label: t('account.passkeyRemove'), icon: Trash2, danger: true },
                 ]"
-                :disabled="passkeyBusy"
+                :disabled="!canChange || passkeyBusy"
                 @select="
                   (item: HkMenuItem) =>
                     item.key === 'rename' ? startRename(entry) : (passkeyRemoving = entry)
@@ -656,7 +719,35 @@ onMounted(async () => {
           </HkListRow>
         </template>
         <template #empty>
-          <HkSkeletonList :count="2" />
+          <!-- Settled-empty is an explicit state, never a skeleton: a
+               skeleton means loading, and this lane is the answer. An
+               UNKNOWN answer (a refused read — the locked session's
+               ordinary shape) is not "none yet": saying so would be a
+               false statement about the account's own credentials. -->
+          <!-- The unknown state names no button of its own: the locked
+               strip at the top of this page already carries the unlock
+               action, and this page may hold exactly ONE such call site
+               (loginRedirect.contract.test.ts pins the count). -->
+          <HkEmptyState
+            v-if="passkeyUnknown"
+            :title="t('account.passkeyUnknownTitle')"
+            :description="t('account.passkeyUnknownHint')"
+          />
+          <HkEmptyState
+            v-else
+            :title="t('account.passkeyEmptyTitle')"
+            :description="t('account.passkeyEmptyHint')"
+          >
+            <template #action>
+              <HkButton
+                size="sm"
+                :disabled="!canChange || passkeyBusy"
+                @click="openPasskeyEnroll()"
+              >
+                {{ t("account.passkeyAdd") }}
+              </HkButton>
+            </template>
+          </HkEmptyState>
         </template>
       </HkCardList>
     </section>
@@ -667,16 +758,21 @@ onMounted(async () => {
       :model-value="passkeyRenaming !== null"
       :title="t('account.passkeyRename')"
       width="28rem"
+      :closable="!passkeyBusy"
       @update:model-value="(v: boolean) => { if (!v) passkeyRenaming = null; }"
     >
       <div class="ay-dialog-form">
         <HkInput v-model="passkeyNewName" :label="t('account.passkeyName')" />
       </div>
-      <template #footerActions>
+      <template #footer>
         <HkButton variant="ghost" :disabled="passkeyBusy" @click="passkeyRenaming = null">
           {{ t("admin.cancel") }}
         </HkButton>
-        <HkButton :loading="passkeyBusy" @click="applyRename(renamingEntry)">
+        <HkButton
+          :loading="passkeyBusy"
+          :disabled="!canChange"
+          @click="applyRename(renamingEntry)"
+        >
           {{ t("admin.save") }}
         </HkButton>
       </template>
@@ -684,23 +780,36 @@ onMounted(async () => {
 
     <!-- The enrolment window: the label, then the browser ceremony — the
          header's "+" (the page's one create action) opens it. -->
-    <HkAdaptiveDialog v-model="passkeyEnrolling" :title="t('account.passkeyAdd')" width="28rem">
+    <HkAdaptiveDialog
+      v-model="passkeyEnrolling"
+      :title="t('account.passkeyAdd')"
+      width="28rem"
+      :closable="!passkeyBusy"
+    >
       <div class="ay-dialog-form">
         <HkInput
           v-model="passkeyAddName"
           :label="t('account.passkeyName')"
           :hint="t('account.passkeyNameHint')"
         />
+        <!-- The chest posture: the surface stays offered; a browser that
+             cannot run the ceremony gets its hint inside the form. -->
+        <HkAlert
+          v-if="!passkeyPlatformOk"
+          variant="warning"
+          size="sm"
+          :message="t('account.passkeyUnsupported')"
+        />
         <HkAlert v-if="passkeyError" variant="error" size="sm" :message="passkeyError" />
       </div>
-      <template #footerActions>
+      <template #footer>
         <HkButton variant="ghost" :disabled="passkeyBusy" @click="passkeyEnrolling = false">
           {{ t("admin.cancel") }}
         </HkButton>
         <HkButton
           variant="primary"
           :loading="passkeyBusy"
-          :disabled="!canChange"
+          :disabled="!canChange || !passkeyPlatformOk"
           @click="enrollPasskey"
         >
           {{ t("account.passkeyAdd") }}
@@ -763,8 +872,10 @@ onMounted(async () => {
           </HkListRow>
         </template>
         <template #empty>
-          <HkSkeletonList v-if="loading" :count="3" />
-          <p v-else class="muted">{{ t("account.linked.none") }}</p>
+          <div class="ay-card-loading">
+            <HkSkeletonList v-if="loading" :count="3" />
+            <p v-else class="muted">{{ t("account.linked.none") }}</p>
+          </div>
         </template>
       </HkCardList>
     </section>
@@ -794,7 +905,7 @@ onMounted(async () => {
           autocomplete="new-password"
         />
       </div>
-      <template #footerActions>
+      <template #footer>
         <HkButton variant="ghost" :disabled="passwordBusy" @click="passwordOpen = false">
           {{ t("admin.cancel") }}
         </HkButton>
@@ -823,7 +934,7 @@ onMounted(async () => {
         />
         <HkAlert v-if="totpError" variant="error" size="sm" :message="totpError" />
       </div>
-      <template #footerActions>
+      <template #footer>
         <HkButton variant="ghost" :disabled="totpBusy" @click="totpOpen = false">
           {{ t("admin.cancel") }}
         </HkButton>
@@ -849,7 +960,7 @@ onMounted(async () => {
           autocomplete="current-password"
         />
       </div>
-      <template #footerActions>
+      <template #footer>
         <HkButton variant="ghost" :disabled="totpBusy" @click="totpDisableOpen = false">
           {{ t("admin.cancel") }}
         </HkButton>
@@ -902,6 +1013,13 @@ onMounted(async () => {
    sections, with the page header's own breathing room below them. */
 .ay-account-band {
   margin-block-end: var(--space-16, 1rem);
+}
+
+/* An in-card loading lane (the skeletons): the card is unpadded by
+   contract, so the lane carries the rows' own inset — full-bleed bars
+   would be cut through by the card's rounded corners. */
+.ay-card-loading {
+  padding: var(--space-12, 0.75rem) var(--space-16, 1rem);
 }
 
 /* The locked-session strip: the alert spans the column, the unlock

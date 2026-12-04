@@ -6,6 +6,7 @@ import {
   HkAdaptiveDialog,
   HkButton,
   HkCardList,
+  HkEmptyState,
   HkInput,
   HkListRow,
   HkPageHeader,
@@ -48,6 +49,10 @@ const variants = reactive<AddressVariants>({
   outbound_plus: false,
 });
 const loading = ref(true);
+/** The load was REFUSED or failed: an unknown answer is not a fact, and
+ *  "no rules yet" would state the list's most security-relevant fact
+ *  (an empty deny list) about data the page never saw (R9). */
+const loadFailed = ref(false);
 const busy = ref(false);
 
 /** The two editable lists, in the reading order the page shows them. */
@@ -91,7 +96,21 @@ async function load(): Promise<void> {
     for (const key of Object.keys(variants) as (keyof AddressVariants)[]) {
       variants[key] = result.variants?.[key] === true;
     }
+    loadFailed.value = false;
   } catch (e) {
+    // An unknown answer renders as unknown (the failure state), never
+    // as the settled-empty copy — and never as stale rows posing as a
+    // fresh answer: the roster clears its rows on every non-success
+    // (R8) and this page does the same (R17). Otherwise a failed
+    // reload keeps the old deny list on screen, unlabelled — the
+    // deployment's most security-relevant fact, stated without having
+    // seen it.
+    loadFailed.value = true;
+    rules.allowlist = [];
+    rules.denylist = [];
+    for (const key of Object.keys(variants) as (keyof AddressVariants)[]) {
+      variants[key] = false;
+    }
     toastError(e);
   } finally {
     loading.value = false;
@@ -196,7 +215,18 @@ async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<v
           </HkListRow>
         </template>
         <template #empty>
-          <HkSkeletonList :count="2" />
+          <div class="ay-card-loading">
+            <HkSkeletonList v-if="loading" :count="2" />
+            <!-- An unknown answer is not a fact: the failure state says
+                 so instead of "no rules" (a false statement about the
+                 deployment's deny list — R9). -->
+            <HkEmptyState
+              v-else-if="loadFailed"
+              :title="t('net.lists.loadFailedTitle')"
+              :description="t('net.lists.loadFailedHint')"
+            />
+            <p v-else class="muted">{{ t("net.lists.empty") }}</p>
+          </div>
         </template>
       </HkCardList>
     </section>
@@ -208,7 +238,7 @@ async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<v
         :description="t('net.lists.variantsHint')"
       />
       <HkCardList>
-        <template v-if="!loading">
+        <template v-if="!loading && !loadFailed">
           <HkListRow
             v-for="row in SWITCHES"
             :key="row.key"
@@ -226,7 +256,17 @@ async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<v
           </HkListRow>
         </template>
         <template #empty>
-          <HkSkeletonList :count="SWITCHES.length" />
+          <div class="ay-card-loading">
+            <HkSkeletonList v-if="loading" :count="SWITCHES.length" />
+            <!-- A refused read leaves the switch positions unknown:
+                 rendering them as facts would be the same lie the rules
+                 list's emptiness would be (R17). -->
+            <HkEmptyState
+              v-else-if="loadFailed"
+              :title="t('net.lists.loadFailedTitle')"
+              :description="t('net.lists.loadFailedHint')"
+            />
+          </div>
         </template>
       </HkCardList>
     </section>
@@ -254,7 +294,7 @@ async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<v
         />
         <p class="muted ay-dialog-note">{{ t("net.lists.ruleHint") }}</p>
       </div>
-      <template #footerActions>
+      <template #footer>
         <HkButton
           variant="primary"
           :loading="busy"
@@ -269,6 +309,13 @@ async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<v
 </template>
 
 <style scoped>
+/* An in-card loading lane (the skeletons): the card is unpadded by
+   contract, so the lane carries the rows' own inset — full-bleed bars
+   would be cut through by the card's rounded corners. */
+.ay-card-loading {
+  padding: var(--space-12, 0.75rem) var(--space-16, 1rem);
+}
+
 /* The secondary window's field stack: one column, the note under the
    input, mirroring the family's dialog forms. */
 .ay-dialog-form {

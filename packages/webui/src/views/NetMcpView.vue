@@ -135,7 +135,9 @@ async function confirmRotate(): Promise<void> {
           </HkListRow>
         </template>
         <template #empty>
-          <HkSkeletonList :count="CATALOG.length" />
+          <div class="ay-card-loading">
+            <HkSkeletonList :count="CATALOG.length" />
+          </div>
         </template>
       </HkCardList>
     </section>
@@ -160,7 +162,7 @@ async function confirmRotate(): Promise<void> {
         <p class="muted">{{ t("net.mcp.tokenOnce") }}</p>
         <HkCopyBadge :value="minted ?? undefined">{{ t("net.mcp.copy") }}</HkCopyBadge>
       </div>
-      <template #footerActions>
+      <template #footer>
         <HkButton variant="primary" @click="mintedOpen = false">
           {{ t("admin.cancel") }}
         </HkButton>
@@ -170,6 +172,12 @@ async function confirmRotate(): Promise<void> {
 </template>
 
 <style scoped>
+/* An in-card loading lane (the skeleton): the card is unpadded by
+   contract, so the lane carries the rows' own inset — full-bleed bars
+   would be cut through by the card's rounded corners. */
+.ay-card-loading {
+  padding: var(--space-12, 0.75rem) var(--space-16, 1rem);
+}
 
 /* One box that wraps a long token inside itself — an inline box would be
    sliced into a fragment per line on a narrow screen. */
