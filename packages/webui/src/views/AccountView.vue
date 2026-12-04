@@ -323,7 +323,11 @@ async function loadPasskeys(): Promise<void> {
     }
     passkeys.value = [];
     passkeyUnknown.value = true;
-    toastError(err);
+    // A locked session's refusal is already stated by the locked strip
+    // at the top of this page — the unlock affordance lives there, so
+    // toasting the same fact a third time (unknown card + toast +
+    // strip) is noise, not honesty (R15 persona c).
+    if (locked.value !== true) toastError(err);
   } finally {
     // The roster stops loading either way: rows, the explicit empty
     // state, or the unknown state follow from the flags above.

@@ -44,6 +44,11 @@ describe("the passkey card is always offered", () => {
     const block = source.slice(createAt, createAt + 260);
     expect(block).toContain('label: () => t("account.passkeyAdd")');
     expect(block).not.toContain("visible:");
+    // The lock gate rides the disabled expression at its own site
+    // (R15: the fifth lock site, severally unpinned until now).
+    // MUT:passkey-create-lock-gate — dropping the canChange term
+    // reddens this.
+    expect(block).toContain("disabled: () => !canChange.value || passkeyBusy.value");
   });
 
   it("the browser capability surfaces inside the enrolment window", () => {
@@ -222,6 +227,12 @@ describe("the roster's states", () => {
     const tail = catchBody.slice(catchBody.indexOf("return;", notConfiguredAt));
     expect(tail).toContain("passkeys.value = [];");
     expect(tail).toContain("passkeyUnknown.value = true;");
+    // The locked session's refusal is stated by the strip above; the
+    // toast is suppressed there (R15 persona c) — the gate is part of
+    // the fix.
+    // MUT:passkey-locked-refusal-no-toast — dropping the gate reddens
+    // this.
+    expect(tail).toContain("if (locked.value !== true) toastError(err);");
     // The settle latch is the hinge between "loading" and "answered":
     // without this pin, dropping the finally's write reintroduces the
     // skeleton-forever defect silently (R12).
