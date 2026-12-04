@@ -81,6 +81,12 @@ describe("the verify card announces the server's factor set", () => {
     // The toast must carry the i18n KEY, not a literal (R7-B W19: a
     // literal copy survived the toast-pin deletion).
     expect(exitBlock).toContain('t("login.unlock.passkeyOnly")');
+    // MUT:unlock-terminal-strip — R8-B W4: deleting the query strip left
+    // every suite green, and a reload/Back would re-arm unlock mode
+    // against a lock the server no longer holds. The strip statement is
+    // pinned inside the exit block.
+    expect(exitBlock).toContain("unlock: undefined");
+    expect(exitBlock).toContain("router");
     // The R5 livelock shapes — a restored `onVerifyBack();` or a
     // close-then-reopen `verifyOpen.value = true;` inside the exit —
     // redden this: neither statement can appear in the block.
@@ -162,6 +168,10 @@ describe("the verify card announces the server's factor set", () => {
     // (R7-A: injecting it here survived every other assertion); the
     // login arm has no unlock context to clear.
     expect(loginExit).not.toContain("unlockAddress.value = null;");
+    // The close-then-reopen shape is refused in BOTH arms (R8-B W2: the
+    // login branch survived while only the unlock branch carried the
+    // negative assertion).
+    expect(loginExit).not.toContain("verifyOpen.value = true;");
     expect(source).not.toContain('announced.length ? announced : ["totp"]');
   });
 
