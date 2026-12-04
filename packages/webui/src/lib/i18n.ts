@@ -320,6 +320,7 @@ const en: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "Unlock your mailbox",
+  "login.unlock.passkeyOnly": "This account's second factor is a passkey, which this browser cannot prove. Sign in from a device that can.",
   "login.unlock.subtitle": "{name}: enter your mailbox password once to read your mail.",
   "err.claimInvalid": "This sign-in has expired or was already used. Start again.",
   "claim.title": "Finish setting up your mailbox",
@@ -667,6 +668,7 @@ const zhHans: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "解锁邮箱",
+  "login.unlock.passkeyOnly": "此账户的第二因素是通行密钥，此浏览器无法证明。请换一台支持的设备登录。",
   "login.unlock.subtitle": "{name}：输入一次邮箱密码即可读取邮件。",
   "err.claimInvalid": "此次登录已过期或已被使用，请重新开始。",
   "claim.title": "完成邮箱设置",
@@ -1014,6 +1016,7 @@ const zhHant: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "解鎖信箱",
+  "login.unlock.passkeyOnly": "此帳戶的第二因素是通行金鑰，此瀏覽器無法證明。請換一台支援的裝置登入。",
   "login.unlock.subtitle": "{name}：輸入一次信箱密碼即可讀取郵件。",
   "err.claimInvalid": "此次登入已過期或已被使用，請重新開始。",
   "claim.title": "完成信箱設定",
@@ -1361,6 +1364,7 @@ const ja: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "メールボックスのロックを解除",
+  "login.unlock.passkeyOnly": "このアカウントの第二要素はパスキーで、このブラウザでは証明できません。対応したデバイスからサインインしてください。",
   "login.unlock.subtitle": "{name}：メールボックスのパスワードを一度入力するとメールを読めます。",
   "err.handoffInvalid": "サインインを完了できませんでした。最初からやり直してください。",
   "err.claimInvalid": "このサインインは期限切れか、すでに使用されています。最初からやり直してください。",
@@ -1708,6 +1712,7 @@ const ko: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "메일함 잠금 해제",
+  "login.unlock.passkeyOnly": "이 계정의 두 번째 요소는 패스키로, 이 브라우저에서는 증명할 수 없습니다. 지원되는 기기에서 로그인하세요.",
   "login.unlock.subtitle": "{name}: 메일함 비밀번호를 한 번 입력하면 메일을 읽을 수 있습니다.",
   "err.handoffInvalid": "로그인을 완료할 수 없습니다. 다시 시작하세요.",
   "err.claimInvalid": "이 로그인은 만료되었거나 이미 사용되었습니다. 다시 시작하세요.",
@@ -2055,6 +2060,7 @@ const de: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "Postfach entsperren",
+  "login.unlock.passkeyOnly": "Der zweite Faktor dieses Kontos ist ein Passkey, den dieser Browser nicht nachweisen kann. Melden Sie sich von einem unterstützten Gerät an.",
   "login.unlock.subtitle": "{name}: Gib einmal das Postfach-Passwort ein, um deine Mails zu lesen.",
   "err.handoffInvalid": "Die Anmeldung konnte nicht abgeschlossen werden. Beginne von vorn.",
   "err.claimInvalid": "Diese Anmeldung ist abgelaufen oder wurde bereits verwendet. Beginne von vorn.",
@@ -2402,6 +2408,7 @@ const fr: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "Déverrouiller votre boîte",
+  "login.unlock.passkeyOnly": "Le second facteur de ce compte est une clé d'accès, que ce navigateur ne peut pas prouver. Connectez-vous depuis un appareil compatible.",
   "login.unlock.subtitle": "{name} : saisissez une fois le mot de passe de votre boîte pour lire vos messages.",
   "err.handoffInvalid": "La connexion n'a pas pu être terminée. Recommencez.",
   "err.claimInvalid": "Cette connexion a expiré ou a déjà été utilisée. Recommencez.",
@@ -2749,6 +2756,7 @@ const es: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "Desbloquear tu buzón",
+  "login.unlock.passkeyOnly": "El segundo factor de esta cuenta es una clave de acceso, que este navegador no puede demostrar. Inicia sesión desde un dispositivo compatible.",
   "login.unlock.subtitle": "{name}: introduce una vez la contraseña del buzón para leer tu correo.",
   "err.handoffInvalid": "No se pudo completar el inicio de sesión. Vuelve a empezar.",
   "err.claimInvalid": "Este inicio de sesión ha caducado o ya se usó. Vuelve a empezar.",
@@ -3096,6 +3104,7 @@ const ru: Table = {
   // The family IdP's brand name: the same in every locale, never translated.
   "login.provider.celestia": "Celestia ID",
   "login.unlock.title": "Разблокировать ящик",
+  "login.unlock.passkeyOnly": "Второй фактор этой учётной записи — пассключ, этот браузер не может его подтвердить. Войдите с поддерживаемого устройства.",
   "login.unlock.subtitle": "{name}: один раз введите пароль ящика, чтобы читать почту.",
   "err.handoffInvalid": "Не удалось завершить вход. Начните заново.",
   "err.claimInvalid": "Этот вход истёк или уже был использован. Начните заново.",
@@ -3866,7 +3875,7 @@ const pt: Table = {
   "login.recover.unconfigured": "A configuração fica em Administração · Domínios.",
 };
 
-const TABLES: Record<Locale, Table> = {
+export const TABLES: Record<Locale, Table> = {
   en,
   "zh-Hans": zhHans,
   "zh-Hant": zhHant,

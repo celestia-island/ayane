@@ -22,7 +22,8 @@ import {
 import { locale, t } from "../lib/i18n";
 import { signInFailureLine } from "../lib/signInRecovery";
 import { ensureLoginPolicy, loginPolicy } from "../lib/loginPolicy";
-import { toastError, toastSuccess } from "../lib/toast";
+import { PasskeyCancelled, passkeySupported, startPasskeyLogin } from "../utils/passkey";
+import { toastError, toastSuccess, toastWarning } from "../lib/toast";
 
 import { RpcError, rpc, setSessionToken } from "../lib/rpc";
 import logoUrl from "../res/ayane.webp";
@@ -86,8 +87,9 @@ const pendingGens = new Set<string>();
 const pending = computed(() => pendingGens.size > 0);
 /**
  * The factors the verify card announces. `password` is the default stage;
- * when a login answer comes back `totp_required`, the card switches to the
- * authenticator's six digits — the family's factor shape (`HkLoginFlow`
+ * when a login answer comes back `totp_required` (the legacy key that now
+ * means "a second factor is required"), the card switches to the server's
+ * announced set — the family's factor shape (`HkLoginFlow`
  * renders the code box from the announced factors alone).
  */
 const verifyFactors = ref<HkMfaFactor[]>(["password"]);
@@ -98,9 +100,6 @@ const verifyFactors = ref<HkMfaFactor[]>(["password"]);
  * is never persisted and never leaves this component.
  */
 let stagePassword = "";
-/** Whether the current verify stage is the TOTP one (the password has
- *  already been proven once and the card is collecting the code). */
-let totpStage = false;
 /**
  * The sign-in attempt's generation. Every entry into the verify flow (a
  * new account submitted, a back navigation, a reset) bumps it; an answer
@@ -442,11 +441,12 @@ function onAccountSubmit(_channel: string, username: string): void {
 }
 
 /**
- * Stage two: the password, then — when the account carries a TOTP factor
- * — the authenticator's six digits on the same card. The password stage's
+ * Stage two: the password, then the account's second factor on the same
+ * card — the six digits when a TOTP secret is enrolled, the passkey
+ * ceremony when the account holds a credential. The password stage's
  * proof is replayed with the code (`session.login` takes both in one
- * call); a `totp_required` answer swaps the card's announced factor to
- * `totp` and keeps the stage open, never minting a session early.
+ * call); a `totp_required` answer swaps the card onto the server's
+ * announced set and keeps the stage open, never minting a session early.
  *
  * Generation discipline: the call registers itself in `pendingGens`, and
  * an answer whose attempt was abandoned is dropped BEFORE any effect —
@@ -457,9 +457,40 @@ function onAccountSubmit(_channel: string, username: string): void {
  * resets the card.
  */
 async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
-  if (kind !== "password" && kind !== "totp") return;
+  if (kind !== "password" && kind !== "totp" && kind !== "passkey") return;
   const generation = `verify:${attemptGeneration}`;
   const stale = () => generation !== `verify:${attemptGeneration}`;
+  // MUT:passkey-factor-ceremony — a `passkey` proof is the browser
+  // ceremony against the announced account, never a typed string: the
+  // address-scoped assertion mints the session itself (the password
+  // stage already proved, the ceremony the second factor). The unlock
+  // path (a locked provider session) takes the TOTP code only.
+  if (kind === "passkey") {
+    if (!passkeySupported()) return;
+    // MUT:passkey-unlock-route — a LOCKED provider session on a
+    // passkey-holding account has no typed proof (the server refuses any
+    // code: MUT:unlock-passkey-only-refuses), so the ceremony is its real
+    // way forward: it proves the credential and mints an UNLOCKED session
+    // of its own. Refusing here (the first cut) stranded the visitor on a
+    // dead card.
+    const target = unlockAddress.value || account.value;
+    pendingGens.add(generation);
+    try {
+      const result = await startPasskeyLogin(target);
+      if (stale()) return;
+      setSessionToken(result.token);
+      remember(result.address, result.display_name ?? result.address);
+      verifyOpen.value = false;
+      await router.push(landingPath()).catch(() => {});
+    } catch (e) {
+      if (stale()) return;
+      // The browser's own cancel is silence, not a refusal.
+      if (!(e instanceof PasskeyCancelled)) toastError(e);
+    } finally {
+      pendingGens.delete(generation);
+    }
+    return;
+  }
   pendingGens.add(generation);
   let landed: { token: string; address: string; display_name: string } | "unlocked" | null = null;
   let landAt: string | null = null;
@@ -467,28 +498,85 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
     if (kind === "password") stagePassword = proof;
     const totpCode = kind === "totp" ? proof : undefined;
     if (unlockAddress.value !== null) {
-      const result = await rpc.call<{ totp_required?: boolean }>("session.unlockMailbox", {
+      const result = await rpc.call<{ totp_required?: boolean; factors?: string[] }>("session.unlockMailbox", {
         password: stagePassword,
         totp_code: totpCode,
       });
       if (stale()) return;
       if (result.totp_required) {
-        totpStage = true;
-        verifyFactors.value = ["totp"];
+        // The typed-code proof below runs only when a TOTP secret exists;
+        // a passkey rides the ceremony, which mints an unlocked session of
+        // its own. When the announced set is empty after the capability
+        // filter, the card closes for good (see the MUT:unlock-terminal-exit
+        // arm) — no box that no code can ever satisfy.
+        const announced = (result.factors ?? ["totp"]).filter(
+          (f): f is "totp" | "passkey" =>
+            f === "totp" || (f === "passkey" && passkeySupported()),
+        );
+        if (announced.length === 0) {
+          // MUT:unlock-terminal-exit — nothing is provable in this browser
+          // (a passkey-only account without WebAuthn): close the card for
+          // good. Calling `onVerifyBack()` here would RE-OPEN it (its
+          // unlock guard re-sets verifyOpen while the factors reset to
+          // ["password"]), and the password can never succeed for this
+          // account — a toast→password→toast livelock (round-5 finding).
+          // Clear the unlock context too: with it set, the account card's
+          // resubmit would route straight back into this doomed card
+          // (round-6 finding: a 3-click livelock). Without it the
+          // resubmit runs the standard login ladder, which refuses again
+          // with the same explanation — user-driven, never automatic.
+          unlockAddress.value = null;
+          attemptGeneration += 1;
+          resetTotpStage();
+          verifyOpen.value = false;
+          toastWarning(t("login.unlock.passkeyOnly"));
+          // MUT:unlock-terminal-strip — strip the `unlock` query too: the
+          // flag re-arms unlock mode from localStorage on every reload or
+          // Back (onMounted reads it whenever the query is present), which
+          // would replay this card against a lock the server no longer
+          // holds — the correct password refused as wrong, forever.
+          router
+            .replace({ query: { ...route.query, unlock: undefined } })
+            .catch(() => {});
+          return;
+        }
+        verifyFactors.value = announced;
         return;
       }
       resetTotpStage();
       landed = "unlocked";
       landAt = landingPath(providerReturnTo.value);
     } else {
-      const result = await rpc.call<{ totp_required?: boolean; token: string; address: string; display_name: string }>(
-        "session.login",
-        { address: account.value, password: stagePassword, totp_code: totpCode },
-      );
+      const result = await rpc.call<{
+        totp_required?: boolean;
+        factors?: string[];
+        token: string;
+        address: string;
+        display_name: string;
+      }>("session.login", {
+        address: account.value,
+        password: stagePassword,
+        totp_code: totpCode,
+      });
       if (stale()) return;
       if (result.totp_required) {
-        totpStage = true;
-        verifyFactors.value = ["totp"];
+        // MUT:announced-factors — the card announces what the SERVER
+        // announced: `passkey` rides beside `totp` when the account holds
+        // a credential, and only where the platform can run the ceremony.
+        const announced = (result.factors ?? ["totp"]).filter(
+          (f): f is "totp" | "passkey" => f === "totp" || (f === "passkey" && passkeySupported()),
+        );
+        if (announced.length === 0) {
+          // The server announced factors but this browser can prove none
+          // (a passkey-only account on a platform without WebAuthn): the
+          // old `["totp"]` fallback drew a box whose every code the server
+          // refuses — an endless loop. Say so instead.
+          // MUT:no-doomed-box — hardcoding the fallback back reddens this.
+          toastWarning(t("login.unlock.passkeyOnly"));
+          onVerifyBack();
+          return;
+        }
+        verifyFactors.value = announced;
         return;
       }
       resetTotpStage();
@@ -520,7 +608,6 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
 /** The two-stage bookkeeping resets when the flow leaves the verify
  *  stage: the held password dies with it. */
 function resetTotpStage(): void {
-  totpStage = false;
   stagePassword = "";
   verifyFactors.value = ["password"];
 }
@@ -625,7 +712,7 @@ function onHandoffBack(): void {
       :verify-factors="verifyFactors"
       :verify-account-name="account"
       :verify-loading="pending"
-      :verify-show-factor-picker="false"
+      :verify-show-factor-picker="verifyFactors.length > 1"
       :verify-title="unlockAddress !== null ? t('login.unlock.title') : undefined"
       :verify-subtitle="unlockAddress !== null ? t('login.unlock.subtitle', { name: account }) : undefined"
       :logo-src="logoUrl"

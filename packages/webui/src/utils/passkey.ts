@@ -149,13 +149,13 @@ export async function deletePasskey(id: string): Promise<void> {
  *  authenticator's own picker chooses (discoverable credentials). */
 export async function startPasskeyLogin(
   address?: string,
-): Promise<{ token: string; address: string }> {
+): Promise<{ token: string; address: string; display_name?: string }> {
   const options = await rpc.call<AssertionOptionsResponse>("session.passkeyBegin", {
     address: address || undefined,
     token: null,
   });
   const assertion = await getAssertion(options);
-  return rpc.call<{ token: string; address: string }>("session.passkeyLogin", {
+  return rpc.call<{ token: string; address: string; display_name?: string }>("session.passkeyLogin", {
     id: assertion.id,
     authenticator_data_b64: assertion.authenticator_data_b64,
     client_data_json_b64: assertion.client_data_json_b64,

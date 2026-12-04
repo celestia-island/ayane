@@ -863,13 +863,15 @@ fn unlock_mailbox(
                 "this session owes no mailbox password",
             ));
         }
-        // The password stage passed but the account carries a TOTP factor:
-        // the same challenge shape `session.login` answers with, so the
-        // panel's verify card switches to the six digits either way.
-        Err(LoginError::TotpRequired) => {
+        // The password stage passed but the account carries a second
+        // factor: the same challenge shape `session.login` answers with.
+        // `unlock_mailbox` itself proves a typed code only; the card may
+        // route a `passkey` in the set through the ceremony, which mints
+        // an unlocked session of its own (see LoginView's passkey arm).
+        Err(LoginError::FactorRequired { factors }) => {
             return Ok(json!({
                 "totp_required": true,
-                "factors": ["totp"],
+                "factors": factors,
             }));
         }
         Err(LoginError::TotpInvalid) => {
@@ -989,12 +991,18 @@ fn login(
                 "admin": session.admin,
             }))
         }
-        // The password stage passed but the account carries a TOTP factor:
-        // no token leaves, and the panel asks for the authenticator's six
-        // digits (the family factor shape the verify card switches on).
-        Err(LoginError::TotpRequired) => Ok(json!({
+        // The password stage passed but the account carries a second
+        // factor: no token leaves, and the panel asks for one of the
+        // account's ANNOUNCED factors (the family factor shape the verify
+        // card switches on). `passkey` in the set means the panel may run
+        // the address-scoped ceremony — the proof of a credential the
+        // account already holds, never an opening lane on the login page.
+        // The set travels verbatim; its contents are pinned in
+        // `announced_factors` (session.rs) and on the wire by
+        // `a_passkey_holding_account_announces_passkey_on_the_wire`.
+        Err(LoginError::FactorRequired { factors }) => Ok(json!({
             "totp_required": true,
-            "factors": ["totp"],
+            "factors": factors,
         })),
         // The password verified; only the code was wrong. Same prose as a
         // credentials failure (the message must not confirm the password),
