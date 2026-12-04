@@ -26,7 +26,9 @@ describe("the verify card announces the server's factor set", () => {
     // widening it to admit `sms` — which onVerify silently drops —
     // survived every other assertion).
     expect(body).toContain('(f): f is "totp" | "passkey" =>');
-    expect(body).toContain('f === "passkey" && passkeySupported()');
+    // The EXACT condition — R12-B W-t: inserting `f === "sms" ||` kept
+    // every substring assertion green; only the whole condition matches.
+    expect(body).toContain('(f): f is "totp" | "passkey" => f === "totp" || (f === "passkey" && passkeySupported())');
     // The hardcoded shape must be gone from the login arm.
     expect(body).not.toContain('verifyFactors.value = ["totp"];\n        return;');
   });
