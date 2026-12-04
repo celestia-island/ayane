@@ -474,8 +474,6 @@ impl SessionStore {
             .accounts
             .iter()
             .find(|account| account.address == session.address);
-        let factors = announced_factors(account);
-        //
         // MUT:unlock-passkey-only-refuses — the hole three parallel
         // reviewers found: the gate demanded a code for ANY non-empty
         // factor set but verified it only when a TOTP secret existed, so a
@@ -1158,6 +1156,33 @@ mod tests {
             matches!(err, LoginError::FactorRequired { ref factors } if factors.as_slice() == ["passkey"]),
             "{err:?}"
         );
+    }
+
+    #[test]
+    fn a_wrong_code_never_clears_a_totp_accounts_lock() {
+        // MUT:unlock-totp-arm — R3-B's M3: turning the arm's `?` into
+        // `let _ =` survived every suite, because no test ever called
+        // unlock_mailbox with a TOTP-enrolled account. The lock is what
+        // this asserts: a wrong code refuses AND the session still owes
+        // the mailbox password.
+        let secret = totp::generate_secret().expect("entropy");
+        let store = store_with_totp("test@example.test", "correct-horse-battery", &secret);
+        let sessions = SessionStore::new();
+        let address = Address::parse("test@example.test").expect("addr");
+        let (token, session) = sessions
+            .mint_provider(address, "Test".to_owned(), false, None, false)
+            .expect("a locked provider session");
+        assert!(session.needs_mailbox_password, "the fixture starts locked");
+        let err = sessions
+            .unlock_mailbox(&store, &token, "correct-horse-battery", Some("000000"))
+            .expect_err("a wrong code must not clear the lock");
+        assert!(matches!(err, LoginError::TotpInvalid), "{err:?}");
+        // The right code does clear it — the arm is a gate, not a wall.
+        let code = code_one_step_ahead(&secret);
+        let unlocked = sessions
+            .unlock_mailbox(&store, &token, "correct-horse-battery", Some(&code))
+            .expect("the right code unlocks");
+        assert!(!unlocked.needs_mailbox_password);
     }
 
     #[test]

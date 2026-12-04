@@ -281,6 +281,54 @@ async fn a_passkey_only_account_is_not_bypassed_with_a_code_on_the_wire() {
 }
 
 #[tokio::test]
+async fn the_unlock_wire_refuses_a_passkey_only_account() {
+    // MUT:unlock-wire — the unlock handler's FactorRequired mapping was the
+    // exact surface the S0 lived on and had ZERO wire coverage: both other
+    // wire tests drive `session.login` only. A locked provider session on a
+    // passkey-only account must be told which factor to use, and a stuffed
+    // code must not clear it.
+    let (surface, _) = surface_with("unlock-wire", account_with_passkey(), false).await;
+    // A locked provider session, minted the way a hand-off would.
+    let locked = surface
+        .sessions
+        .mint_provider(
+            ayane_proto::Address::parse("test@example.test").expect("addr"),
+            "Test".to_owned(),
+            false,
+            None,
+            false,
+        )
+        .expect("a locked provider session");
+    let token = locked.0;
+    let reply = call(
+        &surface,
+        rpc_request(
+            "session.unlockMailbox",
+            json!({ "token": token, "password": PASSWORD }),
+            json!(9),
+        ),
+    )
+    .await;
+    assert!(reply.get("error").is_none(), "{reply}");
+    assert_eq!(reply["result"]["totp_required"], json!(true), "{reply}");
+    assert_eq!(reply["result"]["factors"], json!(["passkey"]), "{reply}");
+
+    // And the stuffed code does not unlock it.
+    let reply = call(
+        &surface,
+        rpc_request(
+            "session.unlockMailbox",
+            json!({ "token": token, "password": PASSWORD, "totp_code": "000000" }),
+            json!(10),
+        ),
+    )
+    .await;
+    assert!(reply.get("error").is_none(), "{reply}");
+    assert_eq!(reply["result"]["totp_required"], json!(true), "{reply}");
+    assert_eq!(reply["result"]["factors"], json!(["passkey"]), "{reply}");
+}
+
+#[tokio::test]
 async fn wrong_password_is_a_path_error() {
     let (surface, _) = surface("badpw").await;
     let reply = call(

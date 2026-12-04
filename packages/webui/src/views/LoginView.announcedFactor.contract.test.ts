@@ -28,31 +28,49 @@ describe("the verify card announces the server's factor set", () => {
     expect(source).toContain('kind !== "passkey") return;');
     const at = source.indexOf('if (kind === "passkey") {');
     expect(at).toBeGreaterThan(0);
-    const body = source.slice(at, at + 600);
-    expect(body).toContain("startPasskeyLogin(account.value)");
+    const body = source.slice(at, at + 1400);
+    expect(body).toContain("startPasskeyLogin(target)");
     // A locked provider session never runs it: unlock is the TOTP card's job.
-    expect(body).toContain("unlockAddress.value !== null");
+    expect(body).toContain("passkeySupported()");
     // The browser's own cancel is silence.
     expect(body).toContain("instanceof PasskeyCancelled");
   });
 
-  it("the unlock card refuses honestly for a passkey-only account", () => {
-    // MUT:unlock-passkey-only-honest — hardcoding `["totp"]` back on the
-    // unlock arm reddens this (the server refuses any code for a
-    // passkey-only account; a six-digit box would never be accepted).
+  it("the unlock card offers the ceremony instead of stranding the session", () => {
+    // MUT:unlock-passkey-only-honest / MUT:passkey-unlock-route — the
+    // server refuses any typed code for a passkey-only account, so the
+    // card must announce the ceremony rather than a box that never works;
+    // and it must NOT close itself (closing strands the locked session:
+    // onVerify is only enterable at step="verify").
     const at = source.indexOf('"session.unlockMailbox"');
     expect(at).toBeGreaterThan(0);
-    const body = source.slice(at, at + 1200);
-    expect(body).toContain('(result.factors ?? []).includes("totp")');
-    expect(body).toContain('t("login.unlock.passkeyOnly")');
-    expect(body).not.toContain('verifyFactors.value = ["totp"];\n        return;');
+    const body = source.slice(at, at + 2200);
+    expect(body).toContain('(result.factors ?? ["totp"]).filter(');
+    expect(body).toContain('f === "passkey" && passkeySupported()');
+    expect(body).toContain("verifyFactors.value = announced;");
+    // The safe exit runs only when NOTHING is provable.
+    expect(body).toContain("if (announced.length === 0)");
+    expect(body).toContain("onVerifyBack()");
+    // The unmapped form: closing the card unconditionally.
+    expect(body).not.toContain("verifyOpen.value = false;\n          toastWarning");
+  });
+
+  it("the ceremony serves a locked session as its way forward", () => {
+    const at = source.indexOf('if (kind === "passkey") {');
+    expect(at).toBeGreaterThan(0);
+    const body = source.slice(at, at + 700);
+    // The address is the UNLOCKING one when a lock is in play.
+    expect(body).toContain("unlockAddress.value ?? account.value");
+    expect(body).toContain("startPasskeyLogin(target)");
+    // The first-cut guard that stranded the visitor must be gone.
+    expect(body).not.toContain('if (unlockAddress.value !== null || !passkeySupported()) return;');
   });
 
   it("a late-landing ceremony cannot mint for an abandoned attempt", () => {
     // MUT:stale-guard — the generation guard sits between the await and
     // the mint (R32 M7: deleting it survived every test because nothing
     // mounts the view; this pins its ORDER in the arm).
-    const at = source.indexOf('const result = await startPasskeyLogin(account.value);');
+    const at = source.indexOf('const result = await startPasskeyLogin(target);');
     expect(at).toBeGreaterThan(0);
     const after = source.slice(at, at + 400);
     const guardAt = after.indexOf("if (stale()) return;");

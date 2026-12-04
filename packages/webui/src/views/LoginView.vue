@@ -455,10 +455,17 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
   // stage already proved, the ceremony the second factor). The unlock
   // path (a locked provider session) takes the TOTP code only.
   if (kind === "passkey") {
-    if (unlockAddress.value !== null || !passkeySupported()) return;
+    if (!passkeySupported()) return;
+    // MUT:passkey-unlock-route — a LOCKED provider session on a
+    // passkey-holding account has no typed proof (the server refuses any
+    // code: MUT:unlock-passkey-only-refuses), so the ceremony is its real
+    // way forward: it proves the credential and mints an UNLOCKED session
+    // of its own. Refusing here (the first cut) stranded the visitor on a
+    // dead card.
+    const target = unlockAddress.value ?? account.value;
     pendingGens.add(generation);
     try {
-      const result = await startPasskeyLogin(account.value);
+      const result = await startPasskeyLogin(target);
       if (stale()) return;
       setSessionToken(result.token);
       remember(result.address, result.display_name ?? result.address);
@@ -494,13 +501,24 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
         // drawing a six-digit box that would never be accepted.
         // MUT:unlock-passkey-only-honest — hardcoding `["totp"]` back
         // reddens the contract test.
-        if ((result.factors ?? []).includes("totp")) {
-          verifyFactors.value = ["totp"];
-        } else {
-          resetTotpStage();
-          verifyOpen.value = false;
+        // The card stays open and announces what can actually be proven
+        // here: the six digits when a TOTP secret exists, the ceremony when
+        // the account holds a passkey. Closing it (the first cut) stranded
+        // the locked session — `onVerify` is only enterable at
+        // `step="verify"`, and the account step's resubmit resets the set
+        // to `["password"]`, so the visitor looped forever.
+        const announced = (result.factors ?? ["totp"]).filter(
+          (f): f is "totp" | "passkey" =>
+            f === "totp" || (f === "passkey" && passkeySupported()),
+        );
+        if (announced.length === 0) {
+          // Neither provable on this card (a passkey the platform cannot
+          // run): say so and leave via the safe exit rather than a dead box.
           toastWarning(t("login.unlock.passkeyOnly"));
+          onVerifyBack();
+          return;
         }
+        verifyFactors.value = announced;
         return;
       }
       resetTotpStage();
