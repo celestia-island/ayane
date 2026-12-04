@@ -139,6 +139,33 @@ describe("the passkey card is always offered", () => {
     expect(openBody).toContain("if (passkeyBusy.value) return;");
   });
 
+  it("every way-in action on the page carries the lock gate (R28 finding)", () => {
+    // MUT:passkey-page-lock-inventory — dropping ANY of the six
+    // exact-gate template sites or either provider-op guard reddens
+    // this. The linked card's unlink ⋯ was the R4 defect species, live
+    // for a locked session (R28's rendered probe: unlink enabled while
+    // password/TOTP/manage/roster were disabled).
+    expect(source.match(/:disabled="!canChange"/g)?.length).toBe(6);
+    // The linked rows' unlink gate: anchored on its own select handler.
+    const unlinkAt = source.indexOf('@select="unlinkTarget = identity"');
+    expect(unlinkAt).toBeGreaterThan(0);
+    const unlinkTagAt = source.lastIndexOf("<HkRowActions", unlinkAt);
+    expect(unlinkTagAt).toBeGreaterThan(0);
+    const unlinkTagEnd = source.indexOf(">", unlinkAt);
+    expect(unlinkTagEnd).toBeGreaterThan(unlinkAt);
+    expect(source.slice(unlinkTagAt, unlinkTagEnd)).toContain(
+      ':disabled="!canChange"',
+    );
+    // The provider-op guards re-check the lock themselves, severally.
+    const linkAt = source.indexOf("async function link");
+    expect(linkAt).toBeGreaterThan(0);
+    const linkBody = source.slice(linkAt, source.indexOf("async function confirmUnlink"));
+    expect(linkBody).toContain("if (!canChange.value) return;");
+    const confirmAt = source.indexOf("async function confirmUnlink");
+    const confirmBody = source.slice(confirmAt, confirmAt + 400);
+    expect(confirmBody).toContain("if (!row || !canChange.value) return;");
+  });
+
   it("the enrolment window's error lane resets on each open (R11 finding)", () => {
     // A failed ceremony leaves its error in the alert; reopening the
     // window against a changed context must not re-render it.
