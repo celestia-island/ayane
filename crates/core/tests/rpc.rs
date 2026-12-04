@@ -262,7 +262,7 @@ async fn a_passkey_holding_account_announces_passkey_on_the_wire() {
 
 #[tokio::test]
 async fn a_passkey_only_account_is_not_bypassed_with_a_code_on_the_wire() {
-    // The password arm never mints for a passkey-only account, whatever
+    // MUT:passkey-not-bypassable — the password arm never mints for a passkey-only account, whatever
     // code is stuffed in: the factor is still asked for, by name.
     let (surface, _) = surface_with("announced-bypass", account_with_passkey(), false).await;
     let reply = call(
@@ -316,7 +316,7 @@ async fn the_unlock_wire_refuses_a_passkey_only_account() {
     // alone, because this first assertion was missing.
     assert_eq!(reply["result"]["factors"], json!(["passkey"]), "{reply}");
 
-    // And the stuffed code does not unlock it.
+    // MUT:passkey-not-bypassable — and the stuffed code does not unlock it.
     let reply = call(
         &surface,
         rpc_request(

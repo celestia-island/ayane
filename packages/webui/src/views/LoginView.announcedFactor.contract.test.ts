@@ -60,7 +60,7 @@ describe("the verify card announces the server's factor set", () => {
     const preAwait = source.slice(armStart, awaitAt);
     expect(preAwait).toContain("pendingGens.add(generation);");
     // And the arm releases its registration in its OWN finally (R14-B:
-    // the delete was never pinned; R15-C: the unbounded form matched the
+    // MUT:pendingGens-release-in-arm — the delete was never pinned; R15-C: the unbounded form matched the
     // shared TOTP path's release instead of the arm's; R16-A: moving the
     // delete out of the finally kept the position). Bounded: the arm's
     // finally is the first `finally` inside the slice, and its body must
@@ -68,7 +68,7 @@ describe("the verify card announces the server's factor set", () => {
     const finallyAt = body.indexOf("} finally {");
     expect(finallyAt).toBeGreaterThan(0);
     // Bound the finally by its OWN closing brace — a delete moved out of
-    // the block (R16-A M-A) falls outside the slice and reddens.
+    // the block (R16-A M-A) falls outside the slice and reddens. MUT:pendingGens-release-in-arm
     const finallyClose = body.indexOf("\n    }", finallyAt);
     expect(finallyClose).toBeGreaterThan(finallyAt);
     const finallyBody = body.slice(finallyAt, finallyClose);
