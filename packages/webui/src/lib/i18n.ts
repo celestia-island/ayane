@@ -3185,7 +3185,7 @@ const ru: Table = {
   "account.linked.locked": "Разблокируйте ящик, чтобы менять привязанные способы входа.",
 };
 
-const TABLES: Record<Locale, Table> = {
+export const TABLES: Record<Locale, Table> = {
   en,
   "zh-Hans": zhHans,
   "zh-Hant": zhHant,

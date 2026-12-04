@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { t, TABLES } from "../lib/i18n";
 import viewSource from "./LoginView.vue?raw";
 
 /** HTML comments stripped: the assertions read the rendered shape. */
@@ -39,27 +40,31 @@ describe("the verify card announces the server's factor set", () => {
     expect(body).toContain("instanceof PasskeyCancelled");
   });
 
-  it("the unlock card offers the ceremony instead of stranding the session", () => {
+  it("the unlock card offers the ceremony and exits terminally when nothing is provable", () => {
     // MUT:unlock-passkey-only-honest / MUT:passkey-unlock-route — the
     // server refuses any typed code for a passkey-only account, so the
-    // card must announce the ceremony rather than a box that never works;
-    // and it must NOT close itself (closing strands the locked session:
-    // onVerify is only enterable at step="verify").
-    // Anchor at the CALL (with params), not the type annotation line —
-    // the annotation sits ~2200 chars before the branch (R3-C: the window
-    // then recycled the LOGIN branch's code and the pin survived a
-    // toastError mutation).
+    // card must announce the ceremony rather than a box that never works.
+    // The region is bounded by the NEXT call site: a fixed window
+    // overran into the login branch and its toast satisfied the pin even
+    // with the unlock arm's own exit deleted (R5 finding).
     const at = source.indexOf('("session.unlockMailbox", {');
     expect(at).toBeGreaterThan(0);
-    const body = source.slice(at, at + 2200);
+    const loginAt = source.indexOf('}>("session.login", {', at);
+    expect(loginAt).toBeGreaterThan(at);
+    const body = source.slice(at, loginAt);
     expect(body).toContain('(result.factors ?? ["totp"]).filter(');
     expect(body).toContain('f === "passkey" && passkeySupported()');
     expect(body).toContain("verifyFactors.value = announced;");
-    // The safe exit runs only when NOTHING is provable.
+    // The empty-announced exit is terminal: bump, reset, CLOSE, toast —
+    // never onVerifyBack (its unlock guard would re-open the card and
+    // livelock password→toast→password, R5 finding).
     expect(body).toContain("if (announced.length === 0)");
-    expect(body).toContain("onVerifyBack()");
-    // The unmapped form: closing the card unconditionally.
-    expect(body).not.toContain("verifyOpen.value = false;\n          toastWarning");
+    expect(body).toContain("attemptGeneration += 1;");
+    expect(body).toContain("verifyOpen.value = false;");
+    expect(body).toContain('toastWarning(t("login.unlock.passkeyOnly"))');
+    // The comment names the trap; the CODE must not call it (the call
+    // statement carries the semicolon — the comment's mention does not).
+    expect(body).not.toContain("onVerifyBack();");
   });
 
   it("the ceremony serves a locked session as its way forward", () => {
@@ -103,12 +108,24 @@ describe("the verify card announces the server's factor set", () => {
     const loginAt = source.indexOf('}>("session.login", {');
     expect(unlockAt).toBeGreaterThan(0);
     expect(loginAt).toBeGreaterThan(unlockAt);
-    const unlockExit = source.slice(source.indexOf("if (announced.length === 0)", unlockAt), source.indexOf("if (announced.length === 0)", unlockAt) + 400);
+    const unlockExit = source.slice(source.indexOf("if (announced.length === 0)", unlockAt), source.indexOf("if (announced.length === 0)", unlockAt) + 900);
     expect(unlockExit).toContain('toastWarning(t("login.unlock.passkeyOnly"))');
-    const loginExit = source.slice(source.indexOf("if (announced.length === 0)", loginAt), source.indexOf("if (announced.length === 0)", loginAt) + 700);
+    const loginExit = source.slice(source.indexOf("if (announced.length === 0)", loginAt), source.indexOf("if (announced.length === 0)", loginAt) + 1000);
     expect(loginExit).toContain('toastWarning(t("login.unlock.passkeyOnly"))');
     expect(loginExit).toContain("onVerifyBack()");
     expect(source).not.toContain('announced.length ? announced : ["totp"]');
+  });
+
+  it("the passkeyOnly copy resolves in every locale", () => {
+    // MUT:i18n-key-exists — R5-B's S-f: deleting the `en` entry left all
+    // suites green and the toast rendered the literal key. Mirrors
+    // loginClaim.contract.test.ts's every-locale precedent.
+    const key = "login.unlock.passkeyOnly";
+    for (const [name, table] of Object.entries(TABLES)) {
+      expect(table[key], `${name} carries ${key}`).toBeTypeOf("string");
+      expect((table[key] as string).length, `${name}: ${key} non-empty`).toBeGreaterThan(0);
+    }
+    expect(t(key)).not.toBe(key);
   });
 
   it("the opening lanes stay two (no passkey tab on the login page)", () => {

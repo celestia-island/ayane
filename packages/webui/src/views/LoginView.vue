@@ -495,30 +495,26 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
       });
       if (stale()) return;
       if (result.totp_required) {
-        totpStage = true;
-        // The unlock card proves a typed code only; a passkey rides the
-        // ceremony, which mints an unlocked session of its own. A
-        // passkey-ONLY account
-        // has no typed proof here at all (the server refuses any code —
-        // MUT:unlock-passkey-only-refuses): tell the visitor so instead of
-        // drawing a six-digit box that would never be accepted.
-        // MUT:unlock-passkey-only-honest — hardcoding `["totp"]` back
-        // reddens the contract test.
-        // The card stays open and announces what can actually be proven
-        // here: the six digits when a TOTP secret exists, the ceremony when
-        // the account holds a passkey. Closing it (the first cut) stranded
-        // the locked session — `onVerify` is only enterable at
-        // `step="verify"`, and the account step's resubmit resets the set
-        // to `["password"]`, so the visitor looped forever.
+        // The typed-code proof below runs only when a TOTP secret exists;
+        // a passkey rides the ceremony, which mints an unlocked session of
+        // its own. When the announced set is empty after the capability
+        // filter, the card closes for good (see the MUT:unlock-terminal-exit
+        // arm) — no box that no code can ever satisfy.
         const announced = (result.factors ?? ["totp"]).filter(
           (f): f is "totp" | "passkey" =>
             f === "totp" || (f === "passkey" && passkeySupported()),
         );
         if (announced.length === 0) {
-          // Neither provable on this card (a passkey the platform cannot
-          // run): say so and leave via the safe exit rather than a dead box.
+          // MUT:unlock-terminal-exit — nothing is provable in this browser
+          // (a passkey-only account without WebAuthn): close the card for
+          // good. Calling `onVerifyBack()` here would RE-OPEN it (its
+          // unlock guard re-sets verifyOpen while the factors reset to
+          // ["password"]), and the password can never succeed for this
+          // account — a toast→password→toast livelock (round-5 finding).
+          attemptGeneration += 1;
+          resetTotpStage();
+          verifyOpen.value = false;
           toastWarning(t("login.unlock.passkeyOnly"));
-          onVerifyBack();
           return;
         }
         verifyFactors.value = announced;
@@ -590,7 +586,6 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
 /** The two-stage bookkeeping resets when the flow leaves the verify
  *  stage: the held password dies with it. */
 function resetTotpStage(): void {
-  totpStage = false;
   stagePassword = "";
   verifyFactors.value = ["password"];
 }
