@@ -46,6 +46,20 @@ describe("the verify card announces the server's factor set", () => {
     // A locked provider session MAY run it: the ceremony mints an
     // unlocked session of its own (the unlock arm routes through here).
     expect(body).toContain("passkeySupported()");
+    // The arm registers its OWN generation BEFORE the await (R14-B S1:
+    // the arm's `pendingGens.add` sits inside this branch; the window's
+    // only other match is the shared TOTP path's, two chars past the
+    // arm's end — deleting the arm's registration left every suite
+    // green). Pinned by position: add-before-await, inside the arm.
+    const armStart = source.indexOf('if (kind === "passkey") {');
+    const awaitAt = source.indexOf("await startPasskeyLogin(target);", armStart);
+    expect(awaitAt).toBeGreaterThan(armStart);
+    const preAwait = source.slice(armStart, awaitAt);
+    expect(preAwait).toContain("pendingGens.add(generation);");
+    // And the arm releases its registration in the finally (R14-B: the
+    // delete was never pinned; a stale spinner-out is the failure shape).
+    const releaseAt = source.indexOf("pendingGens.delete(generation);", awaitAt);
+    expect(releaseAt).toBeGreaterThan(awaitAt);
     // The card CLOSES on success (R12-B M7: deleting the close survived —
     // the session lands while the doomed card stays up).
     expect(body).toContain("verifyOpen.value = false;");
@@ -95,7 +109,9 @@ describe("the verify card announces the server's factor set", () => {
     const exitAt = body.indexOf("if (announced.length === 0)");
     expect(exitAt).toBeGreaterThan(0);
     const exitEnd = body.indexOf("verifyFactors.value = announced;", exitAt);
-    expect(exitEnd).toBeGreaterThan(exitAt);
+    // Bound against 0, not exitAt: the -1 sentinel must not pass (R14-C —
+    // an inverted exit condition otherwise left the block unguarded).
+    expect(exitEnd).toBeGreaterThan(0);
     const exitBlock = body.slice(exitAt, exitEnd);
     expect(exitBlock).toContain("unlockAddress.value = null;");
     expect(exitBlock).toContain("attemptGeneration += 1;");
