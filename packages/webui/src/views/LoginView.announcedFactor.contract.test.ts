@@ -252,6 +252,13 @@ describe("the verify card announces the server's factor set", () => {
         expect(table[key], `${name} carries ${key}`).toBeTypeOf("string");
         expect((table[key] as string).length, `${name}: ${key} non-empty`).toBeGreaterThan(0);
       }
+      // COPY IDENTITY, not mere presence (R3-t2-c): the round-12 ar/pt
+      // rows carried the already-registered sentence under the
+      // passkeyOnly key and every presence assertion stayed green.
+      expect(
+        table["login.unlock.passkeyOnly"],
+        `${name}: passkeyOnly ≠ alreadyRegistered`,
+      ).not.toBe(table["account.passkeyAlreadyRegistered"]);
     }
     expect(t(keys[0])).not.toBe(keys[0]);
   });
