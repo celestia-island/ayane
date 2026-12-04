@@ -1,6 +1,10 @@
 /**
  * The account page's passkey card: always offered, list-driven states,
  * and skeletons that are loading-only lanes inset inside the card.
+ * Pins: MUT:passkey-tile-always-offered MUT:notconfigured-structured-path
+ * MUT:roster-empty-is-explicit MUT:passkey-refusal-not-a-fact
+ * MUT:passkey-unknown-lifecycle MUT:passkey-error-reset
+ * MUT:passkey-create-lock-gate MUT:passkey-manage-gate.
  *
  * 2026-12-04 user report (with screenshots): the roster showed a
  * permanent skeleton for an account with zero passkeys — the skeleton
@@ -266,8 +270,9 @@ describe("the roster's states", () => {
   });
 
   it("every in-card skeleton sits inside the inset lane", () => {
-    // Each skeleton is wrapped in .ay-card-loading so the card's rounded
-    // corners never cut through full-bleed bars.
+    // MUT:passkey-inset-lane — each skeleton is wrapped in
+    // .ay-card-loading so the card's rounded corners do not cut through
+    // full-bleed bars.
     const skeletons = source.match(/<HkSkeletonList/g)?.length ?? 0;
     expect(skeletons).toBe(4);
     let from = 0;

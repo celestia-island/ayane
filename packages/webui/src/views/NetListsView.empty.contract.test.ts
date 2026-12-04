@@ -81,12 +81,12 @@ describe("the rules list's empty slot", () => {
     const loadBody = source.slice(loadAt, source.indexOf("onMounted(load)"));
     expect(loadBody).toContain("loadFailed.value = false;");
     expect(loadBody).toContain("loadFailed.value = true;");
-    // The refusal also clears the data: stale rules posing as a fresh
-    // answer would keep the failure state unreachable (R17 — the
-    // precedence fix). The clears are asserted inside the catch slice,
-    // severally (R19: a decoy in the try block satisfied a loadBody-wide
-    // check; this view has no NotConfigured arm — that anchor belongs to
-    // AccountView's roster loader).
+    // MUT:lists-failure-clears-rows — the refusal also clears the data:
+    // stale rules posing as a fresh answer would keep the failure state
+    // unreachable (R17 — the precedence fix). The clears are pinned
+    // inside the catch slice, severally (R19: a decoy in the try block
+    // satisfied a loadBody-wide check; this view has no NotConfigured
+    // arm — that anchor belongs to AccountView's roster loader).
     const catchStart = loadBody.indexOf("} catch");
     expect(catchStart).toBeGreaterThan(0);
     const catchBody = loadBody.slice(catchStart, loadBody.indexOf("} finally"));
