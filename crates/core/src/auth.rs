@@ -684,6 +684,19 @@ impl ReqwestFetcher {
         ))
     }
 
+    /// One `post_form` attempt (the retry in `post_form` owns the policy).
+    async fn send_form_once(&self, url: &Url, params: &[(&str, &str)]) -> anyhow::Result<Value> {
+        let response = self
+            .client
+            .post(url.as_str())
+            .form(params)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .send()
+            .await
+            .map_err(Self::send_failure)?;
+        Self::json(response).await
+    }
+
     /// The answer as JSON, or the status alone — the body may echo input.
     async fn json(response: reqwest::Response) -> anyhow::Result<Value> {
         let status = response.status();
@@ -702,15 +715,21 @@ impl ReqwestFetcher {
 #[async_trait]
 impl HttpFetcher for ReqwestFetcher {
     async fn post_form(&self, url: &Url, params: &[(&str, &str)]) -> anyhow::Result<Value> {
-        let response = self
-            .client
-            .post(url.as_str())
-            .form(params)
-            .header(reqwest::header::ACCEPT, "application/json")
-            .send()
-            .await
-            .map_err(Self::send_failure)?;
-        Self::json(response).await
+        // ONE retry on a TRANSPORT failure, never on a status answer.
+        //
+        // The family IdP sits across the frp tunnel; a stream that idles
+        // through a slow hop gets reset by the far end (`transport_error`
+        // at 12.2 s in production, 2026-12-03) and the SAME request
+        // succeeds on a second attempt. Retrying a 4xx/5xx would re-send a
+        // spent authorization code, which is why only the transport class
+        // is retried. The code is single-use at the IdP: a first attempt
+        // that actually REACHED the endpoint answers a status (and is not
+        // retried) — only a request that never produced an answer is
+        // replayed.
+        match self.send_form_once(url, params).await {
+            Err(error) if !has_status(&error) => self.send_form_once(url, params).await,
+            result => result,
+        }
     }
 
     async fn post_json(&self, url: &Url, body: &Value) -> anyhow::Result<Value> {
@@ -831,10 +850,18 @@ impl ObservedFetcher {
                     // the unconfigured one) is read the way kirino reads it.
                     None => "transport_error".to_owned(),
                 };
+                // The CLASSIFICATION plus a body-free KIND: the outcome
+                // alone cannot tell a refused connection (ECONNRESET from
+                // a tunnel dropping a long-idle stream) from a DNS failure
+                // or TLS rejection, and that distinction is what decides
+                // the fix (2026-12-03: `transport_error` at 12.2 s with no
+                // way to see WHY). `kind` is the error chain's shape, never
+                // its message — a message may quote a response body.
                 tracing::warn!(
                     provider = %provider,
                     outcome = %outcome,
                     elapsed_ms = elapsed,
+                    kind = %error_kind(error),
                     "{}",
                     leg.event()
                 );
@@ -842,6 +869,47 @@ impl ObservedFetcher {
         }
         result
     }
+}
+
+/// Whether this error already carries the provider's ANSWER (a status or
+/// an unreadable body) — the classes a retry must NOT replay: the
+/// authorization code is single-use, so a second send would be refused
+/// even though the first one worked.
+fn has_status(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<FetchFailure>(),
+        Some(FetchFailure::Status(_) | FetchFailure::Unreadable)
+    )
+}
+
+/// A transport error's KIND, never its message.
+///
+/// The leg log's `outcome` says which class failed; this says in what way,
+/// body-free (a message may echo a response body, a code or a token). The
+/// chain is walked from the outside in and the FIRST recognisable
+/// [`std::io::ErrorKind`] wins — that is where hyper/rustls park the
+/// cause. Anything unrecognised answers `unknown`, which is still better
+/// than the bare class.
+fn error_kind(error: &anyhow::Error) -> String {
+    for cause in error.chain() {
+        let Some(io) = cause.downcast_ref::<std::io::Error>() else {
+            continue;
+        };
+        let label = match io.kind() {
+            std::io::ErrorKind::ConnectionReset => "connection_reset",
+            std::io::ErrorKind::ConnectionAborted => "connection_aborted",
+            std::io::ErrorKind::ConnectionRefused => "connection_refused",
+            std::io::ErrorKind::TimedOut => "timed_out",
+            std::io::ErrorKind::UnexpectedEof => "unexpected_eof",
+            std::io::ErrorKind::BrokenPipe => "broken_pipe",
+            std::io::ErrorKind::NotFound => "not_found",
+            std::io::ErrorKind::PermissionDenied => "permission_denied",
+            std::io::ErrorKind::AddrNotAvailable => "addr_not_available",
+            _ => "other_io",
+        };
+        return label.to_owned();
+    }
+    "unknown".to_owned()
 }
 
 /// Whole milliseconds since `started`, as the log's `elapsed_ms`.
@@ -3924,5 +3992,56 @@ mod tests {
             }),
             OAuthError::Denied
         );
+    }
+}
+
+#[cfg(test)]
+mod err_detail_tests {
+    use super::*;
+
+    /// MUT:leg-error-kind — the leg log names the failure's KIND so a
+    /// transport error is diagnosable (2026-12-03: `transport_error` at
+    /// 12.2 s, no way to see whether the tunnel reset the stream or DNS
+    /// failed).
+    #[test]
+    fn an_io_cause_is_named_by_its_kind() {
+        let reset = anyhow::Error::new(std::io::Error::new(
+            std::io::ErrorKind::ConnectionReset,
+            "connection reset by peer",
+        ));
+        assert_eq!(error_kind(&reset), "connection_reset");
+        let refused = anyhow::Error::new(std::io::Error::new(
+            std::io::ErrorKind::ConnectionRefused,
+            "refused",
+        ));
+        assert_eq!(error_kind(&refused), "connection_refused");
+    }
+
+    /// The kind never quotes the message: a body-free label only.
+    #[test]
+    fn the_kind_never_carries_prose() {
+        let secret = anyhow::Error::new(std::io::Error::other("token=SECRET-VALUE"));
+        let label = error_kind(&secret);
+        assert!(!label.contains("SECRET"), "{label}");
+        assert_eq!(label, "other_io");
+    }
+
+    #[test]
+    fn an_error_without_an_io_cause_answers_unknown() {
+        let plain = anyhow::anyhow!("something else");
+        assert_eq!(error_kind(&plain), "unknown");
+    }
+
+    /// MUT:retry-replays-a-spent-code — a STATUS answer is never retried.
+    #[test]
+    fn a_status_answer_is_recognised_as_answered() {
+        let answered = anyhow::Error::new(FetchFailure::Status(401));
+        assert!(has_status(&answered));
+        let unreadable = anyhow::Error::new(FetchFailure::Unreadable);
+        assert!(has_status(&unreadable));
+        let transport = anyhow::Error::new(FetchFailure::Transport);
+        assert!(!has_status(&transport), "a transport failure is retried");
+        let timed_out = anyhow::Error::new(FetchFailure::Timeout);
+        assert!(!has_status(&timed_out), "a timeout is retried");
     }
 }
