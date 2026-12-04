@@ -13,6 +13,10 @@ import viewSource from "./LoginView.vue?raw";
 
 /** HTML comments stripped: the assertions read the rendered shape. */
 const source = viewSource.replace(/<!--[\s\S]*?-->/g, "");
+/** Whitespace-collapsed: the arms wrap the same admission condition
+ *  differently, and appended clauses must break a whole-condition pin
+ *  rather than ride along as extra substrings (R12 findings). */
+const flat = source.replace(/\s+/g, " ");
 
 describe("the verify card announces the server's factor set", () => {
   it("reads `factors` from the login answer instead of hardcoding totp", () => {
@@ -22,13 +26,12 @@ describe("the verify card announces the server's factor set", () => {
     expect(at).toBeGreaterThan(loginCallAt);
     const body = source.slice(at, at + 900);
     expect(body).toContain("result.factors ??");
-    // The admission guard names exactly the two provable factors (R7-A:
-    // widening it to admit `sms` — which onVerify silently drops —
-    // survived every other assertion).
-    expect(body).toContain('(f): f is "totp" | "passkey" =>');
-    // The EXACT condition — R12-B W-t: inserting `f === "sms" ||` kept
-    // every substring assertion green; only the whole condition matches.
-    expect(body).toContain('(f): f is "totp" | "passkey" => f === "totp" || (f === "passkey" && passkeySupported())');
+    // Same whole-condition pin on the collapsed text (R12: appended
+    // clauses survived the substring and single-line forms).
+    expect(flat).toContain('(f): f is "totp" | "passkey" => f === "totp" || (f === "passkey" && passkeySupported())');
+    expect(flat).not.toContain('|| f === "sms"');
+    expect(flat).not.toContain('|| f === "passkey"');
+    expect(flat).not.toContain('|| f === (');
     // The hardcoded shape must be gone from the login arm.
     expect(body).not.toContain('verifyFactors.value = ["totp"];\n        return;');
   });
@@ -42,6 +45,9 @@ describe("the verify card announces the server's factor set", () => {
     // A locked provider session MAY run it: the ceremony mints an
     // unlocked session of its own (the unlock arm routes through here).
     expect(body).toContain("passkeySupported()");
+    // The card CLOSES on success (R12-B M7: deleting the close survived —
+    // the session lands while the doomed card stays up).
+    expect(body).toContain("verifyOpen.value = false;");
     // The browser's own cancel is silence.
     expect(body).toContain("instanceof PasskeyCancelled");
   });
@@ -59,11 +65,15 @@ describe("the verify card announces the server's factor set", () => {
     expect(loginAt).toBeGreaterThan(at);
     const body = source.slice(at, loginAt);
     expect(body).toContain('(result.factors ?? ["totp"]).filter(');
-    // The admission guard names exactly the two provable factors (R7-A:
-    // widening it to admit `sms` — which onVerify silently drops —
-    // survived every other assertion).
-    expect(body).toContain('(f): f is "totp" | "passkey" =>');
-    expect(body).toContain('f === "passkey" && passkeySupported()');
+    // The admission guard is pinned as the WHOLE condition on the
+    // whitespace-collapsed text: the arm wraps it across lines, and both
+    // prior shapes (substring tokens, single-line pin) were evaded by
+    // appended clauses (R7-A sms; R12 `|| f === "sms"`, `|| f === "passkey"`,
+    // `|| f === ("sms" as "totp")`).
+    expect(flat).toContain('(f): f is "totp" | "passkey" => f === "totp" || (f === "passkey" && passkeySupported())');
+    expect(flat).not.toContain('|| f === "sms"');
+    expect(flat).not.toContain('|| f === "passkey"');
+    expect(flat).not.toContain('|| f === (');
     expect(body).toContain("verifyFactors.value = announced;");
     // The empty-announced exit is TERMINAL and must be asserted per BLOCK:
     // the exit block runs from its `if` to the arm's own
