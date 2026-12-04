@@ -25,7 +25,13 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { passkeySupported } from "../utils/passkey";
+import {
+  classifyPasskeyFailure,
+  isEdgeLike,
+  passkeySupported,
+  rpIdValidForOrigin,
+} from "../utils/passkey";
+import accountViewSource from "./AccountView.vue?raw";
 import netListsViewSource from "./NetListsView.vue?raw";
 import netMcpViewSource from "./NetMcpView.vue?raw";
 import usersViewSource from "./UsersView.vue?raw";
@@ -523,5 +529,40 @@ describe("the roster's states", () => {
       );
       from = at + 1;
     }
+  });
+});
+
+describe("the enrolment flow classifies the authenticator's refusals (WP-C)", () => {
+  const source = accountViewSource.replace(/<!--[\s\S]*?-->/g, "");
+
+  it("MUT:already-registered-classified — a re-enrolment is the friendly outcome", () => {
+    // The browser's InvalidStateError AND the server's named refusal both
+    // classify to the already-registered copy (R12-A chest parity).
+    expect(source).toContain('classifyPasskeyFailure(err)');
+    expect(source).toContain('kind === "already_registered"');
+    expect(source).toContain('Passkey.AlreadyRegistered');
+    // The util maps the browser's error name.
+    expect(classifyPasskeyFailure(new DOMException("dup", "InvalidStateError"))).toBe(
+      "already_registered",
+    );
+  });
+
+  it("MUT:rp-id-preflight — the ceremony refuses a mismatched RP ID by name", () => {
+    // C3 (chest parity): structural pre-check AFTER the options arrive.
+    expect(rpIdValidForOrigin("mail.example.test", "https://mail.example.test")).toBe(true);
+    expect(rpIdValidForOrigin("example.test", "https://mail.example.test")).toBe(true);
+    expect(rpIdValidForOrigin("other.test", "https://mail.example.test")).toBe(false);
+    expect(rpIdValidForOrigin("example.test", "not a url")).toBe(false);
+    // Both ceremonies pre-flight (the util carries the check twice).
+    const util = passkeyUtilSource;
+    expect(util.match(/rpIdValidForOrigin/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+  });
+
+  it("MUT:edge-dual-store-advisory — the enrolment editor warns on Edge", () => {
+    // C4 (chest parity): Edge keeps two passkey stores; the advisory is
+    // UA-triggered inside the enrolment editor.
+    expect(source).toContain('v-if="edgeLike"');
+    expect(source).toContain(":message=\"t('account.passkeyEdgeAdvisory')\"");
+    expect(isEdgeLike()).toBeTypeOf("boolean");
   });
 });

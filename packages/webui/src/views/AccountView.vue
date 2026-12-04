@@ -26,7 +26,9 @@ import {
 } from "@celestia-island/hikari";
 
 import {
+  classifyPasskeyFailure,
   deletePasskey,
+  isEdgeLike,
   listPasskeys,
   PasskeyCancelled,
   passkeySupported as passkeySupportedCheck,
@@ -259,6 +261,8 @@ const passkeyUnknown = ref(false);
 const passkeyPlatformOk = passkeySupportedCheck();
 const passkeyBusy = ref(false);
 const passkeyError = ref("");
+/** C4: Edge keeps two passkey stores — the enrolment editor warns. */
+const edgeLike = isEdgeLike();
 /** The enrolment editor: a device label, then the browser ceremony. */
 const passkeyEnrolling = ref(false);
 const passkeyAddName = ref("");
@@ -355,7 +359,16 @@ async function enrollPasskey(): Promise<void> {
     await loadPasskeys();
   } catch (err) {
     if (err instanceof PasskeyCancelled) return; // the browser's own cancel
-    passkeyError.value = String(err instanceof Error ? err.message : err);
+    // C2 (chest parity): a re-enrolment of a credential the authenticator
+    // already holds is a friendly "use it to sign in" outcome, not a
+    // failure — both the browser's InvalidStateError and the server's
+    // named refusal classify here.
+    const kind = classifyPasskeyFailure(err);
+    if (kind === "already_registered" || String(err).includes("Passkey.AlreadyRegistered")) {
+      passkeyError.value = t("account.passkeyAlreadyRegistered");
+    } else {
+      passkeyError.value = String(err instanceof Error ? err.message : err);
+    }
   } finally {
     passkeyBusy.value = false;
   }
@@ -819,6 +832,12 @@ onMounted(async () => {
           variant="warning"
           size="sm"
           :message="t('account.passkeyUnsupported')"
+        />
+        <HkAlert
+          v-if="edgeLike"
+          variant="warning"
+          size="sm"
+          :message="t('account.passkeyEdgeAdvisory')"
         />
         <HkAlert v-if="passkeyError" variant="error" size="sm" :message="passkeyError" />
       </div>

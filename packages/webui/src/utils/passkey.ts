@@ -59,14 +59,42 @@ export function passkeySupported(): boolean {
 /** The browser-side DOM categories, separated for the hosts' copy:
  *  cancel (NotAllowed/Abort — the visitor backed out), unsupported
  *  (Security/NotSupported — the platform refuses), and anything else. */
-export type PasskeyFailureKind = "cancelled" | "unsupported" | "error";
+export type PasskeyFailureKind =
+  | "cancelled"
+  | "unsupported"
+  | "already_registered"
+  | "error";
 
 export function classifyPasskeyFailure(err: unknown): PasskeyFailureKind {
   if (err instanceof DOMException) {
     if (err.name === "NotAllowedError" || err.name === "AbortError") return "cancelled";
     if (err.name === "SecurityError" || err.name === "NotSupportedError") return "unsupported";
+    // Chest's posture: the authenticator refuses a RE-ENROLMENT of a
+    // credential it already holds as InvalidStateError — a distinct,
+    // friendly outcome ("use it to sign in"), not a generic failure.
+    if (err.name === "InvalidStateError") return "already_registered";
   }
   return "error";
+}
+
+/** C3 (chest parity): the RP ID must equal the origin's host or be a
+ *  registrable suffix of it — checked AFTER the options arrive, so a
+ *  misconfigured deployment fails with a named reason instead of an
+ *  opaque browser error deep inside the ceremony. */
+export function rpIdValidForOrigin(rpId: string, origin: string): boolean {
+  try {
+    const host = new URL(origin).host;
+    return host === rpId || host.endsWith(`.${rpId}`);
+  } catch {
+    return false;
+  }
+}
+
+/** C4: Edge keeps TWO passkey stores (profile vs wallet); registering
+ *  through one and later asserting through the other fails signature
+ *  verification server-side. The advisory is UA-triggered, like chest's. */
+export function isEdgeLike(): boolean {
+  return /\bEdg\//.test(navigator.userAgent);
 }
 
 /** The ceremony lifetime belongs to the browser: when a platform
@@ -119,6 +147,12 @@ async function getAssertion(
  *  friendly label the roster shows ("YubiKey", "This laptop"). */
 export async function registerPasskey(name: string): Promise<{ id: string }> {
   const options = await rpc.call<CreationOptionsResponse>("account.passkey.options");
+  // C3: structural pre-check before the ceremony — a mismatched RP ID
+  // would otherwise fail deep inside createCredential with an opaque
+  // browser error instead of a named one.
+  if (options.rp_id && !rpIdValidForOrigin(options.rp_id, window.location.origin)) {
+    throw new Error(`passkey: RP ID ${options.rp_id} is not valid for ${window.location.origin}`);
+  }
   const registration = await createCredential(options);
   const answer = await rpc.call<{ passkey: { id: string } }>("account.passkey.register", {
     id: registration.id,
@@ -154,6 +188,11 @@ export async function startPasskeyLogin(
     address: address || undefined,
     token: null,
   });
+  // C3: same structural pre-check as enrolment — a mismatched RP ID
+  // fails with a named reason instead of an opaque browser error.
+  if (options.rp_id && !rpIdValidForOrigin(options.rp_id, window.location.origin)) {
+    throw new Error(`passkey: RP ID ${options.rp_id} is not valid for ${window.location.origin}`);
+  }
   const assertion = await getAssertion(options);
   return rpc.call<{ token: string; address: string; display_name?: string }>("session.passkeyLogin", {
     id: assertion.id,
