@@ -20,6 +20,7 @@ import {
   HkSectionHeader,
   HkSkeletonList,
   HkTag,
+  useI18n,
   type HkMenuItem,
   type HkLoginDiscovery,
 } from "@celestia-island/hikari";
@@ -33,7 +34,8 @@ import {
   renamePasskey,
 } from "../utils/passkey";
 import { avatarUrl, compressToAvatar, removeAvatar, setAvatar } from "../lib/avatar";
-import { oauthErrorKey, t } from "../lib/i18n";
+import { locale, t } from "../lib/i18n";
+import { signInFailureLine } from "../lib/signInRecovery";
 import { rpc, RpcError } from "../lib/rpc";
 import { toastError, toastSuccess, toastWarning } from "../lib/toast";
 import { usePageCreateAction } from "../lib/pageChrome";
@@ -498,9 +500,27 @@ async function confirmUnlink(): Promise<void> {
   }
 }
 
+/** hikari's own translator: a provider failure is a wire CODE, and the
+ *  table's sentences live in hikari's bundles (all eleven locales) — the
+ *  same voice as the hand-off screen that parks the visitor here. */
+const { t: hkTranslate } = useI18n();
+
+/** The notice's sentence, derived from the parked code so a language
+ *  switch re-renders it (hikari's table reads hikari's active locale). */
+const linkFailureText = computed(() => {
+  void locale();
+  return linkFailure.value ? signInFailureLine(linkFailure.value, hkTranslate) : "";
+});
+
 onMounted(async () => {
   // The provider's redirect lands back here with the outcome in the query:
   // a linked provider, or a closed failure reason. Read, toast, strip.
+  //
+  // The reason is a wire CODE, not prose: it goes through hikari's shared
+  // table, which knows every code this server writes and falls back to the
+  // generic sentence with the raw code kept for an unknown one. The app
+  // used to carry its own narrower switch here (it read six of the
+  // fourteen reasons and folded the rest into one sentence).
   const linked = typeof route.query.linked === "string" ? route.query.linked : "";
   const failed = typeof route.query.oauth_error === "string" ? route.query.oauth_error : "";
   if (linked || failed) {
@@ -510,7 +530,7 @@ onMounted(async () => {
     // a few seconds, and the list below shows nothing changed.
     if (failed) {
       linkFailure.value = failed;
-      toastWarning(t(oauthErrorKey(failed)));
+      toastWarning(signInFailureLine(failed, hkTranslate));
     }
   }
   await load();
@@ -528,7 +548,7 @@ onMounted(async () => {
       v-if="linkFailure"
       class="ay-card-col ay-account-band"
       variant="warning"
-      :message="t(oauthErrorKey(linkFailure))"
+      :message="linkFailureText"
       closable
       @close="linkFailure = ''"
     />

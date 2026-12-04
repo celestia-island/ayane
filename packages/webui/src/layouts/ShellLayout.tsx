@@ -73,6 +73,8 @@ const LOCALE_LABELS: Record<Locale, string> = {
   fr: "Français",
   es: "Español",
   ru: "Русский",
+  ar: "العربية",
+  pt: "Português",
 };
 
 /** The trailing `<branch>:<hash>` token marks a development build (the

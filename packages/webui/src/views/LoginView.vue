@@ -4,20 +4,23 @@ import { useRoute, useRouter } from "vue-router";
 
 import {
   HkAlert,
-  HkAuthHandoff,
-  HkButton,
   HkAuthCard,
+  HkAuthHandoff,
+  HkAuthScreen,
+  HkButton,
   HkInput,
   HkLoginFlow,
   hkIsSameOriginPath,
   hkLoginPlanFromDiscovery,
+  useI18n,
   type HkLoginChannel,
   type HkLoginCredentialsChannel,
   type HkLoginSsoChannel,
   type HkMfaFactor,
 } from "@celestia-island/hikari";
 
-import { oauthErrorKey, t } from "../lib/i18n";
+import { locale, t } from "../lib/i18n";
+import { signInFailureLine } from "../lib/signInRecovery";
 import { ensureLoginPolicy, loginPolicy } from "../lib/loginPolicy";
 import { toastError, toastSuccess } from "../lib/toast";
 
@@ -113,7 +116,11 @@ const starting = ref<string | null>(null);
 type Phase = "form" | "completing" | "failed" | "claim";
 /** `completing`, `failed` and `claim` are the hand-off screens (no form at all). */
 const phase = ref<Phase>("form");
-const failureText = ref("");
+/** The failure the callback parked, as its WIRE CODE (empty when the
+ *  failure came from the hand-off exchange itself). Kept as a code, not as
+ *  a rendered sentence: the sentence is derived below, so a language
+ *  switch mid-screen re-renders it instead of leaving the old one stuck. */
+const failureCode = ref("");
 
 /**
  * Unlock mode: the session exists (a provider proved the identity) but owes
@@ -182,7 +189,12 @@ onMounted(async () => {
   }
   if (reason) {
     phase.value = "failed";
-    failureText.value = t(oauthErrorKey(reason));
+    // The failure is a wire CODE (`OAuthError::as_str`), rendered from
+    // hikari's shared table rather than an app-side dictionary: that table
+    // names every code the server can write (including the six this view
+    // used to fold into one sentence) and keeps an unknown code on screen
+    // instead of swallowing it.
+    failureCode.value = reason;
     return;
   }
   if (unlock !== undefined) {
@@ -330,7 +342,7 @@ async function claim(code: string): Promise<void> {
     await router.push(landingPath(result.return_to));
   } catch (e) {
     phase.value = "failed";
-    failureText.value = t("err.handoffInvalid");
+    failureCode.value = "";
     toastError(e);
   } finally {
     pendingGens.delete("claim");
@@ -523,6 +535,25 @@ function onVerifyBack(): void {
   if (unlockAddress.value !== null) verifyOpen.value = true;
 }
 
+/** hikari's own translator: the error-code table's sentences live in
+ *  hikari's bundles (all eleven locales), so the codes read in the same
+ *  voice as the hand-off screen around them. */
+const { t: hkTranslate } = useI18n();
+
+/** The failed screen's line: the table's sentence for the parked code, or
+ *  the exchange's own copy when no code was parked. Derived, not stored, so
+ *  switching language on a failed screen re-renders the sentence. */
+const failureText = computed(() => {
+  void locale();
+  // The sentence is hikari's (family-neutral); the remedy for the two
+  // reasons where it matters — an unlinked identity, an unconfigured
+  // provider — is ayane's own, appended by the shared helper so the failed
+  // screen and the account page can never disagree.
+  return failureCode.value
+    ? signInFailureLine(failureCode.value, hkTranslate)
+    : t("err.handoffInvalid");
+});
+
 /** The failed screen's one action: back to the sign-in card. */
 function onHandoffBack(): void {
   phase.value = "form";
@@ -531,7 +562,12 @@ function onHandoffBack(): void {
 </script>
 
 <template>
-  <div class="login-page">
+  <!-- The family's page shell (hikari's HkAuthScreen): header strip, a
+       stage that centres whatever the phase renders, footer. The phase
+       used to sit in a hand-rolled `min-height: 100vh; flex` box — the
+       exact geometry hikari lifted out of the apps, so the centring
+       contract lives there instead of here. -->
+  <HkAuthScreen>
     <HkAuthHandoff v-if="phase === 'completing'" status="completing" :logo-src="logoUrl" />
     <HkAuthHandoff
       v-else-if="phase === 'failed'"
@@ -598,14 +634,5 @@ function onHandoffBack(): void {
       @verify="onVerify"
       @verify-back="onVerifyBack"
     />
-  </div>
+  </HkAuthScreen>
 </template>
-
-<style scoped lang="scss">
-.login-page {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-</style>
