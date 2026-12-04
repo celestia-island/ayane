@@ -71,6 +71,16 @@ describe("the passkey card is always offered", () => {
     expect(source).not.toContain("passkeyReady");
     expect(source).not.toContain("passkeyOffered");
   });
+
+  it("an always-offered surface still respects the mailbox lock (R4 finding)", () => {
+    // The roster rows' ⋯ menu and the rename dialog's Save carry the
+    // lock gate like every sibling row action; the handlers re-check it.
+    // MUT:passkey-lock-gates — dropping either attribute or a handler
+    // guard reddens this.
+    expect(source).toContain(':disabled="!canChange || passkeyBusy"');
+    expect(source).toContain(':disabled="!canChange"\n          @click="applyRename');
+    expect(source).toContain("if (!entry || !canChange.value) return;");
+  });
 });
 
 describe("the roster's states", () => {

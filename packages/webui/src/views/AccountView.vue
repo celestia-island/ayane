@@ -332,7 +332,9 @@ async function enrollPasskey(): Promise<void> {
 }
 
 async function applyRename(entry: PasskeyEntry | null): Promise<void> {
-  if (!entry) return;
+  // A locked session owes the mailbox password before any way-in moves
+  // (the server refuses regardless; the guard keeps the posture honest).
+  if (!entry || !canChange.value) return;
   const name = passkeyNewName.value.trim();
   if (!name || name === entry.name) {
     passkeyRenaming.value = null;
@@ -353,7 +355,9 @@ async function applyRename(entry: PasskeyEntry | null): Promise<void> {
 
 async function dropPasskey(): Promise<void> {
   const entry = passkeyRemoving.value;
-  if (!entry) return;
+  // Same lock posture as applyRename: the server refuses a locked
+  // session's passkey mutations; the guard keeps the affordance honest.
+  if (!entry || !canChange.value) return;
   passkeyBusy.value = true;
   try {
     await deletePasskey(entry.id);
@@ -677,7 +681,7 @@ onMounted(async () => {
                   { key: 'rename', label: t('account.passkeyRename') },
                   { key: 'remove', label: t('account.passkeyRemove'), icon: Trash2, danger: true },
                 ]"
-                :disabled="passkeyBusy"
+                :disabled="!canChange || passkeyBusy"
                 @select="
                   (item: HkMenuItem) =>
                     item.key === 'rename' ? startRename(entry) : (passkeyRemoving = entry)
@@ -722,7 +726,11 @@ onMounted(async () => {
         <HkButton variant="ghost" :disabled="passkeyBusy" @click="passkeyRenaming = null">
           {{ t("admin.cancel") }}
         </HkButton>
-        <HkButton :loading="passkeyBusy" @click="applyRename(renamingEntry)">
+        <HkButton
+          :loading="passkeyBusy"
+          :disabled="!canChange"
+          @click="applyRename(renamingEntry)"
+        >
           {{ t("admin.save") }}
         </HkButton>
       </template>
