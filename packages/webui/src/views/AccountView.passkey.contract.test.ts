@@ -113,6 +113,16 @@ describe("the passkey card is always offered", () => {
     // The rename dialog's Save, anchored on its own click binding.
     expect(source).toContain(':disabled="!canChange"\n          @click="applyRename');
 
+    // The empty state's add button carries the same gate at its own site
+    // (R12: the row menu's twin used to satisfy a file-wide check).
+    const addBtnAt = source.indexOf('@click="openPasskeyEnroll()"');
+    expect(addBtnAt).toBeGreaterThan(0);
+    const addBtnTagAt = source.lastIndexOf("<HkButton", addBtnAt);
+    const addBtnTagEnd = source.indexOf(">", addBtnAt);
+    expect(source.slice(addBtnTagAt, addBtnTagEnd)).toContain(
+      ':disabled="!canChange || passkeyBusy"',
+    );
+
     // Both handlers re-check the lock themselves (severally, not jointly):
     // applyRename's guard, then dropPasskey's, each in its own function.
     const applyAt = source.indexOf("async function applyRename");
@@ -198,6 +208,13 @@ describe("the roster's states", () => {
     const tail = catchBody.slice(catchBody.indexOf("return;", notConfiguredAt));
     expect(tail).toContain("passkeys.value = [];");
     expect(tail).toContain("passkeyUnknown.value = true;");
+    // The settle latch is the hinge between "loading" and "answered":
+    // without this pin, dropping the finally's write reintroduces the
+    // skeleton-forever defect silently (R12).
+    // MUT:passkey-settle-latch — deleting the finally's write reddens
+    // this.
+    const finallyBody = loadBody.slice(catchEnd);
+    expect(finallyBody).toContain("passkeyLoaded.value = true;");
   });
 
   it("the roster skeleton is the loading lane only", () => {

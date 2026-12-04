@@ -37,6 +37,13 @@ describe("the rules list's empty slot", () => {
     const emptyCopyAt = body.indexOf('t("net.lists.empty")');
     expect(emptyCopyAt).toBeGreaterThan(failedAt);
     expect(body.indexOf('v-else')).toBeGreaterThan(body.indexOf('v-if="loading"'));
+    // The whole lane rides in the rows' inset — full-bleed bars would be
+    // cut by the card's rounded corners (R12: the sibling view's lane was
+    // pinned while this one walked back in silently).
+    // MUT:lists-inset-lane — unwrapping the lane reddens this.
+    const laneAt = body.indexOf('class="ay-card-loading"');
+    expect(laneAt).toBeGreaterThan(0);
+    expect(laneAt).toBeLessThan(body.indexOf("<HkSkeletonList"));
   });
 
   it("the load records its own failure", () => {
