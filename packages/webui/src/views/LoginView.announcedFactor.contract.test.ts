@@ -253,6 +253,17 @@ describe("the verify card announces the server's factor set", () => {
         expect((table[key] as string).length, `${name}: ${key} non-empty`).toBeGreaterThan(0);
       }
     }
+    // PER-LOCALE PAIRWISE DISTINCTNESS (R9-t2-c: swapping two keys'
+    // values within one locale survived the flattened-set membership
+    // test) — each locale's three keys must be pairwise different.
+    for (const [name, table] of Object.entries(TABLES)) {
+      expect(table["login.unlock.passkeyOnly"], `${name}: passkeyOnly ≠ alreadyRegistered`)
+        .not.toBe(table["account.passkeyAlreadyRegistered"]);
+      expect(table["login.unlock.passkeyOnly"], `${name}: passkeyOnly ≠ edgeAdvisory`)
+        .not.toBe(table["account.passkeyEdgeAdvisory"]);
+      expect(table["account.passkeyAlreadyRegistered"], `${name}: alreadyRegistered ≠ edgeAdvisory`)
+        .not.toBe(table["account.passkeyEdgeAdvisory"]);
+    }
     // SET DISJOINTNESS across locales (stronger than per-pair identity):
     // R3-t2-c caught passkeyOnly == alreadyRegistered in ar/pt; R7-t6-c
     // caught edgeAdvisory == alreadyRegistered in every locale at once
