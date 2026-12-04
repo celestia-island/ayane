@@ -544,6 +544,16 @@ describe("the enrolment flow classifies the authenticator's refusals (WP-C)", ()
     // law: err.path, never the message prose) — R1-t2-a.
     expect(source).toContain('err.path === "Passkey.AlreadyRegistered"');
     expect(source).not.toContain('includes("Passkey.AlreadyRegistered")');
+    // The branch BODY reads the friendly key (R7-t6-b M5c: reverting the
+    // assignment to generic prose while keeping the branch shape survived
+    // everything). Bounded: between the arm's condition and the else's
+    // generic assignment, only the friendly form may appear.
+    const armAt = source.indexOf('kind === "already_registered" ||');
+    const elseAt = source.indexOf('passkeyError.value = String(err instanceof Error', armAt);
+    expect(elseAt).toBeGreaterThan(armAt);
+    const armBlock = source.slice(armAt, elseAt);
+    expect(armBlock).toContain('passkeyError.value = t("account.passkeyAlreadyRegistered")');
+    expect(armBlock).not.toContain('passkeyError.value = String');
     // The util maps the browser's error name.
     expect(classifyPasskeyFailure(new DOMException("dup", "InvalidStateError"))).toBe(
       "already_registered",
