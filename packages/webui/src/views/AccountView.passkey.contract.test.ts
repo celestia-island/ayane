@@ -110,6 +110,20 @@ describe("the passkey card is always offered", () => {
       ':disabled="!canChange || passkeyBusy"',
     );
 
+    // The security row's ⋯ (manage) is the enrolment window's entry from
+    // the security card — its gate is its own site (R13: the only lock
+    // gate with no pin; removing it was invisible).
+    // MUT:passkey-manage-gate — deleting the attribute reddens this.
+    const manageAt = source.indexOf("t('account.passkeyManage')");
+    expect(manageAt).toBeGreaterThan(0);
+    const manageTagAt = source.lastIndexOf("<HkRowActions", manageAt);
+    expect(manageTagAt).toBeGreaterThan(0);
+    const manageTagEnd = source.indexOf("/>", manageAt);
+    expect(manageTagEnd).toBeGreaterThan(manageAt);
+    expect(source.slice(manageTagAt, manageTagEnd)).toContain(
+      ':disabled="!canChange"',
+    );
+
     // The rename dialog's Save, anchored on its own click binding.
     expect(source).toContain(':disabled="!canChange"\n          @click="applyRename');
 

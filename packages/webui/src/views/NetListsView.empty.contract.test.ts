@@ -44,6 +44,20 @@ describe("the rules list's empty slot", () => {
     const laneAt = body.indexOf('class="ay-card-loading"');
     expect(laneAt).toBeGreaterThan(0);
     expect(laneAt).toBeLessThan(body.indexOf("<HkSkeletonList"));
+
+    // BOTH rule cards share this slot shape — the switches card's own
+    // #empty sits further down and needs its own scoped check (R13: the
+    // rules window never reaches it, so unwrapping that lane was green).
+    // MUT:lists-switches-inset-lane — unwrapping the switches lane
+    // reddens this.
+    const switchesEmptyAt = source.indexOf("<template #empty>", emptyAt + 1);
+    expect(switchesEmptyAt).toBeGreaterThan(emptyAt);
+    const switchesBody = source.slice(switchesEmptyAt, switchesEmptyAt + 300);
+    const switchesLaneAt = switchesBody.indexOf('class="ay-card-loading"');
+    expect(switchesLaneAt).toBeGreaterThan(0);
+    const switchesSkeletonAt = switchesBody.indexOf("<HkSkeletonList");
+    expect(switchesSkeletonAt).toBeGreaterThan(switchesLaneAt);
+    expect(switchesBody).toContain(':count="SWITCHES.length"');
   });
 
   it("the load records its own failure", () => {
