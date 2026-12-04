@@ -2325,10 +2325,14 @@ async fn a_failing_provider_leg_is_logged_by_its_outcome_with_its_elapsed_time()
         [level_shape(
             "provider token exchange",
             "WARN",
-            &["provider=github", "outcome=http_status_401"]
+            &["provider=github", "outcome=http_status_401", "kind=unknown"]
         )]
     );
     assert!(log.events_since(mark, "provider userinfo fetch").is_empty());
+    // The CALLBACK event carries no `kind`: it has no error object, only
+    // the closed problem enum (its `outcome` already IS the class). The
+    // kind rides the LEG events, which is where a transport failure is
+    // diagnosed.
     assert_eq!(
         shapes_since(&log, mark, "provider sign-in callback"),
         [level_shape(
@@ -2362,7 +2366,7 @@ async fn a_failing_provider_leg_is_logged_by_its_outcome_with_its_elapsed_time()
         [level_shape(
             "provider userinfo fetch",
             "WARN",
-            &["provider=github", "outcome=timeout"]
+            &["provider=github", "outcome=timeout", "kind=unknown"]
         )]
     );
     assert!(log.events_since(mark, "provider userinfo fetch")[0]
@@ -2381,7 +2385,11 @@ async fn a_failing_provider_leg_is_logged_by_its_outcome_with_its_elapsed_time()
         [level_shape(
             "provider token exchange",
             "WARN",
-            &["provider=github", "outcome=unreadable_answer"]
+            &[
+                "provider=github",
+                "outcome=unreadable_answer",
+                "kind=unknown"
+            ]
         )]
     );
 
@@ -2396,7 +2404,7 @@ async fn a_failing_provider_leg_is_logged_by_its_outcome_with_its_elapsed_time()
         [level_shape(
             "provider token exchange",
             "WARN",
-            &["provider=github", "outcome=transport_error"]
+            &["provider=github", "outcome=transport_error", "kind=unknown"]
         )]
     );
 
@@ -2415,7 +2423,7 @@ async fn a_failing_provider_leg_is_logged_by_its_outcome_with_its_elapsed_time()
         [level_shape(
             "provider token exchange",
             "WARN",
-            &["provider=github", "outcome=transport_error"]
+            &["provider=github", "outcome=transport_error", "kind=unknown"]
         )]
     );
     // MUT:secret-in-span-field — the no-secrets read covers every case
