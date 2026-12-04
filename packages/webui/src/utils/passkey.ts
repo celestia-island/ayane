@@ -85,9 +85,13 @@ export function rpIdValidForOrigin(rpId: string, origin: string): boolean {
   try {
     // .hostname (not .host): the RP ID never carries a port, and a
     // non-default-port deployment must not fail the pre-flight — the
-    // server's own origin handling strips the port the same way.
+    // server's own origin handling strips the port the same way. BOTH
+    // sides canonicalise through the URL parser (punycode + lowercase):
+    // a unicode-configured RP ID compared raw against the punycode
+    // hostname refused legitimate deployments (R10-t3-a).
+    const rp = new URL(`https://${rpId}`).hostname;
     const host = new URL(origin).hostname;
-    return host === rpId || host.endsWith(`.${rpId}`);
+    return host === rp || host.endsWith(`.${rp}`);
   } catch {
     return false;
   }

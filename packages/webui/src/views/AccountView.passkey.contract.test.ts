@@ -556,6 +556,11 @@ describe("the enrolment flow classifies the authenticator's refusals (WP-C)", ()
     expect(rpIdValidForOrigin("example.test", "https://mail.example.test")).toBe(true);
     expect(rpIdValidForOrigin("other.test", "https://mail.example.test")).toBe(false);
     expect(rpIdValidForOrigin("example.test", "not a url")).toBe(false);
+    // Both sides canonicalise: unicode RP IDs (punycode'd on comparison)
+    // and case-insensitivity (R10-t3-a's S2).
+    expect(rpIdValidForOrigin("例え.test", "https://例え.test")).toBe(true);
+    expect(rpIdValidForOrigin("EXAMPLE.TEST", "https://mail.example.test")).toBe(true);
+    expect(rpIdValidForOrigin("例え.test", "https://xn--r8jz45g.test")).toBe(true);
     // Both ceremonies carry the GATE LINE — R1-t2-a: the occurrence
     // count included doc comments, so deleting one call site still
     // passed. Count the exact gate lines instead.
