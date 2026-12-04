@@ -266,10 +266,6 @@ function openPasskeyEnroll(): void {
   passkeyEnrolling.value = true;
 }
 
-/** The header "+": this page's one create action — enrol a passkey —
- *  visible only where a relying party is configured (the row and the
- *  roster follow the same posture). The form lives in the enrolment
- *  window (the 2026-12-01 ruling), never in the page body. */
 /** The header "+": this page's one create action — enrol a passkey.
  *  Always offered (the chest posture: hiding the tile behind a
  *  capability or config probe made users believe passkey was missing

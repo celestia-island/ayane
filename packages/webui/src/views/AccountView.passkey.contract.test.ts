@@ -52,8 +52,11 @@ describe("the passkey card is always offered", () => {
     const body = source.slice(dialogAt, dialogAt + 1200);
     expect(body).toContain("v-if=\"!passkeyPlatformOk\"");
     expect(body).toContain("t('account.passkeyUnsupported')");
-    // ...and the submit is impossible where the ceremony cannot run.
-    expect(body).toContain("!passkeyPlatformOk");
+    // ...and the ceremony submit is impossible where it cannot run:
+    // the exact attribute, not merely the expression's presence (the
+    // hint's v-if carries the same substring — R2's vacuous-assertion
+    // finding; MUT:passkey-submit-gate pins the attribute).
+    expect(body).toContain(':disabled="!canChange || !passkeyPlatformOk"');
   });
 
   it("the refusal is matched on the structured path, never the message prose", () => {
