@@ -178,16 +178,28 @@ describe("the roster's states", () => {
     // MUT:passkey-refusal-not-a-fact — collapsing the unknown state back
     // into the empty one reddens this.
     const emptySlotAt = source.indexOf("<template #empty>", source.indexOf("passkeyRoster"));
-    const emptyBody = source.slice(emptySlotAt, emptySlotAt + 1600);
+    // Wide enough for BOTH arms (unknown + settled-empty): element-scoped
+    // finds inside, not a fixed window that shrinks under edits.
+    const emptyBody = source.slice(emptySlotAt, emptySlotAt + 2600);
     // The unknown branch leads, keyed on its own flag.
     expect(emptyBody).toContain('v-if="passkeyUnknown"');
     const unknownAt = emptyBody.indexOf('v-if="passkeyUnknown"');
     expect(unknownAt).toBeGreaterThan(0);
     expect(emptyBody).toContain("t('account.passkeyUnknownTitle')");
     expect(emptyBody).toContain("t('account.passkeyUnknownHint')");
-    // The genuine empty state is the `v-else` arm.
-    const elseAt = emptyBody.indexOf("<HkEmptyState\n            v-else");
-    expect(elseAt).toBeGreaterThan(unknownAt);
+    // The genuine empty state is the SECOND arm — found structurally:
+    // the unknown tag OPENS before its own v-if attribute, so the next
+    // HkEmptyState after that attribute is the settled-empty one
+    // (R19: M21–M23 reddened on a whitespace-verbatim literal rather
+    // than the property; this match is structural instead).
+    const vifAt = emptyBody.indexOf('v-if="passkeyUnknown"');
+    expect(vifAt).toBeGreaterThan(0);
+    const unknownTagAt = emptyBody.lastIndexOf("<HkEmptyState", vifAt);
+    expect(unknownTagAt).toBeGreaterThan(0);
+    const elseTagAt = emptyBody.indexOf("<HkEmptyState", vifAt);
+    expect(elseTagAt).toBeGreaterThan(vifAt);
+    const elseBody = emptyBody.slice(elseTagAt, elseTagAt + 300);
+    expect(elseBody).toContain("t('account.passkeyEmptyTitle')");
     // ...and the flag is driven by the refusal path only.
     const loadAt = source.indexOf("async function loadPasskeys");
     const loadBody = source.slice(loadAt, source.indexOf("async function enrollPasskey"));

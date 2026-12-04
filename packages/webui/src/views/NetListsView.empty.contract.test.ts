@@ -60,6 +60,17 @@ describe("the rules list's empty slot", () => {
     expect(switchesBody).toContain(':count="SWITCHES.length"');
   });
 
+  it("a good read lands the server's data (R19 finding)", () => {
+    // MUT:lists-success-lands-data — replacing the success assignments
+    // (a healthy deployment rendering "No rules yet") reddens this.
+    const loadAt = source.indexOf("async function load");
+    const loadBody = source.slice(loadAt, source.indexOf("onMounted(load)"));
+    const tryEnd = loadBody.indexOf("} catch");
+    const tryBody = loadBody.slice(0, tryEnd);
+    expect(tryBody).toContain("rules.allowlist = result.allowlist;");
+    expect(tryBody).toContain("rules.denylist = result.denylist;");
+  });
+
   it("the load records its own failure", () => {
     // MUT:lists-failure-flag — removing the flag's set or reset reddens
     // this.
@@ -72,9 +83,16 @@ describe("the rules list's empty slot", () => {
     expect(loadBody).toContain("loadFailed.value = true;");
     // The refusal also clears the data: stale rules posing as a fresh
     // answer would keep the failure state unreachable (R17 — the
-    // precedence fix; MUT:lists-failure-clears-rows).
-    expect(loadBody).toContain("rules.allowlist = [];");
-    expect(loadBody).toContain("rules.denylist = [];");
+    // precedence fix). The clears are asserted inside the catch slice,
+    // severally (R19: a decoy in the try block satisfied a loadBody-wide
+    // check; this view has no NotConfigured arm — that anchor belongs to
+    // AccountView's roster loader).
+    const catchStart = loadBody.indexOf("} catch");
+    expect(catchStart).toBeGreaterThan(0);
+    const catchBody = loadBody.slice(catchStart, loadBody.indexOf("} finally"));
+    expect(catchBody).toContain("rules.allowlist = [];");
+    expect(catchBody).toContain("rules.denylist = [];");
+    expect(catchBody).toContain("variants[key] = false;");
   });
 
   it("a refused read wins over stale rows in BOTH cards (R17 precedence)", () => {
