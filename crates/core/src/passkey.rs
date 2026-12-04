@@ -46,6 +46,11 @@ pub const ERR_NOT_CONFIGURED: &str = "Passkey.NotConfigured";
 /// The generic ceremony failure: one voice for every failed step.
 pub const ERR_INVALID: &str = "Passkey.Invalid";
 
+/// The presented credential is already enrolled: the UI answers with the
+/// chest posture's inline hint ("use it to sign in") instead of a generic
+/// failure. Distinct from [`ERR_INVALID`] so the panel can classify.
+pub const ERR_ALREADY_REGISTERED: &str = "Passkey.AlreadyRegistered";
+
 /// The ceremony configuration, `None` when this deployment offers no
 /// passkeys at all.
 fn ceremony_config(app: &AppState) -> Option<(String, Vec<String>)> {
@@ -392,8 +397,18 @@ pub async fn account_register(
             .iter()
             .any(|passkey| passkey.id == credential_id)
         {
+            // Chest's posture: a duplicate enrolment is a DISTINCT
+            // outcome (the browser's InvalidStateError maps to it) so the
+            // panel can answer "use it to sign in" instead of a generic
+            // failure. Reachability: a WebAuthn authenticator answers a
+            // same-store duplicate create() with InvalidStateError
+            // CLIENT-side, so this arm is reachable only from a client
+            // that bypasses the browser ceremony (RP-mandate refusals,
+            // API callers) — the panel UX rides on the browser
+            // classification, and this split keeps the API contract for
+            // the crafted-attestation test follow-up.
             return Err(AppError::new(
-                ERR_INVALID,
+                ERR_ALREADY_REGISTERED,
                 "this credential is already enrolled on the account",
             ));
         }

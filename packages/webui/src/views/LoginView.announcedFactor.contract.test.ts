@@ -242,12 +242,49 @@ describe("the verify card announces the server's factor set", () => {
     // MUT:i18n-key-exists — R5-B's S-f: deleting the `en` entry left all
     // suites green and the toast rendered the literal key. Mirrors
     // loginClaim.contract.test.ts's every-locale precedent.
-    const key = "login.unlock.passkeyOnly";
+    const keys = [
+      "login.unlock.passkeyOnly",
+      "account.passkeyAlreadyRegistered",
+      "account.passkeyEdgeAdvisory",
+    ];
     for (const [name, table] of Object.entries(TABLES)) {
-      expect(table[key], `${name} carries ${key}`).toBeTypeOf("string");
-      expect((table[key] as string).length, `${name}: ${key} non-empty`).toBeGreaterThan(0);
+      for (const key of keys) {
+        expect(table[key], `${name} carries ${key}`).toBeTypeOf("string");
+        expect((table[key] as string).length, `${name}: ${key} non-empty`).toBeGreaterThan(0);
+      }
     }
-    expect(t(key)).not.toBe(key);
+    // PER-LOCALE PAIRWISE DISTINCTNESS (R9-t2-c: swapping two keys'
+    // values within one locale survived the flattened-set membership
+    // test) — each locale's three keys must be pairwise different.
+    for (const [name, table] of Object.entries(TABLES)) {
+      expect(table["login.unlock.passkeyOnly"], `${name}: passkeyOnly ≠ alreadyRegistered`)
+        .not.toBe(table["account.passkeyAlreadyRegistered"]);
+      expect(table["login.unlock.passkeyOnly"], `${name}: passkeyOnly ≠ edgeAdvisory`)
+        .not.toBe(table["account.passkeyEdgeAdvisory"]);
+      expect(table["account.passkeyAlreadyRegistered"], `${name}: alreadyRegistered ≠ edgeAdvisory`)
+        .not.toBe(table["account.passkeyEdgeAdvisory"]);
+    }
+    // SET DISJOINTNESS across locales (stronger than per-pair identity):
+    // R3-t2-c caught passkeyOnly == alreadyRegistered in ar/pt; R7-t6-c
+    // caught edgeAdvisory == alreadyRegistered in every locale at once
+    // (a per-locale `not.toBe` passes when ALL locales collapse onto the
+    // same foreign sentence). No passkey-copy value may ever equal an
+    // already-registered value in ANY locale.
+    // Only the two COPY keys are compared — the already-registered key's
+    // own values are the reference set, not members of the copy set.
+    const copyKeys = keys.filter((k) => k !== "account.passkeyAlreadyRegistered");
+    const copyValues = new Set(copyKeys.flatMap((k) => Object.values(TABLES).map((t) => t[k])));
+    const registeredValues = new Set(
+      Object.values(TABLES).map((t) => t["account.passkeyAlreadyRegistered"]),
+    );
+    for (const v of copyValues) {
+      expect(registeredValues.has(v), `copy leaked into alreadyRegistered: ${v.slice(0, 30)}…`).toBe(false);
+    }
+    // The en table is the copy's source of truth: the passkeyOnly slot
+    // must not carry the already-registered sentence (R13-A CA/CD/CH:
+    // inequality alone missed wrong-distinct-prose and full swaps).
+    expect(TABLES.en["login.unlock.passkeyOnly"]).not.toContain("already registered");
+    expect(TABLES.en["account.passkeyAlreadyRegistered"]).toContain("already registered");
   });
 
   it("the opening lanes stay two (no passkey tab on the login page)", () => {

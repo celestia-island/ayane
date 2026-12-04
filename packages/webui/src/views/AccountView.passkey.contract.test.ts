@@ -23,9 +23,15 @@
  * MUT:roster-empty-is-explicit — putting a skeleton back into the
  * roster's empty slot reddens this.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { passkeySupported } from "../utils/passkey";
+import {
+  classifyPasskeyFailure,
+  isEdgeLike,
+  passkeySupported,
+  rpIdValidForOrigin,
+} from "../utils/passkey";
+import accountViewSource from "./AccountView.vue?raw";
 import netListsViewSource from "./NetListsView.vue?raw";
 import netMcpViewSource from "./NetMcpView.vue?raw";
 import usersViewSource from "./UsersView.vue?raw";
@@ -523,5 +529,82 @@ describe("the roster's states", () => {
       );
       from = at + 1;
     }
+  });
+});
+
+describe("the enrolment flow classifies the authenticator's refusals (WP-C)", () => {
+  const source = accountViewSource.replace(/<!--[\s\S]*?-->/g, "");
+
+  it("MUT:already-registered-classified — a re-enrolment is the friendly outcome", () => {
+    // The browser's InvalidStateError AND the server's named refusal both
+    // classify to the already-registered copy (R12-A chest parity).
+    expect(source).toContain('classifyPasskeyFailure(err)');
+    expect(source).toContain('kind === "already_registered"');
+    // The server refusal is matched on the STRUCTURED path (the master
+    // law: err.path, never the message prose) — MUT:already-registered-structured.
+    expect(source).toContain('err.path === "Passkey.AlreadyRegistered"');
+    expect(source).not.toContain('includes("Passkey.AlreadyRegistered")');
+    // The branch BODY reads the friendly key (R7-t6-b M5c: reverting the
+    // assignment to generic prose while keeping the branch shape survived
+    // everything). Bounded: between the arm's condition and the else's
+    // generic assignment, only the friendly form may appear.
+    const armAt = source.indexOf('kind === "already_registered" ||');
+    const elseAt = source.indexOf('passkeyError.value = String(err instanceof Error', armAt);
+    expect(elseAt).toBeGreaterThan(armAt);
+    // The region INCLUDING the else's generic assignment: an appended
+    // overwrite after the else (R14-A's escape) would make the generic
+    // count 2 instead of the exactly-one legitimate else assignment.
+    const region = source.slice(armAt, elseAt + 240);
+    expect(region.split('passkeyError.value = String(err instanceof Error').length - 1).toBe(1);
+    const armBlock = source.slice(armAt, elseAt);
+    expect(armBlock).toContain('passkeyError.value = t("account.passkeyAlreadyRegistered")');
+    expect(armBlock).not.toContain('passkeyError.value = String');
+    // The util maps the browser's error name.
+    expect(classifyPasskeyFailure(new DOMException("dup", "InvalidStateError"))).toBe(
+      "already_registered",
+    );
+  });
+
+  it("MUT:rp-id-preflight — the ceremony refuses a mismatched RP ID by name", () => {
+    // C3 (chest parity): structural pre-check AFTER the options arrive.
+    expect(rpIdValidForOrigin("mail.example.test", "https://mail.example.test")).toBe(true);
+    expect(rpIdValidForOrigin("example.test", "https://mail.example.test")).toBe(true);
+    expect(rpIdValidForOrigin("other.test", "https://mail.example.test")).toBe(false);
+    expect(rpIdValidForOrigin("example.test", "not a url")).toBe(false);
+    // Both sides canonicalise: unicode RP IDs (punycode'd on comparison)
+    // and case-insensitivity (R10-t3-a's S2).
+    expect(rpIdValidForOrigin("例え.test", "https://例え.test")).toBe(true);
+    expect(rpIdValidForOrigin("EXAMPLE.TEST", "https://mail.example.test")).toBe(true);
+    expect(rpIdValidForOrigin("例え.test", "https://xn--r8jz45g.test")).toBe(true);
+    // Both ceremonies carry the GATE LINE — R1-t2-a: the occurrence
+    // count included doc comments, so deleting one call site still
+    // passed. Count the exact gate lines instead.
+    expect(passkeyUtilSource.match(/if \(!rpIdValidForOrigin\(options\.rp_id, window\.location\.origin\)\)/g)?.length ?? 0).toBe(2);
+    // And the port must NOT break the pre-flight (R1-t2-c S0): hostname,
+    // not host.
+    expect(passkeyUtilSource).toContain("new URL(origin).hostname");
+  });
+
+  it("MUT:edge-dual-store-advisory — the enrolment editor warns on Edge", () => {
+    // C4 (chest parity): Edge keeps two passkey stores; the advisory is
+    // UA-triggered inside the enrolment editor.
+    // INSIDE the enrolment form (after the unsupported hint), not
+    // card-wide — R1-t2-c: a card-level banner nagged every Edge visitor
+    // whether or not they were enrolling.
+    const formUnsupported = source.indexOf(":message=\"t('account.passkeyUnsupported')\"");
+    const edgeAt = source.indexOf('v-if="edgeLike"');
+    const formError = source.indexOf('v-if="passkeyError"');
+    expect(formUnsupported).toBeGreaterThan(0);
+    expect(edgeAt).toBeGreaterThan(formUnsupported);
+    expect(formError).toBeGreaterThan(edgeAt);
+    expect(source).toContain(":message=\"t('account.passkeyEdgeAdvisory')\"");
+    // The UA MATCH itself (R1-t2-b M5: `isEdgeLike() → false` survived the
+    // type-only pin) — behaviour, not just type.
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0" });
+    expect(isEdgeLike()).toBe(true);
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" });
+    expect(isEdgeLike()).toBe(false);
+    vi.unstubAllGlobals();
+    expect(isEdgeLike()).toBeTypeOf("boolean");
   });
 });
