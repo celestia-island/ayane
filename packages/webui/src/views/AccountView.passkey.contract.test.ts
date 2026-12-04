@@ -60,6 +60,13 @@ describe("the passkey card is always offered", () => {
     expect(lockTryBody).toContain(
       "\n    locked.value = whoami.needs_mailbox_password;",
     );
+    // R31 M7b: the pinned line is dead if an early return precedes it
+    // (a locked mailbox returning before the assignment leaves every
+    // gate reading "unknown"). The try body is plain assignments — no
+    // return anywhere.
+    // MUT:passkey-lock-reachability — planting a return above the
+    // assignment reddens this.
+    expect(lockTryBody).not.toContain("return");
     const preResetAt = lockLoadBody.indexOf("locked.value = null;");
     expect(preResetAt).toBeGreaterThan(0);
     expect(preResetAt).toBeLessThan(lockTryStart);
@@ -162,10 +169,16 @@ describe("the passkey card is always offered", () => {
     const renameWindow = source.slice(renameTagAt, renameEnd);
     expect(renameWindow).toContain(':closable="!passkeyBusy"');
     expect(renameWindow).toContain(':model-value="passkeyRenaming !== null"');
-    // ...and the opener short-circuits while a ceremony is live.
+    // ...and the opener short-circuits while a ceremony is live, BEFORE
+    // the window opens (R31 M14: the guard after the open reopens the
+    // window mid-ceremony — R24's two-concurrent-credentials defect).
+    // MUT:passkey-opener-order — moving the guard below the open
+    // reddens this.
     const openAt = source.indexOf("function openPasskeyEnroll");
     const openBody = source.slice(openAt, openAt + 240);
-    expect(openBody).toContain("if (passkeyBusy.value) return;");
+    const guardAt = openBody.indexOf("if (passkeyBusy.value) return;");
+    expect(guardAt).toBeGreaterThan(0);
+    expect(guardAt).toBeLessThan(openBody.indexOf("passkeyEnrolling.value = true;"));
   });
 
   it("every way-in action on the page carries the lock gate (R28 finding)", () => {
@@ -175,6 +188,18 @@ describe("the passkey card is always offered", () => {
     // for a locked session (R28's rendered probe: unlink enabled while
     // password/TOTP/manage/roster were disabled).
     expect(source.match(/:disabled="!canChange"/g)?.length).toBe(6);
+    // The password row's gate: its own tag too (R31 M10 — the count was
+    // its only cover; a decoy on the rename Cancel kept it at six).
+    // MUT:passkey-password-row-gate — dropping it reddens this.
+    const passwordAt = source.indexOf('@select="openPasswordModal()"');
+    expect(passwordAt).toBeGreaterThan(0);
+    const passwordTagAt = source.lastIndexOf("<HkRowActions", passwordAt);
+    expect(passwordTagAt).toBeGreaterThan(0);
+    const passwordTagEnd = source.indexOf(">", passwordAt);
+    expect(passwordTagEnd).toBeGreaterThan(passwordAt);
+    expect(source.slice(passwordTagAt, passwordTagEnd)).toContain(
+      ':disabled="!canChange"',
+    );
     // The linked rows' unlink gate: anchored on its own select handler.
     const unlinkAt = source.indexOf('@select="unlinkTarget = identity"');
     expect(unlinkAt).toBeGreaterThan(0);
