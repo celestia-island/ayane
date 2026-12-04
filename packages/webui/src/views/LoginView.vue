@@ -12,7 +12,6 @@ import {
   HkLoginFlow,
   hkIsSameOriginPath,
   hkLoginPlanFromDiscovery,
-  oauthErrorText,
   useI18n,
   type HkLoginChannel,
   type HkLoginCredentialsChannel,
@@ -21,6 +20,7 @@ import {
 } from "@celestia-island/hikari";
 
 import { locale, t } from "../lib/i18n";
+import { signInFailureLine } from "../lib/signInRecovery";
 import { ensureLoginPolicy, loginPolicy } from "../lib/loginPolicy";
 import { toastError, toastSuccess } from "../lib/toast";
 
@@ -545,7 +545,13 @@ const { t: hkTranslate } = useI18n();
  *  switching language on a failed screen re-renders the sentence. */
 const failureText = computed(() => {
   void locale();
-  return failureCode.value ? oauthErrorText(failureCode.value, hkTranslate) : t("err.handoffInvalid");
+  // The sentence is hikari's (family-neutral); the remedy for the two
+  // reasons where it matters — an unlinked identity, an unconfigured
+  // provider — is ayane's own, appended by the shared helper so the failed
+  // screen and the account page can never disagree.
+  return failureCode.value
+    ? signInFailureLine(failureCode.value, hkTranslate)
+    : t("err.handoffInvalid");
 });
 
 /** The failed screen's one action: back to the sign-in card. */

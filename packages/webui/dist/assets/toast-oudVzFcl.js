@@ -1,1 +1,0 @@
-import{c as e,r as t}from"./i18n-CwYvvPZX.js";var n=e();function r(e){let r=e instanceof Error?e.message:String(e);console.error(r),r.startsWith(`Session.Required:`)||n.error(t(r))}function i(e){n.success(e)}function a(e){n.warning(e)}export{i as n,a as r,r as t};

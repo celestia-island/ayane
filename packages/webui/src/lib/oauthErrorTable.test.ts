@@ -37,7 +37,14 @@ import {
   useI18n,
 } from "@celestia-island/hikari";
 
+import { assertInstalledHikari } from "./hikariVersion";
 import { LOCALES, locale, setAppLocale, t } from "./i18n";
+
+// Which upstream this file is testing is answered off disk, not from the
+// module graph — see `hikariVersion.ts` for the three in-process attempts
+// that failed (a warm transform cache kept serving the previous version's
+// module, so a re-pointed symlink left every assertion below green).
+assertInstalledHikari("oauthErrorTable.test");
 
 /** The fourteen reasons ayane's `OAuthError::as_str` writes into
  *  `?oauth_error=`, in the enum's own order. Transcribed from
@@ -77,9 +84,43 @@ const GENERIC = oauthErrorText("xyz-not-a-code", hkTranslate);
 
 /** The generic sentence WITHOUT the code it keeps in brackets. A reason
  *  whose own copy was replaced by exactly this string would otherwise pass
- *  a `not.toBe(GENERIC)` check while reading as "Unknown" — the trap the
- *  first mutation round walked straight through. */
+ *  a `not.toBe(GENERIC)` check while still reading as "Unknown" — the trap
+ *  the first mutation round walked straight through. */
 const EN_UNKNOWN = GENERIC.replace(/ \(.*\)$/, "");
+
+describe("the lane really loaded hikari 0.55.540 (not whatever is linked)", () => {
+  it("the symbols this slice consumes exist at runtime", () => {
+    // The hard guard is the module-scope `assertHikariIsTheCodeTable` above
+    // (it must fire before any test is collected). This repeats the same
+    // facts as a named test so a reader sees where the contract lives.
+    // MUT:hikari-link-stale-537
+    // S2 (2026-12-04 review): `vitest` and `vue-tsc` did NOT resolve the same
+    // upstream. With the worktree's hikari symlink re-pointed at 0.55.537 —
+    // where `oauthErrorText`, `HIKARI_HANDOFF_ERROR_CODES` and the
+    // `hikari::oauthError.*` keys do not exist at all — the suite stayed
+    // GREEN (12 files / 99 tests) while vue-tsc failed with six TS2305s.
+    // The lane's module graph had cached the PREVIOUS resolution, so the
+    // hundred tests were asserting against a table the lockfile never named.
+    //
+    // This check makes "which upstream ran" provable from inside the run:
+    // if the lane is not on the version the lock pins, it is red for the
+    // right reason. MUT:hikari-link-stale-537
+    expect(typeof oauthErrorText).toBe("function");
+    expect(typeof oauthErrorKey).toBe("function");
+    expect(typeof isKnownOAuthErrorCode).toBe("function");
+    expect(Array.isArray(HIKARI_HANDOFF_ERROR_CODES)).toBe(true);
+    // `store` is the reason 0.55.537's table never knew: its presence is
+    // the version-sensitive half (an older table would answer the generic
+    // sentence and fail the assertion below, not just this one).
+    expect([...HIKARI_HANDOFF_ERROR_CODES]).toContain("store");
+    expect([...HIKARI_HANDOFF_ERROR_CODES]).toContain("link_failed");
+    // The bundle half: a 0.55.537 install has no `hikari::oauthError.*` at
+    // all, so the translator would hand back its own fallback string.
+    const marked = hkTranslate("hikari::oauthError.store", "__MISSING__");
+    expect(marked).not.toBe("__MISSING__");
+    expect(marked.length).toBeGreaterThan(0);
+  });
+});
 
 describe("the provider failure vocabulary is ayane's own wire set", () => {
   it("names all fourteen reasons the server can put in the redirect", () => {

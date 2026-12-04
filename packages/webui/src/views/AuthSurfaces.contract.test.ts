@@ -79,11 +79,12 @@ describe("no local provider-error dictionary", () => {
   });
 
   it("both call sites render the code through hikari's table", () => {
-    // One call per surface: the sign-in view's failed screen derives its
-    // sentence from the parked code, the account page's notice does too.
+    // Both surfaces go through ONE helper (`signInFailureLine`), which is
+    // the layer that reads hikari's table and appends ayane's remedy — so
+    // the sentence and the remedy cannot drift between the two screens.
     // MUT:oauth-code-rendered-raw (printing `?oauth_error=` verbatim).
-    expect(LOGIN.script).toContain("oauthErrorText(");
-    expect(ACCOUNT.script).toContain("oauthErrorText(");
+    expect(LOGIN.script).toContain("signInFailureLine(");
+    expect(ACCOUNT.script).toContain("signInFailureLine(");
     // The translator is hikari's own, so the sentence follows hikari's
     // active locale rather than the app's catalogue.
     expect(LOGIN.script).toContain("useI18n()");

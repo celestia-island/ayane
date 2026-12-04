@@ -394,6 +394,8 @@ const en: Table = {
   "account.linked.unlinked": "{provider} was unlinked",
   "account.linked.since": "Linked {date}",
   "account.linked.locked": "Unlock your mailbox to change its linked sign-ins.",
+  "login.recover.unlinked": "Sign in with your mailbox password first, then link it from the account page.",
+  "login.recover.unconfigured": "The setup lives under Admin · Domains.",
 };
 
 const zhHans: Table = {
@@ -739,6 +741,8 @@ const zhHans: Table = {
   "account.linked.unlinked": "已取消关联 {provider}",
   "account.linked.since": "关联于 {date}",
   "account.linked.locked": "请先解锁邮箱，再更改关联登录。",
+  "login.recover.unlinked": "请先用邮箱密码登录，再到账号页关联。",
+  "login.recover.unconfigured": "配置入口在「管理 · 域」。",
 };
 
 const zhHant: Table = {
@@ -1084,6 +1088,8 @@ const zhHant: Table = {
   "account.linked.unlinked": "已取消連結 {provider}",
   "account.linked.since": "連結於 {date}",
   "account.linked.locked": "請先解鎖信箱，再更改關聯登入。",
+  "login.recover.unlinked": "請先用信箱密碼登入，再到帳號頁連結。",
+  "login.recover.unconfigured": "設定入口在「管理 · 網域」。",
 };
 
 const ja: Table = {
@@ -1429,6 +1435,8 @@ const ja: Table = {
   "account.linked.unlinked": "{provider} の連結を解除しました",
   "account.linked.since": "{date} に連結",
   "account.linked.locked": "連結されたサインインを変更するには、先にメールボックスのロックを解除してください。",
+  "login.recover.unlinked": "先にメールボックスのパスワードでサインインし、アカウントページから連結してください。",
+  "login.recover.unconfigured": "設定は「管理 · ドメイン」にあります。",
 };
 
 const ko: Table = {
@@ -1774,6 +1782,8 @@ const ko: Table = {
   "account.linked.unlinked": "{provider} 연결이 해제됨",
   "account.linked.since": "{date}에 연결됨",
   "account.linked.locked": "연결된 로그인을 변경하려면 먼저 메일함 잠금을 해제하세요.",
+  "login.recover.unlinked": "먼저 메일함 비밀번호로 로그인한 다음 계정 페이지에서 연결하세요.",
+  "login.recover.unconfigured": "설정은 '관리 · 도메인'에 있습니다.",
 };
 
 const de: Table = {
@@ -2119,6 +2129,8 @@ const de: Table = {
   "account.linked.unlinked": "Verknüpfung mit {provider} gelöst",
   "account.linked.since": "Verknüpft am {date}",
   "account.linked.locked": "Entsperre dein Postfach, um seine verknüpften Anmeldungen zu ändern.",
+  "login.recover.unlinked": "Melde dich zuerst mit deinem Postfach-Passwort an und verknüpfe es dann auf der Kontoseite.",
+  "login.recover.unconfigured": "Die Einrichtung liegt unter Verwaltung · Domains.",
 };
 
 const fr: Table = {
@@ -2464,6 +2476,8 @@ const fr: Table = {
   "account.linked.unlinked": "{provider} a été délié",
   "account.linked.since": "Lié le {date}",
   "account.linked.locked": "Déverrouillez votre boîte pour modifier ses connexions liées.",
+  "login.recover.unlinked": "Connectez-vous d'abord avec le mot de passe de votre boîte, puis associez-la depuis la page compte.",
+  "login.recover.unconfigured": "La configuration se trouve dans Administration · Domaines.",
 };
 
 const es: Table = {
@@ -2809,6 +2823,8 @@ const es: Table = {
   "account.linked.unlinked": "{provider} se ha desvinculado",
   "account.linked.since": "Vinculado el {date}",
   "account.linked.locked": "Desbloquea tu buzón para cambiar sus inicios de sesión vinculados.",
+  "login.recover.unlinked": "Inicia sesión primero con la contraseña de tu buzón y luego vincúlalo desde la página de cuenta.",
+  "login.recover.unconfigured": "La configuración está en Administración · Dominios.",
 };
 
 const ru: Table = {
@@ -3154,6 +3170,8 @@ const ru: Table = {
   "account.linked.unlinked": "{provider} отвязан",
   "account.linked.since": "Привязан {date}",
   "account.linked.locked": "Разблокируйте ящик, чтобы менять привязанные способы входа.",
+  "login.recover.unlinked": "Сначала войдите с паролем ящика, затем привяжите его на странице аккаунта.",
+  "login.recover.unconfigured": "Настройка находится в разделе «Администрирование · Домены».",
 };
 
 const ar: Table = {
@@ -3498,6 +3516,8 @@ const ar: Table = {
   "account.linked.unlinked": "{provider} فُكّ رباطه",
   "account.linked.since": "مرتبط منذ {date}",
   "account.linked.locked": "افتح صندوق بريدك لتغيير عمليات الدخول المرتبطة به.",
+  "login.recover.unlinked": "سجّل الدخول أولًا بكلمة مرور صندوق بريدك، ثم اربطه من صفحة الحساب.",
+  "login.recover.unconfigured": "الإعداد موجود في «الإدارة · النطاقات».",
 };
 
 const pt: Table = {
@@ -3842,6 +3862,8 @@ const pt: Table = {
   "account.linked.unlinked": "{provider} foi desvinculado",
   "account.linked.since": "Vinculado em {date}",
   "account.linked.locked": "Desbloqueie sua caixa de correio para alterar seus logins vinculados.",
+  "login.recover.unlinked": "Entre primeiro com a senha da sua caixa de correio e vincule-o na página da conta.",
+  "login.recover.unconfigured": "A configuração fica em Administração · Domínios.",
 };
 
 const TABLES: Record<Locale, Table> = {

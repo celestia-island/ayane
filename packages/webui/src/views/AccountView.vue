@@ -20,7 +20,6 @@ import {
   HkSectionHeader,
   HkSkeletonList,
   HkTag,
-  oauthErrorText,
   useI18n,
   type HkMenuItem,
   type HkLoginDiscovery,
@@ -36,6 +35,7 @@ import {
 } from "../utils/passkey";
 import { avatarUrl, compressToAvatar, removeAvatar, setAvatar } from "../lib/avatar";
 import { locale, t } from "../lib/i18n";
+import { signInFailureLine } from "../lib/signInRecovery";
 import { rpc, RpcError } from "../lib/rpc";
 import { toastError, toastSuccess, toastWarning } from "../lib/toast";
 import { usePageCreateAction } from "../lib/pageChrome";
@@ -509,7 +509,7 @@ const { t: hkTranslate } = useI18n();
  *  switch re-renders it (hikari's table reads hikari's active locale). */
 const linkFailureText = computed(() => {
   void locale();
-  return linkFailure.value ? oauthErrorText(linkFailure.value, hkTranslate) : "";
+  return linkFailure.value ? signInFailureLine(linkFailure.value, hkTranslate) : "";
 });
 
 onMounted(async () => {
@@ -530,7 +530,7 @@ onMounted(async () => {
     // a few seconds, and the list below shows nothing changed.
     if (failed) {
       linkFailure.value = failed;
-      toastWarning(oauthErrorText(failed, hkTranslate));
+      toastWarning(signInFailureLine(failed, hkTranslate));
     }
   }
   await load();
