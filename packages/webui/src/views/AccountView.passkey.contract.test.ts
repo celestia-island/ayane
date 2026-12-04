@@ -399,6 +399,18 @@ describe("the roster's states", () => {
     expect(source.match(/unlockRedirect\(route\.fullPath\)/g)?.length).toBe(1);
   });
 
+  it("the dialog footers use the slot HkAdaptiveDialog actually reads (R35 finding)", () => {
+    // HkAdaptiveDialog reads the `footer` SLOT (either shell) and the
+    // `footerActions` PROP — never a `footerActions` slot. Every dialog
+    // here used `<template #footerActions>`, which no shell reads: its
+    // buttons (Cancel / Save / Add passkey / Enable TOTP) rendered
+    // NOWHERE. Probed empirically with the pinned 0.55.537 build.
+    // MUT:passkey-dialog-footer-slot — reverting a footer to
+    // `#footerActions` reddens this.
+    expect(source).not.toContain("#footerActions");
+    expect(source.match(/<template #footer>/g)?.length).toBe(5);
+  });
+
   it("the enrol handler awaits the ceremony and closes in its SUCCESS branch (R34 finding)", () => {
     // MUT:passkey-enrol-await-and-close — firing the ceremony without
     // awaiting it, removing the close-after-success, moving the close

@@ -764,7 +764,7 @@ onMounted(async () => {
       <div class="ay-dialog-form">
         <HkInput v-model="passkeyNewName" :label="t('account.passkeyName')" />
       </div>
-      <template #footerActions>
+      <template #footer>
         <HkButton variant="ghost" :disabled="passkeyBusy" @click="passkeyRenaming = null">
           {{ t("admin.cancel") }}
         </HkButton>
@@ -802,7 +802,7 @@ onMounted(async () => {
         />
         <HkAlert v-if="passkeyError" variant="error" size="sm" :message="passkeyError" />
       </div>
-      <template #footerActions>
+      <template #footer>
         <HkButton variant="ghost" :disabled="passkeyBusy" @click="passkeyEnrolling = false">
           {{ t("admin.cancel") }}
         </HkButton>
@@ -905,7 +905,7 @@ onMounted(async () => {
           autocomplete="new-password"
         />
       </div>
-      <template #footerActions>
+      <template #footer>
         <HkButton variant="ghost" :disabled="passwordBusy" @click="passwordOpen = false">
           {{ t("admin.cancel") }}
         </HkButton>
@@ -934,7 +934,7 @@ onMounted(async () => {
         />
         <HkAlert v-if="totpError" variant="error" size="sm" :message="totpError" />
       </div>
-      <template #footerActions>
+      <template #footer>
         <HkButton variant="ghost" :disabled="totpBusy" @click="totpOpen = false">
           {{ t("admin.cancel") }}
         </HkButton>
@@ -960,7 +960,7 @@ onMounted(async () => {
           autocomplete="current-password"
         />
       </div>
-      <template #footerActions>
+      <template #footer>
         <HkButton variant="ghost" :disabled="totpBusy" @click="totpDisableOpen = false">
           {{ t("admin.cancel") }}
         </HkButton>
