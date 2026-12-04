@@ -400,9 +400,13 @@ pub async fn account_register(
             // Chest's posture: a duplicate enrolment is a DISTINCT
             // outcome (the browser's InvalidStateError maps to it) so the
             // panel can answer "use it to sign in" instead of a generic
-            // failure. Wire-level coverage needs a crafted-attestation
-            // register ceremony (a follow-up); the frontend classification
-            // and this split are reviewed as a pair.
+            // failure. Reachability: a WebAuthn authenticator answers a
+            // same-store duplicate create() with InvalidStateError
+            // CLIENT-side, so this arm is reachable only from a client
+            // that bypasses the browser ceremony (RP-mandate refusals,
+            // API callers) — the panel UX rides on the browser
+            // classification, and this split keeps the API contract for
+            // the crafted-attestation test follow-up.
             return Err(AppError::new(
                 ERR_ALREADY_REGISTERED,
                 "this credential is already enrolled on the account",

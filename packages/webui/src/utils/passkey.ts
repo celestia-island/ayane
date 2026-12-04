@@ -81,6 +81,11 @@ export function classifyPasskeyFailure(err: unknown): PasskeyFailureKind {
  *  registrable suffix of it — checked AFTER the options arrive, so a
  *  misconfigured deployment fails with a named reason instead of an
  *  opaque browser error deep inside the ceremony. */
+/// Known limitation (shared with chest's check): a dot-label suffix is
+/// accepted, so a public-suffix RP ID (e.g. `test`) passes for any
+/// `*.test` origin. The authoritative gate is the server's own
+/// `ceremony_config`, which the deployment configures correctly; this
+/// pre-flight exists to name obvious misconfigurations early.
 export function rpIdValidForOrigin(rpId: string, origin: string): boolean {
   try {
     // .hostname (not .host): the RP ID never carries a port, and a
