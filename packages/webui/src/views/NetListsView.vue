@@ -294,7 +294,7 @@ async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<v
         />
         <p class="muted ay-dialog-note">{{ t("net.lists.ruleHint") }}</p>
       </div>
-      <template #footerActions>
+      <template #footer>
         <HkButton
           variant="primary"
           :loading="busy"

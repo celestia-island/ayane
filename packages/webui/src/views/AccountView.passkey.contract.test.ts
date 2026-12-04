@@ -26,6 +26,9 @@
 import { describe, expect, it } from "vitest";
 
 import { passkeySupported } from "../utils/passkey";
+import netListsViewSource from "./NetListsView.vue?raw";
+import netMcpViewSource from "./NetMcpView.vue?raw";
+import usersViewSource from "./UsersView.vue?raw";
 import passkeyUtilSource from "../utils/passkey.ts?raw";
 import viewSource from "./AccountView.vue?raw";
 
@@ -409,6 +412,16 @@ describe("the roster's states", () => {
     // `#footerActions` reddens this.
     expect(source).not.toContain("#footerActions");
     expect(source.match(/<template #footer>/g)?.length).toBe(5);
+    // The same dead slot lived in three other views (11 sites repo-wide);
+    // all are converted, so the family-wide sweep is pinned too.
+    // MUT:footer-slot-sweep — reintroducing `#footerActions` anywhere
+    // reddens this.
+    const otherViews = [
+      netListsViewSource,
+      netMcpViewSource,
+      usersViewSource,
+    ].join("\n");
+    expect(otherViews).not.toContain("#footerActions");
   });
 
   it("the enrol handler awaits the ceremony and closes in its SUCCESS branch (R34 finding)", () => {

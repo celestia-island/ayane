@@ -499,7 +499,7 @@ function quotaLabel(bytes: number): string {
         </div>
         <p v-if="createError" class="ay-dialog-error">{{ createError }}</p>
       </div>
-      <template #footerActions>
+      <template #footer>
         <HkButton variant="ghost" :disabled="createBusy" @click="createOpen = false">
           {{ t("admin.cancel") }}
         </HkButton>
@@ -522,7 +522,7 @@ function quotaLabel(bytes: number): string {
         <HkListRow :title="t('users.col.quota')" :subtitle="quotaLabel(Number(accountManage.row.value?.quota_bytes ?? 0))" />
         <HkListRow :title="t('users.col.role')" :subtitle="accountManage.row.value?.admin ? t('users.roleAdmin') : t('users.roleUser')" />
       </HkCardList>
-      <template #footerActions>
+      <template #footer>
         <HkButton variant="primary" :disabled="busy" @click="openReset">
           {{ t("users.resetPassword") }}
         </HkButton>
@@ -544,7 +544,7 @@ function quotaLabel(bytes: number): string {
         <HkInput v-model="resetDraft.confirm" type="password" :label="t('users.confirmPassword')" />
         <p v-if="resetError" class="ay-dialog-error">{{ resetError }}</p>
       </div>
-      <template #footerActions>
+      <template #footer>
         <HkButton variant="ghost" :disabled="busy" @click="resetOpen = false">
           {{ t("admin.cancel") }}
         </HkButton>
@@ -575,7 +575,7 @@ function quotaLabel(bytes: number): string {
         </div>
         <p v-if="domainEditError" class="ay-dialog-error">{{ domainEditError }}</p>
       </div>
-      <template #footerActions>
+      <template #footer>
         <HkButton variant="danger" :disabled="busy" @click="submitDomainDelete">
           {{ t("users.deleteDomain") }}
         </HkButton>

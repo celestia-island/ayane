@@ -162,7 +162,7 @@ async function confirmRotate(): Promise<void> {
         <p class="muted">{{ t("net.mcp.tokenOnce") }}</p>
         <HkCopyBadge :value="minted ?? undefined">{{ t("net.mcp.copy") }}</HkCopyBadge>
       </div>
-      <template #footerActions>
+      <template #footer>
         <HkButton variant="primary" @click="mintedOpen = false">
           {{ t("admin.cancel") }}
         </HkButton>
