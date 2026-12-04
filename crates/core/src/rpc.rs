@@ -997,8 +997,9 @@ fn login(
         // card switches on). `passkey` in the set means the panel may run
         // the address-scoped ceremony — the proof of a credential the
         // account already holds, never an opening lane on the login page.
-        // MUT:announced-factors — dropping `passkey` from the set (or
-        // hardcoding it) reddens the rpc test.
+        // The set travels verbatim; its contents are pinned in
+        // `announced_factors` (session.rs) and on the wire by
+        // `a_passkey_holding_account_announces_passkey_on_the_wire`.
         Err(LoginError::FactorRequired { factors }) => Ok(json!({
             "totp_required": true,
             "factors": factors,

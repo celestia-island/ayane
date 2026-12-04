@@ -364,7 +364,7 @@ impl SessionStore {
             }
             // No TOTP but a passkey: the password arm never mints here —
             // the ceremony is the only second proof.
-            (None, _) if !account.is_some_and(|a| a.passkeys.is_empty()) => {
+            (None, _) if account.is_some_and(|a| !a.passkeys.is_empty()) => {
                 return Err(LoginError::FactorRequired {
                     factors: announced_factors(account),
                 });
@@ -493,7 +493,7 @@ impl SessionStore {
                 accept_totp(store, &session.address, factor, code)
                     .map_err(|_| LoginError::TotpInvalid)?;
             }
-            None if !account.is_some_and(|a| a.passkeys.is_empty()) => {
+            None if account.is_some_and(|a| !a.passkeys.is_empty()) => {
                 return Err(LoginError::FactorRequired {
                     factors: announced_factors(account),
                 });
@@ -1190,16 +1190,18 @@ mod tests {
     }
 
     #[test]
-    fn a_ceremony_clears_a_totp_passkey_accounts_lock_by_design() {
+    fn a_passkey_session_is_unlocked_by_design_even_for_a_totp_account() {
         // MUT:ceremony-supersedes-totp — deliberate family design, now
-        // pinned: a passkey credential can only be enrolled through a
-        // mailbox-proven session, so the ceremony IS a full second proof
-        // even for an account that also holds a TOTP (chest's posture:
-        // "the ceremony is the second-factor proof, never step-up"). The
-        // unlock card may offer both; taking the ceremony drops the TOTP
-        // demand BY DESIGN, not by accident.
+        // pinned: `login_passkey` mints UNLOCKED for every account shape
+        // (a passkey credential can only be enrolled through a
+        // mailbox-proven session, so the ceremony IS a full second proof —
+        // chest's posture: "the ceremony is the second-factor proof, never
+        // step-up"). Taking the ceremony on the card therefore drops a
+        // TOTP demand BY DESIGN, not by accident. The pin holds the
+        // invariant so a future change that re-locks passkey sessions
+        // surfaces as a named failure.
         let secret = totp::generate_secret().expect("entropy");
-        let mut store = store_with_totp("test@example.test", "correct-horse-battery", &secret);
+        let store = store_with_totp("test@example.test", "correct-horse-battery", &secret);
         let mut stored = store.load().expect("load");
         stored.desired.accounts[0].passkeys = vec![ayane_proto::PasskeyCredential {
             id: "dGVzdC1jcmVk".to_owned(),
@@ -1212,7 +1214,7 @@ mod tests {
         store.save(&stored).expect("save");
         let sessions = SessionStore::new();
         let address = Address::parse("test@example.test").expect("addr");
-        let (token, session) = sessions
+        let (_token, session) = sessions
             .login_passkey(&store, address)
             .expect("the ceremony mints");
         assert!(!session.needs_mailbox_password, "unlocked by design");

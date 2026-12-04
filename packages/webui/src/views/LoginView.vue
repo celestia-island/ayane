@@ -432,8 +432,9 @@ function onAccountSubmit(_channel: string, username: string): void {
 }
 
 /**
- * Stage two: the password, then — when the account carries a TOTP factor
- * — the authenticator's six digits on the same card. The password stage's
+ * Stage two: the password, then the account's second factor on the same
+ * card — the six digits when a TOTP secret is enrolled, the passkey
+ * ceremony when the account holds a credential. The password stage's
  * proof is replayed with the code (`session.login` takes both in one
  * call); a `totp_required` answer swaps the card onto the server's
  * announced set and keeps the stage open, never minting a session early.
@@ -496,8 +497,7 @@ async function onVerify(kind: HkMfaFactor, proof: string): Promise<void> {
       if (result.totp_required) {
         totpStage = true;
         // The unlock card proves a typed code only; a passkey rides the
-        // ceremony (below), which mints an unlocked session of its own —
-        // the account-page remark below was the first cut and is gone. A
+        // ceremony, which mints an unlocked session of its own. A
         // passkey-ONLY account
         // has no typed proof here at all (the server refuses any code —
         // MUT:unlock-passkey-only-refuses): tell the visitor so instead of

@@ -15,8 +15,10 @@ const source = viewSource.replace(/<!--[\s\S]*?-->/g, "");
 
 describe("the verify card announces the server's factor set", () => {
   it("reads `factors` from the login answer instead of hardcoding totp", () => {
-    const at = source.indexOf("if (result.totp_required) {", source.indexOf('"session.login"'));
-    expect(at).toBeGreaterThan(0);
+    const loginCallAt = source.indexOf('}>("session.login", {');
+    expect(loginCallAt).toBeGreaterThan(0);
+    const at = source.indexOf("if (result.totp_required) {", loginCallAt);
+    expect(at).toBeGreaterThan(loginCallAt);
     const body = source.slice(at, at + 900);
     expect(body).toContain("result.factors ??");
     expect(body).toContain('f === "passkey" && passkeySupported()');
@@ -30,7 +32,8 @@ describe("the verify card announces the server's factor set", () => {
     expect(at).toBeGreaterThan(0);
     const body = source.slice(at, at + 1400);
     expect(body).toContain("startPasskeyLogin(target)");
-    // A locked provider session never runs it: unlock is the TOTP card's job.
+    // A locked provider session MAY run it: the ceremony mints an
+    // unlocked session of its own (the unlock arm routes through here).
     expect(body).toContain("passkeySupported()");
     // The browser's own cancel is silence.
     expect(body).toContain("instanceof PasskeyCancelled");
@@ -42,7 +45,11 @@ describe("the verify card announces the server's factor set", () => {
     // card must announce the ceremony rather than a box that never works;
     // and it must NOT close itself (closing strands the locked session:
     // onVerify is only enterable at step="verify").
-    const at = source.indexOf('"session.unlockMailbox"');
+    // Anchor at the CALL (with params), not the type annotation line —
+    // the annotation sits ~2200 chars before the branch (R3-C: the window
+    // then recycled the LOGIN branch's code and the pin survived a
+    // toastError mutation).
+    const at = source.indexOf('("session.unlockMailbox", {');
     expect(at).toBeGreaterThan(0);
     const body = source.slice(at, at + 2200);
     expect(body).toContain('(result.factors ?? ["totp"]).filter(');
@@ -89,12 +96,19 @@ describe("the verify card announces the server's factor set", () => {
     // MUT:no-doomed-box — the login arm's `["totp"]` fallback drew a box
     // whose every code the server refuses for a passkey-only account on a
     // platform without WebAuthn; the honest exit replaced it.
-    const at = source.indexOf("if (announced.length === 0)");
-    expect(at).toBeGreaterThan(0);
-    const body = source.slice(at, at + 400);
-    expect(body).toContain('toastWarning(t("login.unlock.passkeyOnly"))');
-    expect(body).toContain("onVerifyBack()");
-    expect(body).not.toContain('announced.length ? announced : ["totp"]');
+    // BOTH arms have the exit; anchor each by its own call site
+    // (R3-C: the unscoped indexOf found the UNLOCK branch, so a mutation
+    // of the LOGIN branch survived).
+    const unlockAt = source.indexOf('("session.unlockMailbox", {');
+    const loginAt = source.indexOf('}>("session.login", {');
+    expect(unlockAt).toBeGreaterThan(0);
+    expect(loginAt).toBeGreaterThan(unlockAt);
+    const unlockExit = source.slice(source.indexOf("if (announced.length === 0)", unlockAt), source.indexOf("if (announced.length === 0)", unlockAt) + 400);
+    expect(unlockExit).toContain('toastWarning(t("login.unlock.passkeyOnly"))');
+    const loginExit = source.slice(source.indexOf("if (announced.length === 0)", loginAt), source.indexOf("if (announced.length === 0)", loginAt) + 700);
+    expect(loginExit).toContain('toastWarning(t("login.unlock.passkeyOnly"))');
+    expect(loginExit).toContain("onVerifyBack()");
+    expect(source).not.toContain('announced.length ? announced : ["totp"]');
   });
 
   it("the opening lanes stay two (no passkey tab on the login page)", () => {
