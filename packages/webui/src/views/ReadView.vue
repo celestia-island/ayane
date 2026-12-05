@@ -160,7 +160,10 @@ onMounted(async () => {
 
       <!-- The findings are records in the standard thin-line list (the
            section card frames it unpadded — the list carries its own
-           surface), not a hand-rolled <ul>. -->
+           surface), with the evidence affordances kept: the URL rides a
+           free-form default slot as <code> (fixed width defends against
+           homoglyph look-alikes on attacker-controlled strings), the
+           reasons stay a de-emphasised line. -->
       <HkSectionCard
         v-if="suspicious.length"
         :title="t('read.suspicious', { n: suspicious.length })"
@@ -168,12 +171,10 @@ onMounted(async () => {
         level="h3"
       >
         <HkCardList>
-          <HkListRow
-            v-for="link in suspicious"
-            :key="link.url"
-            :title="link.url"
-            :subtitle="link.reasons.join('；')"
-          />
+          <HkListRow v-for="link in suspicious" :key="link.url">
+            <code>{{ link.url }}</code>
+            <small class="muted"> — {{ link.reasons.join("；") }}</small>
+          </HkListRow>
         </HkCardList>
       </HkSectionCard>
 
