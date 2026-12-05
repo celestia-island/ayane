@@ -7,8 +7,9 @@
  * suite-green wherever no source pin exists.
  *
  * MUT:read-nobody-is-panel — reverting the fallback to a bare text line
- * (or inserting any other bare <p> into the body-render chain) reddens
- * this.
+ * reddens this. The pin's scope is the fallback arm itself (the v-else
+ * shape inside the html→text→panel chain): bare elements appended
+ * elsewhere in the chain are other lanes' concern, not this pin's.
  */
 import { describe, expect, it } from "vitest";
 

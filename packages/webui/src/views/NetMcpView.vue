@@ -147,6 +147,13 @@ async function confirmRotate(): Promise<void> {
               :title="t('net.mcp.loadFailedTitle')"
               :description="t('net.mcp.loadFailedHint')"
             />
+            <!-- No settled arm, on purpose: a settled read always renders
+                 the static CATALOG rows (four entries, unconditionally),
+                 so this slot fires only while loading or refused — the
+                 two arms above are exhaustive for every state the slot
+                 can ever see. A healthy read of zero ENABLED tools still
+                 shows all four rows, switches off — the server's own
+                 fact, not a blank card. -->
           </div>
         </template>
       </HkCardList>

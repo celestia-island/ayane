@@ -4,7 +4,8 @@
  * the 2026-12-04 report's defect species).
  *
  * MUT:linked-none-is-panel — reverting the settled arm to a bare text
- * line (or dropping the loading split) reddens this.
+ * line, or breaking the loading split (removing the skeleton's v-if or
+ * reordering skeleton/panel), reddens this.
  */
 import { describe, expect, it } from "vitest";
 
@@ -25,8 +26,10 @@ describe("the linked sign-ins roster's empty slot", () => {
     const slotEnd = source.indexOf("</template>", emptyAt);
     expect(slotEnd).toBeGreaterThan(emptyAt);
     const body = source.slice(emptyAt, slotEnd);
-    expect(body).toContain('v-if="loading"');
-    expect(body).toContain("<HkSkeletonList");
+    // The loading split: skeleton first, panel second, both in order.
+    expect(body.indexOf('v-if="loading"')).toBeGreaterThan(0);
+    expect(body.indexOf("<HkSkeletonList")).toBeGreaterThan(0);
+    expect(body.indexOf("<HkSkeletonList")).toBeLessThan(body.indexOf("<HkEmptyState"));
     expect(body).toContain("<HkEmptyState");
     expect(body).toContain("t('account.linked.none')");
     // The negative pin catches the bare-line swap outright.

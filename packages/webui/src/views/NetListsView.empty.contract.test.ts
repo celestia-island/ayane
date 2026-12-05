@@ -120,17 +120,30 @@ describe("the rules list's empty slot", () => {
     // The switches card's rows are static, so without a template gate
     // they would render cleared positions as facts while the failure
     // state sat unreachable in a slot that can never fire.
-    // MUT:lists-switches-precedence — dropping the rows' loadFailed term
-    // (or the switches failure arm) reddens this.
+    // The switches card's own gate is the ONLY occurrence of the full
+    // gate string, sitting between the two cards. The previous anchor —
+    // lastIndexOf from the v-for — fell back to the RULES card's bare
+    // `v-if="!loading"` the moment the switches gate lost its loadFailed
+    // term, so a refused read would have rendered the four switch
+    // positions as facts again with the pin reading green (C-R1's S1:
+    // the pin was the defect, not the template).
+    // MUT:lists-switches-precedence — dropping the loadFailed term from
+    // the switches gate (the full string disappears), restructuring it,
+    // or removing the switches failure arm reddens this.
     const switchesAt = source.indexOf('v-for="row in SWITCHES"');
     expect(switchesAt).toBeGreaterThan(0);
-    const gateAt = source.lastIndexOf('v-if="!loading && !loadFailed"', switchesAt);
-    expect(gateAt).toBeGreaterThan(0);
+    const rulesGateAt = source.indexOf('v-if="!loading"');
+    expect(rulesGateAt).toBeGreaterThan(0);
+    const swGateAt = source.indexOf('v-if="!loading && !loadFailed"');
+    expect(swGateAt).toBeGreaterThan(rulesGateAt);
+    expect(swGateAt).toBeLessThan(switchesAt);
     const switchesEmptyAt = source.indexOf("<template #empty>", switchesAt);
     expect(switchesEmptyAt).toBeGreaterThan(switchesAt);
     // The slot's own extent (B-R2 S2: the fixed +600 window kept the
     // false-positive species alive here — a legit <p> in the switches
-    // slot reddened a correct view).
+    // slot reddened a correct view). The first </template> closes this
+    // slot while its arms stay flat; a nested-template arm would need a
+    // depth-aware extent.
     const switchesSlotEnd = source.indexOf("</template>", switchesEmptyAt);
     expect(switchesSlotEnd).toBeGreaterThan(switchesEmptyAt);
     const switchesBody = source.slice(switchesEmptyAt, switchesSlotEnd);
