@@ -5,10 +5,11 @@
  * deny/allow list used to render the skeleton forever, because the
  * skeleton was the EMPTY slot — a state that never resolves for a list
  * with zero rules. The skeleton is now the loading lane only; the
- * settled answer is the copy.
+ * settled answer is the family's empty-state panel (hikari's universal
+ * placeholder — 2026-12-05: the bare text line retired family-wide).
  *
  * MUT:lists-empty-is-explicit — removing the `v-if="loading"` split (or
- * the empty copy) reddens this.
+ * downgrading the settled arm back to a bare text line) reddens this.
  */
 import { describe, expect, it } from "vitest";
 
@@ -18,23 +19,38 @@ import viewSource from "./NetListsView.vue?raw";
 const source = viewSource.replace(/<!--[\s\S]*?-->/g, "");
 
 describe("the rules list's empty slot", () => {
-  it("skeleton while loading, failure state on a refused read, copy when settled-empty", () => {
+  it("skeleton while loading, failure state on a refused read, panel when settled-empty", () => {
     const emptyAt = source.indexOf("<template #empty>", source.indexOf("v-for=\"rule in rules"));
     expect(emptyAt).toBeGreaterThan(0);
-    const body = source.slice(emptyAt, emptyAt + 700);
+    // The slot's OWN extent (up to its closing </template>), not a fixed
+    // window: a fixed 700-char slice spilled into the neighbouring
+    // switches section, so a legitimate <p> added THERE would redden a
+    // correct view (R1 finding — false-positive pin). Every slot-content
+    // assertion reads this bounded slice; the switches card keeps its own
+    // scoped check below.
+    const slotEnd = source.indexOf("</template>", emptyAt);
+    expect(slotEnd).toBeGreaterThan(emptyAt);
+    const body = source.slice(emptyAt, slotEnd);
     expect(body).toContain('v-if="loading"');
     expect(body).toContain("<HkSkeletonList");
-    expect(body).toContain('t("net.lists.empty")');
+    // The settled-empty arm is the family's empty-state panel (hikari's
+    // universal placeholder), not a bare text line — every "nothing here
+    // yet" lane in the webui rides that panel.
+    // MUT:lists-empty-is-hikari-panel — swapping the panel for a bare
+    // text line reddens this.
+    expect(body).toContain("<HkEmptyState");
+    expect(body).not.toContain("<p");
+    // Attribute-bound expressions quote the key with single quotes.
+    expect(body).toContain("t('net.lists.empty')");
     // A refused read is an unknown answer, never the empty copy — the
     // deny list's emptiness is a security-relevant fact (R9).
     // MUT:lists-refusal-not-a-fact — collapsing the failure branch into
     // the empty copy reddens this.
     const failedAt = body.indexOf('v-else-if="loadFailed"');
     expect(failedAt).toBeGreaterThan(body.indexOf('v-if="loading"'));
-    // Attribute-bound expressions quote the key with single quotes.
     expect(body).toContain("t('net.lists.loadFailedTitle')");
-    // ...and the plain empty copy is the LAST arm, after the failure one.
-    const emptyCopyAt = body.indexOf('t("net.lists.empty")');
+    // ...and the settled-empty panel is the LAST arm, after the failure one.
+    const emptyCopyAt = body.indexOf("t('net.lists.empty')");
     expect(emptyCopyAt).toBeGreaterThan(failedAt);
     expect(body.indexOf('v-else')).toBeGreaterThan(body.indexOf('v-if="loading"'));
     // The whole lane rides in the rows' inset — full-bleed bars would be
@@ -52,7 +68,12 @@ describe("the rules list's empty slot", () => {
     // reddens this.
     const switchesEmptyAt = source.indexOf("<template #empty>", emptyAt + 1);
     expect(switchesEmptyAt).toBeGreaterThan(emptyAt);
-    const switchesBody = source.slice(switchesEmptyAt, switchesEmptyAt + 300);
+    // The switches slot's own extent too — the fixed +300 window was the
+    // same false-positive species as the rules slot's (B-R2 S2): a legit
+    // longer lane redden a correct view.
+    const switchesSlotEnd = source.indexOf("</template>", switchesEmptyAt);
+    expect(switchesSlotEnd).toBeGreaterThan(switchesEmptyAt);
+    const switchesBody = source.slice(switchesEmptyAt, switchesSlotEnd);
     const switchesLaneAt = switchesBody.indexOf('class="ay-card-loading"');
     expect(switchesLaneAt).toBeGreaterThan(0);
     const switchesSkeletonAt = switchesBody.indexOf("<HkSkeletonList");
@@ -99,15 +120,33 @@ describe("the rules list's empty slot", () => {
     // The switches card's rows are static, so without a template gate
     // they would render cleared positions as facts while the failure
     // state sat unreachable in a slot that can never fire.
-    // MUT:lists-switches-precedence — dropping the rows' loadFailed term
-    // (or the switches failure arm) reddens this.
+    // The switches card's own gate is the ONLY occurrence of the full
+    // gate string, sitting between the two cards. The previous anchor —
+    // lastIndexOf from the v-for — fell back to the RULES card's bare
+    // `v-if="!loading"` the moment the switches gate lost its loadFailed
+    // term, so a refused read would have rendered the four switch
+    // positions as facts again with the pin reading green (C-R1's S1:
+    // the pin was the defect, not the template).
+    // MUT:lists-switches-precedence — dropping the loadFailed term from
+    // the switches gate (the full string disappears), restructuring it,
+    // or removing the switches failure arm reddens this.
     const switchesAt = source.indexOf('v-for="row in SWITCHES"');
     expect(switchesAt).toBeGreaterThan(0);
-    const gateAt = source.lastIndexOf('v-if="!loading && !loadFailed"', switchesAt);
-    expect(gateAt).toBeGreaterThan(0);
+    const rulesGateAt = source.indexOf('v-if="!loading"');
+    expect(rulesGateAt).toBeGreaterThan(0);
+    const swGateAt = source.indexOf('v-if="!loading && !loadFailed"');
+    expect(swGateAt).toBeGreaterThan(rulesGateAt);
+    expect(swGateAt).toBeLessThan(switchesAt);
     const switchesEmptyAt = source.indexOf("<template #empty>", switchesAt);
     expect(switchesEmptyAt).toBeGreaterThan(switchesAt);
-    const switchesBody = source.slice(switchesEmptyAt, switchesEmptyAt + 600);
+    // The slot's own extent (B-R2 S2: the fixed +600 window kept the
+    // false-positive species alive here — a legit <p> in the switches
+    // slot reddened a correct view). The first </template> closes this
+    // slot while its arms stay flat; a nested-template arm would need a
+    // depth-aware extent.
+    const switchesSlotEnd = source.indexOf("</template>", switchesEmptyAt);
+    expect(switchesSlotEnd).toBeGreaterThan(switchesEmptyAt);
+    const switchesBody = source.slice(switchesEmptyAt, switchesSlotEnd);
     expect(switchesBody).toContain('v-else-if="loadFailed"');
     expect(switchesBody).toContain("t('net.lists.loadFailedTitle')");
   });

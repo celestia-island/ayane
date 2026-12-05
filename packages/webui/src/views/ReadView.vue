@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ArrowLeft, ShieldAlert, FileLock2, SquarePen } from "lucide-vue-next";
 
-import { HkButton, HkDateTag, HkEmptyState, HkSectionCard, HkSkeleton, HkSpinner, HkTag } from "@celestia-island/hikari";
+import { HkButton, HkCardList, HkDateTag, HkEmptyState, HkListRow, HkSectionCard, HkSkeleton, HkSpinner, HkTag } from "@celestia-island/hikari";
 
 import { rpc } from "../lib/rpc";
 import { t } from "../lib/i18n";
@@ -158,25 +158,31 @@ onMounted(async () => {
       </div>
       <hr class="read-divider" />
 
+      <!-- The findings are records in the standard thin-line list (the
+           section card frames it unpadded — the list carries its own
+           surface), with the evidence affordances kept: the URL rides a
+           free-form default slot as <code> (fixed width defends against
+           homoglyph look-alikes on attacker-controlled strings), the
+           reasons stay a de-emphasised line. -->
       <HkSectionCard
         v-if="suspicious.length"
         :title="t('read.suspicious', { n: suspicious.length })"
         :icon="ShieldAlert"
         level="h3"
-        padded
       >
-        <ul class="read-links">
-          <li v-for="link in suspicious" :key="link.url">
+        <HkCardList>
+          <HkListRow v-for="link in suspicious" :key="link.url">
             <code>{{ link.url }}</code>
             <small class="muted"> — {{ link.reasons.join("；") }}</small>
-          </li>
-        </ul>
+          </HkListRow>
+        </HkCardList>
       </HkSectionCard>
 
       <!-- Only ammonia-sanitised HTML from the server, remote references stripped. -->
       <div v-if="message.html" class="read-body html" v-html="message.html" />
       <pre v-else-if="message.text" class="read-body">{{ message.text }}</pre>
-      <p v-else class="muted read-body">{{ t("read.noBody") }}</p>
+      <!-- An absent body is the family's empty-state panel, not a bare line. -->
+      <HkEmptyState v-else :title="t('read.noBody')" />
 
       <HkSectionCard
         v-if="message.attachments.length"
@@ -304,8 +310,6 @@ onMounted(async () => {
 .read-body.html :deep(img),
 .read-body.html :deep(video),
 .read-body.html :deep(iframe) { display: none; }
-.read-links { margin: 0; padding-left: 18px; }
-.read-links li { margin-block: 4px; }
 .read-attachments { width: 100%; border-collapse: collapse; font-size: 13px; }
 .read-attachments th,
 .read-attachments td { text-align: left; padding: 6px 8px; border-bottom: 1px solid rgb(var(--color-border, 35 42 55)); }
