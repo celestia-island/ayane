@@ -32,7 +32,8 @@ describe("the linked sign-ins roster's empty slot", () => {
     expect(body.indexOf("<HkSkeletonList")).toBeLessThan(body.indexOf("<HkEmptyState"));
     expect(body).toContain("<HkEmptyState");
     expect(body).toContain("t('account.linked.none')");
-    // The negative pin catches the bare-line swap outright.
+    // MUT:linked-none-is-panel — the negative pin catches the bare-line
+    // swap outright.
     expect(body).not.toContain("<p");
   });
 });

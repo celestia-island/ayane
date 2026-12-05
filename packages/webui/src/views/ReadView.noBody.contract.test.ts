@@ -40,7 +40,9 @@ describe("the reading pane's no-body arm", () => {
     expect(panelAt).toBeGreaterThan(textAt);
     // The fallback arm, in its panel form: swapping it for ANY bare
     // element (R2's mutation: `<p v-else class="muted read-body">`)
-    // removes this line and reddens the pin.
+    // MUT:read-nobody-is-panel — the exact-form positive pin is
+    // load-bearing: swapping the panel for any bare element removes
+    // this line and reddens the pin.
     expect(chainFlat).toContain(`<HkEmptyState v-else :title="t('read.noBody')" />`);
     // The bare-line ban is scoped to the fallback arm's shape, NOT the
     // whole chain: a chain-wide "<p" ban false-positives on the legit
