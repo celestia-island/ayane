@@ -27,18 +27,23 @@ describe("the reading pane's no-body arm", () => {
     const chainEnd = source.indexOf("<HkSectionCard", chainStart);
     expect(chainEnd).toBeGreaterThan(chainStart);
     const chain = source.slice(chainStart, chainEnd);
+    // Whitespace-normalized: the verbatim literal reddened on a
+    // semantics-preserving multi-line reflow of the same tag (B-R1 S1) —
+    // the pin must survive prettier, not police it.
+    const flat = (s: string) => s.replace(/\s+/g, " ");
+    const chainFlat = flat(chain);
     // Order: sanitised html → text pre → the panel, last.
-    const textAt = chain.indexOf('v-else-if="message.text"');
-    const panelAt = chain.indexOf("<HkEmptyState");
+    const textAt = chainFlat.indexOf('v-else-if="message.text"');
+    const panelAt = chainFlat.indexOf("<HkEmptyState");
     expect(textAt).toBeGreaterThan(0);
     expect(panelAt).toBeGreaterThan(textAt);
-    // The fallback arm, in its exact panel form: swapping it for ANY bare
+    // The fallback arm, in its panel form: swapping it for ANY bare
     // element (R2's mutation: `<p v-else class="muted read-body">`)
     // removes this line and reddens the pin.
-    expect(chain).toContain(`<HkEmptyState v-else :title="t('read.noBody')" />`);
+    expect(chainFlat).toContain(`<HkEmptyState v-else :title="t('read.noBody')" />`);
     // The bare-line ban is scoped to the fallback arm's shape, NOT the
     // whole chain: a chain-wide "<p" ban false-positives on the legit
     // <pre> (its "<p" prefix — found live in the first run of this test).
-    expect(chain).not.toContain("<p v-else");
+    expect(chainFlat).not.toContain("<p v-else");
   });
 });
