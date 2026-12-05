@@ -922,7 +922,7 @@ onMounted(async () => {
         <template #empty>
           <div class="ay-card-loading">
             <HkSkeletonList v-if="loading" :count="3" />
-            <p v-else class="muted">{{ t("account.linked.none") }}</p>
+            <HkEmptyState v-else :title="t('account.linked.none')" />
           </div>
         </template>
       </HkCardList>

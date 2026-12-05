@@ -225,7 +225,9 @@ async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<v
               :title="t('net.lists.loadFailedTitle')"
               :description="t('net.lists.loadFailedHint')"
             />
-            <p v-else class="muted">{{ t("net.lists.empty") }}</p>
+            <!-- The settled-empty arm rides the family's empty-state panel
+                 (hikari's universal placeholder), never a bare text line. -->
+            <HkEmptyState v-else :title="t('net.lists.empty')" />
           </div>
         </template>
       </HkCardList>

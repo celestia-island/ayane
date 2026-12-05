@@ -5,10 +5,11 @@
  * deny/allow list used to render the skeleton forever, because the
  * skeleton was the EMPTY slot — a state that never resolves for a list
  * with zero rules. The skeleton is now the loading lane only; the
- * settled answer is the copy.
+ * settled answer is the family's empty-state panel (hikari's universal
+ * placeholder — 2026-12-05: the bare text line retired family-wide).
  *
  * MUT:lists-empty-is-explicit — removing the `v-if="loading"` split (or
- * the empty copy) reddens this.
+ * downgrading the settled arm back to a bare text line) reddens this.
  */
 import { describe, expect, it } from "vitest";
 
@@ -24,17 +25,24 @@ describe("the rules list's empty slot", () => {
     const body = source.slice(emptyAt, emptyAt + 700);
     expect(body).toContain('v-if="loading"');
     expect(body).toContain("<HkSkeletonList");
-    expect(body).toContain('t("net.lists.empty")');
+    // The settled-empty arm is the family's empty-state panel (hikari's
+    // universal placeholder), not a bare text line — every "nothing here
+    // yet" lane in the webui rides that panel.
+    // MUT:lists-empty-is-hikari-panel — swapping the panel for a bare
+    // text line reddens this.
+    expect(body).toContain("<HkEmptyState");
+    expect(body).not.toContain("<p");
+    // Attribute-bound expressions quote the key with single quotes.
+    expect(body).toContain("t('net.lists.empty')");
     // A refused read is an unknown answer, never the empty copy — the
     // deny list's emptiness is a security-relevant fact (R9).
     // MUT:lists-refusal-not-a-fact — collapsing the failure branch into
     // the empty copy reddens this.
     const failedAt = body.indexOf('v-else-if="loadFailed"');
     expect(failedAt).toBeGreaterThan(body.indexOf('v-if="loading"'));
-    // Attribute-bound expressions quote the key with single quotes.
     expect(body).toContain("t('net.lists.loadFailedTitle')");
-    // ...and the plain empty copy is the LAST arm, after the failure one.
-    const emptyCopyAt = body.indexOf('t("net.lists.empty")');
+    // ...and the settled-empty panel is the LAST arm, after the failure one.
+    const emptyCopyAt = body.indexOf("t('net.lists.empty')");
     expect(emptyCopyAt).toBeGreaterThan(failedAt);
     expect(body.indexOf('v-else')).toBeGreaterThan(body.indexOf('v-if="loading"'));
     // The whole lane rides in the rows' inset — full-bleed bars would be
