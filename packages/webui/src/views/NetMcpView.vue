@@ -8,6 +8,7 @@ import {
   HkCardList,
   HkConfirmDialog,
   HkCopyBadge,
+  HkEmptyState,
   HkListRow,
   HkPageHeader,
   HkScrollContainer,
@@ -115,7 +116,7 @@ async function confirmRotate(): Promise<void> {
 
     <section class="ay-section">
       <HkCardList>
-        <template v-if="!loading">
+        <template v-if="!loading && !loadFailed">
           <HkListRow
             v-for="tool in CATALOG"
             :key="tool.name"
@@ -136,7 +137,16 @@ async function confirmRotate(): Promise<void> {
         </template>
         <template #empty>
           <div class="ay-card-loading">
-            <HkSkeletonList :count="CATALOG.length" />
+            <HkSkeletonList v-if="loading" :count="CATALOG.length" />
+            <!-- A refused read leaves every tool's state unknown: the
+                 catalog rendering as switched-off facts would be the same
+                 lie the rules list's refusal would be (R9/R17) — the
+                 failure arm is the answer, never the rows. -->
+            <HkEmptyState
+              v-else-if="loadFailed"
+              :title="t('net.mcp.loadFailedTitle')"
+              :description="t('net.mcp.loadFailedHint')"
+            />
           </div>
         </template>
       </HkCardList>

@@ -19,10 +19,18 @@ import viewSource from "./NetListsView.vue?raw";
 const source = viewSource.replace(/<!--[\s\S]*?-->/g, "");
 
 describe("the rules list's empty slot", () => {
-  it("skeleton while loading, failure state on a refused read, copy when settled-empty", () => {
+  it("skeleton while loading, failure state on a refused read, panel when settled-empty", () => {
     const emptyAt = source.indexOf("<template #empty>", source.indexOf("v-for=\"rule in rules"));
     expect(emptyAt).toBeGreaterThan(0);
-    const body = source.slice(emptyAt, emptyAt + 700);
+    // The slot's OWN extent (up to its closing </template>), not a fixed
+    // window: a fixed 700-char slice spilled into the neighbouring
+    // switches section, so a legitimate <p> added THERE would redden a
+    // correct view (R1 finding — false-positive pin). Every slot-content
+    // assertion reads this bounded slice; the switches card keeps its own
+    // scoped check below.
+    const slotEnd = source.indexOf("</template>", emptyAt);
+    expect(slotEnd).toBeGreaterThan(emptyAt);
+    const body = source.slice(emptyAt, slotEnd);
     expect(body).toContain('v-if="loading"');
     expect(body).toContain("<HkSkeletonList");
     // The settled-empty arm is the family's empty-state panel (hikari's
