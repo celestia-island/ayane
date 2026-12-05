@@ -68,7 +68,12 @@ describe("the rules list's empty slot", () => {
     // reddens this.
     const switchesEmptyAt = source.indexOf("<template #empty>", emptyAt + 1);
     expect(switchesEmptyAt).toBeGreaterThan(emptyAt);
-    const switchesBody = source.slice(switchesEmptyAt, switchesEmptyAt + 300);
+    // The switches slot's own extent too — the fixed +300 window was the
+    // same false-positive species as the rules slot's (B-R2 S2): a legit
+    // longer lane redden a correct view.
+    const switchesSlotEnd = source.indexOf("</template>", switchesEmptyAt);
+    expect(switchesSlotEnd).toBeGreaterThan(switchesEmptyAt);
+    const switchesBody = source.slice(switchesEmptyAt, switchesSlotEnd);
     const switchesLaneAt = switchesBody.indexOf('class="ay-card-loading"');
     expect(switchesLaneAt).toBeGreaterThan(0);
     const switchesSkeletonAt = switchesBody.indexOf("<HkSkeletonList");
@@ -123,7 +128,12 @@ describe("the rules list's empty slot", () => {
     expect(gateAt).toBeGreaterThan(0);
     const switchesEmptyAt = source.indexOf("<template #empty>", switchesAt);
     expect(switchesEmptyAt).toBeGreaterThan(switchesAt);
-    const switchesBody = source.slice(switchesEmptyAt, switchesEmptyAt + 600);
+    // The slot's own extent (B-R2 S2: the fixed +600 window kept the
+    // false-positive species alive here — a legit <p> in the switches
+    // slot reddened a correct view).
+    const switchesSlotEnd = source.indexOf("</template>", switchesEmptyAt);
+    expect(switchesSlotEnd).toBeGreaterThan(switchesEmptyAt);
+    const switchesBody = source.slice(switchesEmptyAt, switchesSlotEnd);
     expect(switchesBody).toContain('v-else-if="loadFailed"');
     expect(switchesBody).toContain("t('net.lists.loadFailedTitle')");
   });

@@ -20,7 +20,12 @@ describe("the mcp catalog's empty slot", () => {
   it("the skeleton rides in the inset lane", () => {
     const emptyAt = source.indexOf("<template #empty>");
     expect(emptyAt).toBeGreaterThan(0);
-    const body = source.slice(emptyAt, emptyAt + 300);
+    // The slot's own extent — the pre-existing fixed 300 window was
+    // narrower than the slot it reads (B-R2 S3): fragile against lane
+    // growth.
+    const slotEnd = source.indexOf("</template>", emptyAt);
+    expect(slotEnd).toBeGreaterThan(emptyAt);
+    const body = source.slice(emptyAt, slotEnd);
     const laneAt = body.indexOf('class="ay-card-loading"');
     expect(laneAt).toBeGreaterThan(0);
     const skeletonAt = body.indexOf("<HkSkeletonList");
