@@ -34,6 +34,7 @@ import {
   type GroupGrant,
   type RbacGroupView,
 } from "../lib/rbac";
+import { useAuthority } from "../lib/authority";
 
 /** The window-visible form of a rejection (the same extraction and
  *  localization the toast uses). */
@@ -136,14 +137,14 @@ const activeModule = computed<Module>(() => {
 });
 
 onMounted(async () => {
+  // The authority itself is the composable's probe; this mount only
+  // derives the page gate and loads the roster when the caller may read.
   try {
     const who = await rpc.call<{ admin: boolean; authority?: "user" | "auditor" | "admin" }>(
       "session.whoami",
     );
-    // The server answers the ladder directly; the boolean (an older
-    // contract) folds for it when absent.
-    authority.value = who.authority ?? (who.admin ? "admin" : "user");
-    adminOk.value = authority.value !== "user";
+    const level = who.authority ?? (who.admin ? "admin" : "user");
+    adminOk.value = level !== "user";
     if (adminOk.value) await loadAll();
   } catch (e) {
     adminOk.value = false;
@@ -196,10 +197,10 @@ async function setRole(row: AccountRow, next: AccountRole): Promise<void> {
  *  admin (the server grades every channel; the UI mirrors it). */
 const canAdmin = computed(() => authority.value === "admin");
 
-/** The session's own authority (`session.whoami` answers the ladder
- *  directly now; `adminOk` keeps its name as the "may open this page"
- *  gate — an auditor may open it, read-only). */
-const authority = ref<"user" | "auditor" | "admin" | null>(null);
+/** The session's own authority rides the shared composable (the same
+ *  helper the three net pages use); `adminOk` keeps its name as the
+ *  "may open this page" gate — an auditor may open it, read-only. */
+const { authority } = useAuthority();
 
 async function runDns(): Promise<void> {
   dnsLoading.value = true;

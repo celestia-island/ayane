@@ -85,11 +85,9 @@ function ruleNote(rule: string): string {
 }
 
 /** The rows' one action — the ⋯ menu, where the remove lives. */
-const removeItems = computed<HkMenuItem[]>(() =>
-  canAdmin.value
-    ? [{ key: "remove", label: t("net.lists.remove"), icon: Trash2, danger: true }]
-    : [],
-);
+const removeItems = computed<HkMenuItem[]>(() => [
+  { key: "remove", label: t("net.lists.remove"), icon: Trash2, danger: true },
+]);
 
 async function load(): Promise<void> {
   try {
@@ -218,7 +216,11 @@ async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<v
             :subtitle="ruleNote(rule)"
           >
             <template #trailing>
-              <HkRowActions :items="removeItems" @select="removeRule(list.key, rule)" />
+              <HkRowActions
+                v-if="canAdmin"
+                :items="removeItems"
+                @select="removeRule(list.key, rule)"
+              />
             </template>
           </HkListRow>
         </template>

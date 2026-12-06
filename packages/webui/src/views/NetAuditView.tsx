@@ -250,11 +250,13 @@ export default defineComponent({
                                   disabled={busy.value}
                                   label={t("net.audit.enabledRow")}
                                 />
-                                <HkRowActions
-                                  size={28}
-                                  items={canAdmin.value ? [{ key: "edit", label: t("admin.edit") }] : []}
-                                  onSelect={() => openKeywords()}
-                                />
+                                canAdmin.value ? (
+                                  <HkRowActions
+                                    size={28}
+                                    items={[{ key: "edit", label: t("admin.edit") }]}
+                                    onSelect={() => openKeywords()}
+                                  />
+                                ) : null
                               </>
                             ),
                           }}
