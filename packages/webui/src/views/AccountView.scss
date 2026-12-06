@@ -1,0 +1,161 @@
+/* Account page styles — the the scoped style block block of the AccountView vue SFC,
+   carried onto the `tsx` render-function component (a component with a
+   render function has no style block, so these rules ride this sibling
+   sheet through a plain global import in AccountViewtsx).
+
+   ── Selector disposition ──────────────────────────────────────────────
+
+   `scoped` used to add a per-component data attribute selector to every rule,
+   which kept even a GENERIC name private to the component. This sheet is
+   global, so a shared name would leak. Two of these names are lived-in
+   vocabulary that OTHER views already style in their own scoped blocks:
+
+     .ay-card-loading  the NetLists and NetMcp sheets (+ NetLists'
+                       and NetMcp's contract tests name the lane)
+     .ay-dialog-form   the NetLists and Users sheets
+
+   and NetAuditViewtsx (already a `tsx`, with no sheet of its own)
+   relies on NETLISTS' scoped rule having leaked to it as a global — an
+   accident of the old scoped CSS, not a contract. It does NOT need that
+   leak once every lane owner styles itself: `ay-page` is the clickable
+   region (HkScrollContainer's viewport carries it), so it contains every
+   the ay-dialog-form class in the app, this page's included.
+
+   Therefore every live class the template uses and the sheet declares is
+   namespaced under the ay-page class (the page root — the viewport HkScrollContainer
+   renders, so it also contains the secondary windows' teleported DOM), and
+   a class ALSO styled by a surviving vue-SFC view is left OUT of this
+   sheet entirely (its owning sheet's scoped rule serves it; a global copy
+   here would make a later conversion of that owner delete styles this
+   page still needs — the finding-1 mechanism, on a shared name):
+
+     .ay-card-loading — NOT here. Byte-identical to NetLists' and
+     NetMcp's rule (copy-paste, per their own comments: "the same
+     comment block, verbatim"), owned by the vue views that still
+     declare it. Removing this page's now-unnecessary copy changes
+     nothing rendered — it was already shadowed for this component by
+     the likewise-identical later sheets wherever NetLists/NetMcp are
+     mounted in the same bundle, and identical by value everywhere else.
+     .ay-dialog-form — NOT here, for the same reason (identical rule in
+     NetLists and Users).
+
+   Namespaced (every selector below is written the ay-page prefixed selectors):
+
+     .ay-page .ay-account-band
+     .ay-page .ay-card-loading        (see above: retired, not declared)
+     .ay-page .ay-account-locked
+     .ay-page .ay-account-locked > :first-child
+     .ay-page .ay-identity
+     .ay-page .ay-identity-meta
+     .ay-page .ay-identity-line
+     .ay-page .ay-identity-name
+     .ay-page .ay-identity-address
+     .ay-page .ay-identity-note
+     .ay-page .ay-dialog-form         (see above: retired, not declared)
+     .ay-page .ay-totp-scan
+     .ay-page .ay-totp-qr
+     .ay-page .ay-totp-secret
+     .ay-page .ay-totp-secret-code
+
+   No `:deep()` appears in the block — the old rule never reached into a
+   child component, so there is nothing to unwrap here.
+
+   Cleanups:
+   - The SFC's `.ay-identity-address` / `.ay-identity-note` rules were
+     merged into one selector list by the compiler (`font-size` was their
+     only property, identical in both); they are written out separately
+     here so each class keeps its own pin.
+   - The retired the ay-card-loading class / the ay-dialog-form class copies above are
+     the source of truth for AccountView.style.contract.test.ts, which
+     fails if any class the template writes goes undeclared AND
+     unowned — so a later slice cannot quietly drop a lane this page
+     renders. */
+
+/* The two page-level notices sit in the same centred column as the
+   sections, with the page header's own breathing room below them. */
+.ay-page .ay-account-band {
+  margin-block-end: var(--space-16, 1rem);
+}
+
+/* The locked-session strip: the alert spans the column, the unlock
+   button underneath it. */
+.ay-page .ay-account-locked {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-8, 0.5rem);
+}
+
+.ay-page .ay-account-locked > :first-child {
+  align-self: stretch;
+}
+
+/* The identity row's leading block (the row's default slot): the avatar
+   beside the name / tag / address column. */
+.ay-page .ay-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12, 0.75rem);
+  min-width: 0;
+  padding-block-start: var(--space-4, 0.25rem);
+}
+
+.ay-page .ay-identity-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 0.125rem);
+  min-width: 0;
+}
+
+.ay-page .ay-identity-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8, 0.5rem);
+  min-width: 0;
+}
+
+.ay-page .ay-identity-name {
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: 600;
+  color: rgb(var(--color-text));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Both were one rule in the SFC (the compiler merged the identical
+   bodies); kept apart so each class is individually pinnable. */
+.ay-page .ay-identity-address {
+  font-size: var(--text-xs, 0.75rem);
+}
+
+.ay-page .ay-identity-note {
+  font-size: var(--text-xs, 0.75rem);
+}
+
+/* TOTP enrolment content: the scan hint, the QR plate and the manual
+   secret — the window's field stack comes from .ay-dialog-form. */
+.ay-page .ay-totp-scan {
+  margin: 0;
+}
+
+.ay-page .ay-totp-qr {
+  display: flex;
+  justify-content: center;
+}
+
+.ay-page .ay-totp-secret {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4, 0.25rem);
+}
+
+.ay-page .ay-totp-secret-code {
+  font-size: 0.85rem;
+  letter-spacing: 0.08em;
+  word-break: break-all;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgb(var(--color-surface));
+  border: 1px solid rgb(var(--color-border) / 60%);
+}

@@ -4,36 +4,42 @@
  * the 2026-12-04 report's defect species).
  *
  * MUT:linked-none-is-panel — reverting the settled arm to a bare text
- * line, or breaking the loading split (removing the skeleton's v-if or
- * reordering skeleton/panel), reddens this.
+ * line, or breaking the loading split (removing the skeleton's condition
+ * or reordering skeleton/panel), reddens this.
+ *
+ * CONVERSION: the source is the `.tsx` render-function component, read
+ * through the house comment blanker (the SFC's `<!-- -->` strip is the
+ * blanker's job now). The slot's extent is the card's `empty:` entry —
+ * the JSX counterpart of `<template #empty>` — bounded by the entry's own
+ * closing `),` so fixed windows cannot spill into the neighbours.
  */
 import { describe, expect, it } from "vitest";
 
-import viewSource from "./AccountView.vue?raw";
+import { blankComments } from "../lib/commentBlank";
+import viewSource from "./AccountView.tsx?raw";
 
-/** HTML comments stripped: the assertions read the rendered shape. */
-const source = viewSource.replace(/<!--[\s\S]*?-->/g, "");
+/** Comments blanked (length-preserving): the assertions read the shape. */
+const source = blankComments("AccountView.tsx", viewSource);
 
 describe("the linked sign-ins roster's empty slot", () => {
   it("skeleton while loading, panel when settled-empty", () => {
-    const rosterAt = source.indexOf('v-for="identity in identities"');
+    const rosterAt = source.indexOf("identities.value.map((identity) =>");
     expect(rosterAt).toBeGreaterThan(0);
-    const emptyAt = source.indexOf("<template #empty>", rosterAt);
+    const emptyAt = source.indexOf("empty: () => (", rosterAt);
     expect(emptyAt).toBeGreaterThan(rosterAt);
-    // The slot's own extent (up to its closing </template>): bounded
-    // windows stay correct as the template grows, where fixed windows
-    // spill into the neighbours (R1 finding on the net-lists pin).
-    const slotEnd = source.indexOf("</template>", emptyAt);
+    // The slot's own extent: the entry ends at its own closing `),` at
+    // the slot's indent — the `.tsx` spelling of `</template>`.
+    const slotEnd = source.indexOf("\n              ),", emptyAt);
     expect(slotEnd).toBeGreaterThan(emptyAt);
     const body = source.slice(emptyAt, slotEnd);
     // The loading split: skeleton first, panel second, both in order.
-    expect(body.indexOf('v-if="loading"')).toBeGreaterThan(0);
+    expect(body.indexOf("loading.value ?")).toBeGreaterThan(0);
     expect(body.indexOf("<HkSkeletonList")).toBeGreaterThan(0);
     expect(body.indexOf("<HkSkeletonList")).toBeLessThan(body.indexOf("<HkEmptyState"));
     expect(body).toContain("<HkEmptyState");
-    expect(body).toContain("t('account.linked.none')");
+    expect(body).toContain('t("account.linked.none")');
     // MUT:linked-none-is-panel — the negative pin catches the bare-line
     // swap outright.
-    expect(body).not.toContain("<p");
+    expect(body).not.toContain("<p ");
   });
 });

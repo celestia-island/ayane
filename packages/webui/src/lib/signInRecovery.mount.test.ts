@@ -32,7 +32,7 @@ import { rpc } from "./rpc";
 import { LOCALES, locale, setAppLocale, t } from "./i18n";
 import { signInRecovery } from "./signInRecovery";
 
-import AccountView from "../views/AccountView.vue";
+import AccountView from "../views/AccountView.tsx";
 import LoginView from "../views/LoginView.tsx";
 
 const mounted: Array<{ app: App; container: HTMLElement }> = [];

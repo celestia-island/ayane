@@ -96,7 +96,7 @@ describe("both screens render the remedy", () => {
     // two different remedies.
     const views = await Promise.all([
       import("../views/LoginView.tsx?raw"),
-      import("../views/AccountView.vue?raw"),
+      import("../views/AccountView.tsx?raw"),
     ]);
     for (const mod of views) {
       const source = String((mod as { default: string }).default);

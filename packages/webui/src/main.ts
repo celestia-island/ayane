@@ -84,7 +84,7 @@ const router = createRouter({
         { path: "compose", component: () => import("./views/ComposeView.vue") },
         // Linked sign-ins: the one place a provider identity is linked to
         // (or unlinked from) the signed-in mailbox.
-        { path: "account", component: () => import("./views/AccountView.vue") },
+        { path: "account", component: () => import("./views/AccountView.tsx") },
         // The three multi-module pages carry their module as a path SEGMENT
         // (the bottom dock switches it): a refresh or a deep link lands on
         // the module directly, and the sidebar highlights by page prefix.

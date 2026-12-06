@@ -15,53 +15,50 @@
  *     own; it is now hikari's `HkAuthScreen` (whose stage centres
  *     structurally). A `100vh` centre coming back is the other regression.
  *
- * The views are read the way their compilers read them: a `.vue` file goes
- * through Vue's SFC parser (the account page, until its own conversion);
- * a `.tsx` file IS a TypeScript source file, and its comments are blanked
- * with the TypeScript parser first, so a comment that merely SPELLS a call
- * is not mistaken for one.
+ * Both views are render-function components now (the `.vue` SFC parser
+ * arm this file used to carry is gone with the last auth-surface
+ * conversion — no auth view IS a `.vue` file anymore). A `.tsx` file IS a
+ * TypeScript source file, so its comments are blanked with the TypeScript
+ * parser first: a comment that merely SPELLS a call is not mistaken for
+ * one.
  */
 import { describe, expect, it } from "vitest";
-import { parse } from "vue/compiler-sfc";
 
 import { blankComments } from "../lib/commentBlank";
 
 import loginSource from "../views/LoginView.tsx?raw";
-import accountSource from "../views/AccountView.vue?raw";
-
-function stripComments(name: string, text: string): string {
-  return blankComments(name, text);
-}
+import accountSource from "../views/AccountView.tsx?raw";
 
 interface Surface {
   name: string;
   script: string;
   template: string;
-  style: string;
+}
+
+/**
+ * A render-function component is ONE TS file: the "script" is the
+ * comment-blanked whole, and the "template" is the comment-blanked JSX
+ * from the shell tag onward — a comment spelling an anchor must not
+ * satisfy the template pins.
+ */
+/** Blank COMMENTS only (delegates to the package's real blanker). */
+function stripComments(name: string, text: string): string {
+  return blankComments(name, text);
 }
 
 function surface(name: string, source: string): Surface {
-  if (name.endsWith(".tsx")) {
-    // A render-function component is ONE TS file: the "script" is the
-    // comment-blanked whole, and the "template" is the comment-blanked JSX
-    // from the shell tag onward (the same block the SFC parser would have
-    // handed over) — a comment spelling an anchor must not satisfy the
-    // template pins.
-    const script = stripComments(name, source);
-    const shellAt = script.indexOf("<HkAuthScreen>");
-    return { name, script, template: shellAt >= 0 ? script.slice(shellAt) : "", style: "" };
-  }
-  const sfc = parse(source, { filename: name });
-  return {
-    name,
-    script: sfc.descriptor.scriptSetup ? stripComments(name, sfc.descriptor.scriptSetup.content) : "",
-    template: sfc.descriptor.template?.content ?? "",
-    style: sfc.descriptor.styles.map((s) => s.content).join("\n"),
-  };
+  // Every auth surface is a `.tsx` render-function component: ONE TS file,
+  // so the "script" is the comment-blanked whole and the "template" is the
+  // comment-blanked JSX from the shell tag onward (a comment spelling an
+  // anchor must not satisfy the template pins). The SFC block parser rode
+  // the .vue files and went with them.
+  const script = stripComments(name, source);
+  const shellAt = script.indexOf("<HkAuthScreen>");
+  return { name, script, template: shellAt >= 0 ? script.slice(shellAt) : "" };
 }
 
 const LOGIN = surface("LoginView.tsx", loginSource);
-const ACCOUNT = surface("AccountView.vue", accountSource);
+const ACCOUNT = surface("AccountView.tsx", accountSource);
 
 describe("no local provider-error dictionary", () => {
   it("neither view imports or calls the retired `oauthErrorKey`", () => {
