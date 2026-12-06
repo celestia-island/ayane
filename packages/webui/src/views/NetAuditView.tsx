@@ -247,7 +247,7 @@ export default defineComponent({
                                 <HkSwitch
                                   modelValue={enabled.value}
                                   onUpdate:modelValue={(v: boolean) => void save({ enabled: v })}
-                                  disabled={busy.value}
+                                  disabled={busy.value || !canAdmin.value}
                                   label={t("net.audit.enabledRow")}
                                 />
                                 canAdmin.value ? (
