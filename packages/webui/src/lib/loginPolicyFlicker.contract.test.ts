@@ -12,33 +12,13 @@
  * visitor has picked a channel themselves.
  */
 import { describe, expect, it } from "vitest";
-import ts from "typescript";
+import viewSource from "../views/LoginView.tsx?raw";
 
-import viewSource from "../views/LoginView.vue?raw";
+import { blankComments } from "./commentBlank";
 
-/** The setup block with comments blanked (the house idiom). */
-const sfc = (() => {
-  const parsed = /<script setup[^>]*>([\s\S]*?)<\/script>/.exec(viewSource);
-  const text = parsed?.[1] ?? "";
-  const sf = ts.createSourceFile("LoginView.ts", text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
-  const ranges: Array<[number, number]> = [];
-  const walk = (node: ts.Node): void => {
-    if (node.kind >= ts.SyntaxKind.FirstTriviaToken && node.kind <= ts.SyntaxKind.LastTriviaToken) {
-      ranges.push([node.getStart(sf), node.getEnd()]);
-    }
-    ts.forEachChild(node, walk);
-  };
-  ts.forEachChild(sf, walk);
-  ranges.sort((a, b) => a[0] - b[0]);
-  let out = "";
-  let copied = 0;
-  for (const [start, end] of ranges) {
-    if (start < copied) continue;
-    out += text.slice(copied, start) + " ".repeat(end - start);
-    copied = end;
-  }
-  return out + text.slice(copied);
-})();
+/** The whole component source with comments blanked (the real
+ *  blanker — see commentBlank.ts for why the old walk blanked nothing). */
+const sfc = blankComments("LoginView.tsx", viewSource);
 
 describe("the channel strip keeps the visitor's choice", () => {
   it("the policy watch defers to a visitor's own selection", () => {
@@ -68,8 +48,8 @@ describe("the channel strip keeps the visitor's choice", () => {
     // `onChannelPick`, or restoring a bare `v-model="channel"`, reddens
     // this test (both mutations measured 2026-12-06, one failed each).
     expect(viewSource).not.toMatch(/v-model="channel"/);
-    expect(viewSource).toContain(':model-value="channel"');
-    expect(viewSource).toContain('@update:model-value="onChannelPick"');
+    expect(viewSource).toContain("modelValue={channel.value}");
+    expect(viewSource).toContain("onUpdate:modelValue={onChannelPick}");
     // The handler marks the choice BEFORE assigning it, so a flight
     // settling in the same window reads the marker.
     const pickAt = sfc.indexOf("function onChannelPick");

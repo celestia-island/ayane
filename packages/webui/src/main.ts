@@ -16,7 +16,7 @@ import {
 import { locale as appLocale } from "./lib/i18n";
 import { loginRedirect } from "./lib/loginRedirect";
 
-import App from "./App.vue";
+import App from "./App.tsx";
 
 initTheme();
 // Native `title` tooltips upgrade to the house tooltip document-wide (the
@@ -47,7 +47,7 @@ const MODULE_FALLBACK: Record<string, readonly string[]> = Object.fromEntries(
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: "/login", component: () => import("./views/LoginView.vue") },
+    { path: "/login", component: () => import("./views/LoginView.tsx") },
     {
       path: "/",
       component: () => import("./layouts/ShellLayout.tsx"),

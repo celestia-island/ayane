@@ -7,56 +7,32 @@
  * lands in, and the submit is the ONE call that turns the claim into a
  * link) and the copy (a screen nobody can read is not a screen).
  *
- * The view is read as its compilers read it: a comment or a string that
- * merely spells the call is not a call, so the script block is stripped
- * with the TypeScript parser before counting.
+ * The view is read as its compiler reads it: a `.tsx` file IS a TypeScript
+ * source file, so comments are stripped with the TypeScript parser before
+ * counting — a comment or a string that merely spells the call is not a
+ * call, while the call's own string argument stays.
+ *
+ * The old SFC split script/template blocks; the `.tsx` port keeps that
+ * scoping by splitting at the render function (everything before
+ * `return () => (` is the setup body, everything after is the JSX) —
+ * whole-file assertions would let a render-side token satisfy a
+ * setup-side pin and vice versa.
  */
 import { describe, expect, it } from "vitest";
-import ts from "typescript";
-import { parse } from "vue/compiler-sfc";
 
-import viewSource from "../views/LoginView.vue?raw";
+import viewSource from "../views/LoginView.tsx?raw";
+import { blankComments } from "./commentBlank";
 import { t } from "../lib/i18n";
 
-/** Blank COMMENTS only. The call's argument is a string literal, so it is
- *  kept: what must not count is a comment spelling the call. */
-function stripComments(text: string): string {
-  const sf = ts.createSourceFile(
-    "LoginView.ts",
-    text,
-    ts.ScriptTarget.Latest,
-    false,
-    ts.ScriptKind.TS,
-  );
-  const ranges: Array<[number, number]> = [];
-  const walk = (node: ts.Node): void => {
-    const isComment =
-      node.kind >= ts.SyntaxKind.FirstTriviaToken &&
-      node.kind <= ts.SyntaxKind.LastTriviaToken;
-    if (isComment) {
-      ranges.push([node.getStart(sf), node.getEnd()]);
-    }
-    ts.forEachChild(node, walk);
-  };
-  walk(sf);
-  ranges.sort((a, b) => a[0] - b[0]);
-  let out = "";
-  let copied = 0;
-  for (const [start, end] of ranges) {
-    if (start < copied) continue;
-    out += text.slice(copied, start) + " ".repeat(end - start);
-    copied = end;
-  }
-  return out + text.slice(copied);
-}
+/** Blank COMMENTS only (the real blanker — see commentBlank.ts). */
+const commentFree = blankComments("LoginView.tsx", viewSource);
 
-const sfc = parse(viewSource, { filename: "LoginView.vue" });
-const scriptCode = sfc.descriptor.scriptSetup
-  ? stripComments(sfc.descriptor.scriptSetup.content)
-  : "";
-const template = sfc.descriptor.template?.content ?? "";
+/** The two regions, split at the render function. */
+const renderAt = commentFree.indexOf("return () => (");
+const scriptCode = renderAt > 0 ? commentFree.slice(0, renderAt) : commentFree;
+const template = renderAt > 0 ? commentFree.slice(renderAt) : "";
 
-/** Occurrences of `needle` in the code (never in a comment or a string). */
+/** Occurrences of `needle` in the setup body (never in a comment). */
 function callsTo(needle: string): number {
   return scriptCode.split(needle).length - 1;
 }
@@ -68,13 +44,13 @@ describe("the first-sign-in registration form", () => {
   });
 
   it("is the screen the callback's claim lands on", () => {
-    // The route reads `?claim=` and enters the claim phase; the template
+    // The route reads `?claim=` and enters the claim phase; the render
     // gates the card on it.
     expect(scriptCode).toContain('route.query.claim');
     expect(scriptCode).toContain(`phase.value = "claim"`);
-    expect(template).toContain(`phase === 'claim'`);
+    expect(template).toContain(`phase.value === "claim" ?`);
     // MUT:claim-form-unreachable — a phase nothing renders is a dead end.
-    expect(template).toContain("submitClaim");
+    expect(template).toContain("void submitClaim();");
   });
 
   it("edits the mailbox NAME through HkInput's suffix, never the domain", () => {
@@ -83,9 +59,9 @@ describe("the first-sign-in registration form", () => {
     // submit sends only the local part — the server re-derives the domain
     // from the claim.
     expect(template).toContain("<HkInput");
-    expect(template).toContain('v-model="claimLocal"');
-    expect(template).toContain("#suffix");
-    expect(template).toContain("{{ claimDomain }}");
+    expect(template).toContain("modelValue={claimLocal.value}");
+    expect(template).toContain("suffix: () =>");
+    expect(template).toContain("{claimDomain.value}");
     expect(scriptCode).toContain("local_part: claimLocal.value.trim()");
     expect(scriptCode.includes("domain:")).toBe(false);
   });
@@ -104,7 +80,7 @@ describe("the first-sign-in registration form", () => {
     // always rendered an empty mailbox. The read index must precede the
     // replace index in the mounted hook.
     const readAt = scriptCode.indexOf("String(route.query.address");
-    const stripAt = scriptCode.indexOf("router.replace({ path: \"/login\"");
+    const stripAt = scriptCode.indexOf('router.replace({ path: "/login"');
     expect(readAt).toBeGreaterThan(0);
     expect(stripAt).toBeGreaterThan(0);
     // MUT:claim-read-after-strip — swapping the order reddens this.
