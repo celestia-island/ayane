@@ -40,6 +40,16 @@ function liveClasses(): string[] {
   for (const match of viewSourceBlanked.matchAll(/class="([^"]+)"/g)) {
     for (const token of match[1].split(/\s+/)) if (token) found.add(token);
   }
+  // DYNAMIC bindings: `class={["a", cond ? "b" : ""]}`. The static regex
+  // above never sees these, so a render-written class could be deleted
+  // with this contract green (the `ay-dialog-disabled` auditor affordance
+  // was exactly that — round-3 S2). Every string literal inside a class
+  // brace-expression is a live class.
+  for (const match of viewSourceBlanked.matchAll(/class=\{([\s\S]*?)\}\s*(?=[>\n])/g)) {
+    for (const lit of match[1].matchAll(/"([^"]+)"|'([^']+)'/g)) {
+      for (const token of (lit[1] ?? lit[2] ?? "").split(/\s+/)) if (token) found.add(token);
+    }
+  }
   return [...found].sort();
 }
 
@@ -64,6 +74,19 @@ const OWNED_ELSEWHERE: Record<string, string> = {
   "ay-page": "app.css — the scroll viewport's own page box",
   muted: "app.css — the house secondary-text tone",
 };
+
+describe("the RBAC affordance classes stay bound", () => {
+  it("the auditor read-only class is written under the canAdmin gate", () => {
+    // #100's auditor affordance: the dialog form gets `ay-dialog-disabled`
+    // ONLY while the viewer cannot administer. Both halves are load-bearing
+    // and neither is pinned by the orphan/brace checks (a class may be
+    // declared yet never bound). Round-3 S2: deleting BOTH the rule and
+    // the binding left the whole suite green.
+    // MUT:users-rbac-disabled-class — dropping either half reddens this.
+    expect(viewSourceBlanked).toContain('!canAdmin.value ? "ay-dialog-disabled" : ""');
+    expect(SHEET).toMatch(/^\.ay-dialog-disabled\s*\{/m);
+  });
+});
 
 describe("the users page loads its stylesheet", () => {
   it("UsersView.tsx imports UsersView.scss (the <style scoped> counterpart)", () => {
