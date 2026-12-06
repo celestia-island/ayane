@@ -4,21 +4,39 @@
  * three can be observed from a unit test: importing `main.ts` mounts the
  * app, and the two unlock re-entries sit inside a shell and a page that
  * need a session to render. Each assertion reads the source as its
- * compilers do — a script through the TypeScript parser with every comment
- * and literal blanked; a `.vue` component through Vue's SFC parser, its
- * root script blocks read that way and its template reduced to the
- * directive expressions and interpolations Vue evaluates — and requires
- * the REAL call expression exactly once. Text a comment, a string, a
- * static attribute or an element could satisfy is not a pin, and a second
+ * compiler does — a `.tsx` component IS a TypeScript source file, so a
+ * comment, a string or a literal that merely SPELLS the call is not a
+ * call — and requires the REAL call expression exactly once. A second
  * site is the other regression this class produces.
+ *
+ * CONVERSION (the account page's `.vue` → `.tsx` slice): both script
+ * views were already read this way; the account page was the last `.vue`
+ * here, so the file keeps ONE code reader for both. The Vue SFC parser
+ * is gone with it. Its guarantees are carried over, not dropped:
+ *
+ *   - the <.vue> TEMPLATE arm read the directive and interpolation
+ *     EXPRESSIONS only, so a call spelled in element text, a static
+ *     attribute or an HTML comment never counted. In JSX every element
+ *     attribute value is a braced EXPRESSION and direct element text is
+ *     JSX_TEXT — `nonCodeRanges` blanks JSXText (and each expression's
+ *     string literals), which is the same rule stated in the one grammar
+ *     the file now has;
+ *   - the SFC arm read only the ROOT <script> blocks, so a column-0
+ *     `<script>` inside a `<pre>` was an element, not a block. There are
+ *     no blocks to confuse anymore: such a tag is JSX_TEXT inside a
+ *     `<pre>` element, i.e. exactly as inert as an element's text.
+ *
+ * The decoy pins that used to run through the SFC parser now run through
+ * the `.tsx` one, against the REAL account page: each decoy is injected
+ * into the real source in a shape that the retired reader would have
+ * counted, and the count must not move.
  */
 import ts from "typescript";
-import { parse } from "vue/compiler-sfc";
 import { describe, expect, it } from "vitest";
 
 import mainSource from "../main.ts?raw";
 import shellSource from "../layouts/ShellLayout.tsx?raw";
-import accountSource from "../views/AccountView.vue?raw";
+import accountSource from "../views/AccountView.tsx?raw";
 
 /**
  * The ranges of a parsed script that are not code: comments and literal
@@ -70,95 +88,55 @@ function blank(text: string, ranges: Array<[number, number]>): string {
   return out + text.slice(copied);
 }
 
-/** A `.ts` / `.tsx` script with every comment and literal blanked. */
+/**
+ * A `.ts` / `.tsx` source with every comment and literal blanked. The one
+ * reader for the whole file: `main.ts`, `ShellLayout.tsx` and
+ * `AccountView.tsx` are all TypeScript now (the account page was the last
+ * `.vue` component among the three).
+ */
 function scriptCode(text: string, fileName: string): string {
   const kind = fileName.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, false, kind);
   return blank(text, nonCodeRanges(sf));
 }
 
-/**
- * `@vue/compiler-core`'s `NodeTypes` for the two node kinds the template
- * walk reads. The enum is not re-exported by `vue/compiler-sfc`, and this
- * package has no `@vue/compiler-dom`; the numbers have been stable since
- * 3.0, and the synthetic component below reds if they shift (nothing would
- * be walked, and its live attribute would stop counting).
- * MUT:node-types-shifted
- */
-const NODE = { INTERPOLATION: 5, DIRECTIVE: 7 } as const;
-
-/**
- * The shape of a template AST node the walk reads. Every node carries
- * `loc.source` — the exact text it was parsed from — which is what the
- * walk hands the script stripper, so the count reads the file text
- * verbatim. (`exp.content` would behave the same for the directives in
- * this repo: on this Vue the parser yields a simple expression node for
- * every directive, `v-for` included; a compound node appears only in
- * transforms.)
- */
-interface AstNode {
-  type: number;
-  loc: { source: string };
-  children?: unknown[];
-  props?: Array<{ type: number; exp?: { loc: { source: string } } }>;
-  content?: { loc: { source: string } } | string;
-}
-
-/** A child that is a node (a compound expression's children also hold
- *  raw operator text, which the walk has no business with). */
-function isNode(value: unknown): value is AstNode {
-  return typeof value === "object" && value !== null && "type" in value && "loc" in value;
-}
-
-/**
- * A template's CODE, as Vue's template compiler sees it: every directive
- * expression (`@click="…"`, `:message="…"`, `v-if="…"`, `v-for="…"`) and
- * every `{{ }}` interpolation, each run through the script stripper — so a
- * comment or a string inside a handler value is not a call. A static
- * attribute (`title="…"`), element text and HTML comments are not
- * evaluated by Vue and are not read.
- */
-function templateCode(root: AstNode): string {
-  const parts: string[] = [];
-  const walk = (node: AstNode): void => {
-    if (node.type === NODE.INTERPOLATION && typeof node.content === "object" && node.content) {
-      parts.push(scriptCode(node.content.loc.source, "exp.ts"));
-    }
-    for (const prop of node.props ?? []) {
-      if (prop.type === NODE.DIRECTIVE && prop.exp) parts.push(scriptCode(prop.exp.loc.source, "exp.ts"));
-    }
-    for (const child of node.children ?? []) if (isNode(child)) walk(child);
-  };
-  walk(root);
-  return parts.join("\n");
-}
-
-/**
- * A `.vue` component's code, as Vue's SFC parser sees it: the ROOT
- * `<script>` blocks (a `<script>` nested in a `<pre>` is an element of the
- * template, not a block) read through the script stripper, and the
- * template through `templateCode`. Anything else at the root — a comment,
- * a `<style>` block — is not read.
- */
-function vueCode(text: string): string {
-  const { descriptor } = parse(text);
-  const parts: string[] = [];
-  for (const block of [descriptor.script, descriptor.scriptSetup]) {
-    if (block) parts.push(scriptCode(block.content, "block.ts"));
-  }
-  if (descriptor.template?.ast) parts.push(templateCode(descriptor.template.ast));
-  return parts.join("\n");
-}
-
-/** `source` with everything that is not code removed. */
-function codeOnly(source: string, fileName: string): string {
-  return fileName.endsWith(".vue") ? vueCode(source) : scriptCode(source, fileName);
-}
-
 /** How many times `call` occurs in the code of `source`. */
 function callSites(source: string, fileName: string, call: RegExp): number {
-  return codeOnly(source, fileName).match(call)?.length ?? 0;
+  return scriptCode(source, fileName).match(call)?.length ?? 0;
 }
+
+/**
+ * A SYNTHETIC `.tsx` component carrying the same shapes the retired SFC
+ * walk had to separate, so the reader's own contract stays pinned where
+ * no real view exercises it: a call in element TEXT, in a static-looking
+ * attribute (it is a string literal in JSX), inside a `<pre>` whose text
+ * spells a `<script>` block, inside an HTML comment and a JS- block
+ * comment — and the LIVE calls: a braced attribute value, an
+ * interpolation, a `.map` body and a conditional arm.
+ */
+const SYNTHETIC_TSX = [
+  "/** probe: unlockRedirect(route.fullPath) in a doc comment */",
+  "export default function Probe() {",
+  "  // unlockRedirect(route.fullPath) in a line comment",
+  "  const label = 'unlockRedirect(route.fullPath)';",
+  "  return (",
+  "    <div>",
+  "      <span>unlockRedirect(route.fullPath)</span>",
+  '      <span title="unlockRedirect(route.fullPath)" />',
+  "      <pre>",
+  "        <script>",
+  "          unlockRedirect(route.fullPath)",
+  "        </script>",
+  "      </pre>",
+  "      {/* <HkButton onClick={() => unlockRedirect(route.fullPath)} /> */}",
+  "      {label}",
+  "      {[1].map((item) => item ? unlockRedirect(route.fullPath) : null)}",
+  "      {true ? <b>{unlockRedirect(route.fullPath)}</b> : null}",
+  "      <HkButton onClick={() => router.push(unlockRedirect(route.fullPath))} />",
+  "    </div>",
+  "  );",
+  "}",
+].join("\n");
 
 describe("the sign-in flow's three call sites, in code (not comments)", () => {
   it("the auth guard answers an anonymous visitor with loginRedirect(to.fullPath)", () => {
@@ -179,25 +157,34 @@ describe("the sign-in flow's three call sites, in code (not comments)", () => {
     // The button itself carries the address — a helper holding the call
     // while the button reverts is the shape this count refuses.
     // MUT:call-site-account
-    expect(callSites(accountSource, "AccountView.vue", /\bunlockRedirect\(\s*route\.fullPath\s*\)/g)).toBe(1);
+    expect(callSites(accountSource, "AccountView.tsx", /\bunlockRedirect\(\s*route\.fullPath\s*\)/g)).toBe(1);
   });
 });
 
 describe("the stripper: only code survives", () => {
   const CALL = /\bunlockRedirect\(\s*route\.fullPath\s*\)/g;
   const count = (script: string) => scriptCode(script, "x.ts").match(CALL)?.length ?? 0;
-  const countVue = (component: string) => vueCode(component).match(CALL)?.length ?? 0;
+  const countTsx = (component: string) => scriptCode(component, "x.tsx").match(CALL)?.length ?? 0;
 
-  /** The real unlock button's line in `AccountView.vue`. */
+  /** The real unlock button's line in `AccountView.tsx`. */
   const BUTTON =
-    '      <HkButton size="sm" variant="secondary" @click="router.push(unlockRedirect(route.fullPath))">';
-  /** The real `AccountView.vue` with `decoy` dropped into its template
+    '              onClick={() => router.push(unlockRedirect(route.fullPath))}';
+  /** The real `AccountView.tsx` with `decoy` dropped into its render
    *  right above the unlock button, the real call kept or swapped for a
    *  bare `noop()`. */
   function accountWith(decoy: string, keepCall: boolean): string {
-    expect(accountSource.split(BUTTON).length - 1, "the real button line is unique").toBe(1);
-    const button = keepCall ? BUTTON : BUTTON.replace(/@click="[^"]*"/, '@click="noop()"');
-    return accountSource.replace(BUTTON, `${decoy}\n${button}`);
+    const lines = accountSource.split("\n");
+    const at = lines.findIndex((line) => line.includes(BUTTON.trim()));
+    expect(at, "the real button line is unique").toBeGreaterThan(0);
+    expect(
+      lines.filter((line) => line.includes(BUTTON.trim())).length,
+      "the real button line is unique",
+    ).toBe(1);
+    const button = keepCall ? BUTTON : BUTTON.replace(/onClick=\{[^}]*\}/, "onClick={() => noop()}");
+    const next = [...lines];
+    next.splice(at, 0, ...decoy.split("\n"));
+    if (!keepCall) next.splice(at + decoy.split("\n").length, 1, button);
+    return next.join("\n");
   }
 
   it("drops a trailing // decoy on a code line (the S1 shape)", () => {
@@ -254,69 +241,59 @@ describe("the stripper: only code survives", () => {
     expect(count("const re = /\\//; router.push(unlockRedirect(route.fullPath));")).toBe(1);
   });
 
-  it("reads a synthetic .vue component as its script's code and its template's code only", () => {
-    const sfc = [
-      '<script setup lang="ts">',
-      "const router = useRouter(); // unlockRedirect(route.fullPath)",
-      "</script>",
-      "<!-- unlockRedirect(route.fullPath) -->",
-      '<!-- <HkButton @click="unlockRedirect(route.fullPath)" /> -->',
-      "<template>",
-      "  <!-- unlockRedirect(route.fullPath) -->",
-      '  <!-- <HkButton @click="unlockRedirect(route.fullPath)" /> -->',
-      "  <span>unlockRedirect(route.fullPath)</span>",
-      "  {{ unlockRedirect(route.fullPath) }}",
-      '  <HkButton @click="router.push(unlockRedirect(route.fullPath))" />',
-      '  <li v-for="item in unlockRedirect(route.fullPath)" :key="item" />',
-      '  <template v-if="x">unlockRedirect(route.fullPath)</template>',
-      "</template>",
-      '<style>.a::after { content: "unlockRedirect(route.fullPath)" }</style>',
-    ].join("\n");
-    // The script's trailing comment, the root-level comment, both HTML
-    // comments (a commented-out attribute included), the element text, the
-    // nested template's text and the CSS are all gone; the mustache, the
-    // live attribute value and the `v-for` expression (a compound node, read
-    // by its source) are the three calls — each of the two node kinds has a
-    // LIVE call here, so a shifted number stops counting and reds this.
-    // MUT:line-shape-stripper MUT:whole-template MUT:node-types-shifted
-    expect(countVue(sfc)).toBe(3);
+  it("reads a .tsx component as its code only — never its text, literals or comments", () => {
+    // The render-function counterpart of the old synthetic <template>
+    // probe: the doc comment, the line comment, the string constant, the
+    // element text, the static-looking attribute, the column-0 `<script>`
+    // inside a `<pre>` and the JSX brace comment are all gone; the live
+    // calls are the `.map` body, the conditional arm and the braced
+    // attribute — three (measured; the `{label}` interpolation carries a
+    // string, not a call).
+    // MUT:line-shape-stripper MUT:whole-template MUT:jsx-text-is-code
+    expect(countTsx(SYNTHETIC_TSX)).toBe(3);
   });
 
-  it("does not count a mustache string on the real account page, alone or beside the real call", () => {
+  it("does not count a literal in an element's text on the real account page, alone or beside the real call", () => {
     // MUT:pattern-confined-template MUT:raw-expressions
-    const decoy = '      {{ "unlockRedirect(route.fullPath)" }}';
-    expect(countVue(accountWith(decoy, false))).toBe(0);
-    expect(countVue(accountWith(decoy, true))).toBe(1);
+    const decoy = '              <span>unlockRedirect(route.fullPath)</span>';
+    expect(countTsx(accountWith(decoy, false))).toBe(0);
+    expect(countTsx(accountWith(decoy, true))).toBe(1);
   });
 
   it("does not count a comment inside a handler value on the real account page", () => {
     // MUT:pattern-confined-template MUT:raw-expressions
-    const decoy = '      <HkButton @click="foo() // unlockRedirect(route.fullPath)" />';
-    expect(countVue(accountWith(decoy, false))).toBe(0);
-    expect(countVue(accountWith(decoy, true))).toBe(1);
+    const decoy =
+      '              {/* <HkButton onClick={() => unlockRedirect(route.fullPath)} /> */}';
+    expect(countTsx(accountWith(decoy, false))).toBe(0);
+    expect(countTsx(accountWith(decoy, true))).toBe(1);
   });
 
   it("does not count a static attribute on the real account page", () => {
+    // In JSX a quoted attribute value IS a string literal — the retired
+    // template reader ignored static attributes for the same reason.
     // MUT:pattern-confined-template MUT:static-attributes-are-code
-    const decoy = '      <span title="unlockRedirect(route.fullPath)" />';
-    expect(countVue(accountWith(decoy, false))).toBe(0);
-    expect(countVue(accountWith(decoy, true))).toBe(1);
+    const decoy = '              <span title="unlockRedirect(route.fullPath)" />';
+    expect(countTsx(accountWith(decoy, false))).toBe(0);
+    expect(countTsx(accountWith(decoy, true))).toBe(1);
   });
 
   it("does not count a static attribute holding a <script> on the real account page", () => {
     // MUT:pattern-confined-template MUT:static-attributes-are-code
-    const decoy = '      <span data-x="<script>unlockRedirect(route.fullPath)</script>" />';
-    expect(countVue(accountWith(decoy, false))).toBe(0);
-    expect(countVue(accountWith(decoy, true))).toBe(1);
+    const decoy =
+      '              <span data-x="<script>unlockRedirect(route.fullPath)</script>" />';
+    expect(countTsx(accountWith(decoy, false))).toBe(0);
+    expect(countTsx(accountWith(decoy, true))).toBe(1);
   });
 
-  it("treats a column-0 <script> inside a template <pre> as an element, not a block", () => {
-    // Both tags at column 0 on their own lines: the shape a line-anchored
-    // block pattern reads as a root script and this parser reads as an
-    // element of the template.
+  it("treats a column-0 <script> inside a <pre> as element text, not code", () => {
+    // The old SFC arm read only ROOT <script> blocks, so a column-0
+    // `<script>` inside a `<pre>` was an element of the template. In JSX
+    // the same shape is JSX_TEXT inside a `<pre>` element — inert by the
+    // same rule.
     // MUT:block-regex-vue
-    const decoy = "<pre>\n<script>\nunlockRedirect(route.fullPath)\n</script>\n</pre>";
-    expect(countVue(accountWith(decoy, false))).toBe(0);
-    expect(countVue(accountWith(decoy, true))).toBe(1);
+    const decoy =
+      "              <pre>\n<script>\nunlockRedirect(route.fullPath)\n</script>\n</pre>";
+    expect(countTsx(accountWith(decoy, false))).toBe(0);
+    expect(countTsx(accountWith(decoy, true))).toBe(1);
   });
 });

@@ -22,6 +22,24 @@
  * error MESSAGE instead of the RpcError's machine path reddens this.
  * MUT:roster-empty-is-explicit — putting a skeleton back into the
  * roster's empty slot reddens this.
+ *
+ * CONVERSION (the `.vue` SFC became the `.tsx` render-function component):
+ * the source pins read the COMMENT-BLANKED `.tsx` (the SFC's `<!-- -->`
+ * strip is the blanker's job now — a token that survives only in a
+ * comment must not satisfy a pin), and each Vue-template spelling was
+ * re-targeted to its JSX form:
+ *
+ *   :title="t('account.passkeyTitle')"  →  title={t("account.passkeyTitle")}
+ *   v-if="!passkeyPlatformOk"           →  {!passkeyPlatformOk ? (…)
+ *   v-for="entry in passkeys"           →  passkeys.value.map((entry) =>
+ *   :closable="!passkeyBusy"            →  closable={!passkeyBusy.value}
+ *   :disabled="!canChange"              →  disabled={!canChange.value}
+ *   <template #empty>                   →  empty: () => (
+ *
+ * Where the SFC could scope a pin by finding the owning TAG (the template
+ * was flat text), the `.tsx` scopes it by the slot FUNCTION that owns the
+ * lane (`empty: () => (`, `trailing: () => (`) or by the `<HkListRow`
+ * that opens the row — the one thing an editor cannot reorder away.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -31,15 +49,49 @@ import {
   passkeySupported,
   rpIdValidForOrigin,
 } from "../utils/passkey";
-import accountViewSource from "./AccountView.vue?raw";
+import { blankComments } from "../lib/commentBlank";
+import viewSource from "./AccountView.tsx?raw";
 import netListsViewSource from "./NetListsView.vue?raw";
 import netMcpViewSource from "./NetMcpView.vue?raw";
 import usersViewSource from "./UsersView.vue?raw";
 import passkeyUtilSource from "../utils/passkey.ts?raw";
-import viewSource from "./AccountView.vue?raw";
 
-/** HTML comments stripped: the assertions read the rendered shape. */
-const source = viewSource.replace(/<!--[\s\S]*?-->/g, "");
+/** Comments blanked (length-preserving): an anchor or arm token left
+ *  ONLY in a comment must never satisfy these pins. */
+const source = blankComments("AccountView.tsx", viewSource);
+
+/** The stretch of `source` that the WHOLE `<HkListRow …>` tag occupies,
+ *  opening tag only (the JSX analogue of the SFC's
+ *  `lastIndexOf("<HkListRow", at)` … `indexOf(">", at)` pair). The tag
+ *  ends at the first `>` that is not inside a `{…}` expression, so a
+ *  `=>` in an arrow handler cannot be mistaken for it. */
+function rowTagAt(at: number): string {
+  const open = source.lastIndexOf("<HkListRow", at);
+  expect(open, "a <HkListRow opens before the anchor").toBeGreaterThan(0);
+  let depth = 0;
+  for (let i = open; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === "{") depth += 1;
+    else if (ch === "}") depth -= 1;
+    else if (ch === ">" && depth === 0) return source.slice(open, i + 1);
+  }
+  return source.slice(open);
+}
+
+/** The stretch of `source` from `at` to the first `}` in the SAME
+ *  expression scope — the JSX equivalent of "this tag's attribute". */
+function exprAt(at: number): string {
+  let depth = 0;
+  for (let i = at; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      if (depth === 0) return source.slice(at, i + 1);
+      depth -= 1;
+    }
+  }
+  return source.slice(at);
+}
 
 describe("the passkey card is always offered", () => {
   it("the security row and the roster section carry no availability gate", () => {
@@ -64,11 +116,14 @@ describe("the passkey card is always offered", () => {
     const loadFnAt = source.indexOf("async function load(): Promise<void>");
     expect(loadFnAt).toBeGreaterThan(0);
     expect(source.match(/locked\.value = /g)?.length).toBe(2);
-    const lockLoadBody = source.slice(loadFnAt, source.indexOf("onMounted(load)"));
+    // The load's body reaches to its OWN closing brace (the `.tsx` arm
+    // carries one more indent level than the SFC script block did).
+    const lockLoadBody = source.slice(loadFnAt, source.indexOf("\n    }\n\n    /** Leave for the provider"));
+    expect(lockLoadBody.length).toBeGreaterThan(0);
     const lockTryStart = lockLoadBody.indexOf("try {");
     const lockTryBody = lockLoadBody.slice(lockTryStart, lockLoadBody.indexOf("} catch"));
     expect(lockTryBody).toContain(
-      "\n    locked.value = whoami.needs_mailbox_password;",
+      "\n        locked.value = whoami.needs_mailbox_password;",
     );
     // R31 M7b: the pinned line is dead if an early return precedes it
     // (a locked mailbox returning before the assignment leaves every
@@ -80,15 +135,29 @@ describe("the passkey card is always offered", () => {
     const preResetAt = lockLoadBody.indexOf("locked.value = null;");
     expect(preResetAt).toBeGreaterThan(0);
     expect(preResetAt).toBeLessThan(lockTryStart);
-    // The row follows the TOTP row above it: unconditional.
-    const rowAt = source.indexOf(':title="t(\'account.passkeyTitle\')"');
+    // The row follows the TOTP row above it: unconditional. In the JSX
+    // the prop spelling is the anchor and the row's OWN tag is the scope.
+    const rowAt = source.indexOf('title={t("account.passkeyTitle")}');
     expect(rowAt).toBeGreaterThan(0);
-    const rowTagAt = source.lastIndexOf("<HkListRow", rowAt);
-    expect(source.slice(rowTagAt, rowAt)).not.toContain("v-if");
-    // The roster section header stands with no section-level gate.
+    // An unconditional row in a render function: the gap BETWEEN the
+    // previous sibling's close and this row's own tag carries no render
+    // gate — a wrapping gate (`{cond ? <HkListRow …>}`) is textually
+    // BEFORE the tag, so the assertion must read the BACKWARD gap, not
+    // the tag head (a head-anchored slice starts with `<HkListRow` by
+    // construction — round-2's tautology, measured surviving a gate).
+    // `?` INSIDE the tag stays legitimate (the `subtitle` value is its
+    // own conditional).
+    const prevRowClose = source.lastIndexOf("</HkListRow>", rowAt);
+    const rowGap = source.slice(prevRowClose < 0 ? 0 : prevRowClose, rowAt);
+    expect(rowGap).not.toContain("? ");
+    expect(rowGap).not.toContain("&&");
+    // The roster section header stands with no section-level gate: the
+    // same BACKWARD gap, from the previous section's close to the header.
     const headerAt = source.indexOf("passkeyRoster");
-    const sectionAt = source.lastIndexOf("<section", headerAt);
-    expect(source.slice(sectionAt, headerAt)).not.toContain("v-if");
+    const prevSectionClose = source.lastIndexOf("</section>", headerAt);
+    const sectionGap = source.slice(prevSectionClose < 0 ? 0 : prevSectionClose, headerAt);
+    expect(sectionGap).not.toContain("? ");
+    expect(sectionGap).not.toContain("&&");
   });
 
   it("the header create action has no visible gate", () => {
@@ -104,24 +173,24 @@ describe("the passkey card is always offered", () => {
   });
 
   it("the browser capability surfaces inside the enrolment window", () => {
-    const dialogAt = source.indexOf('v-model="passkeyEnrolling"');
+    const dialogAt = source.indexOf("modelValue={passkeyEnrolling.value}");
     expect(dialogAt).toBeGreaterThan(0);
-    const body = source.slice(dialogAt, dialogAt + 1200);
-    expect(body).toContain("v-if=\"!passkeyPlatformOk\"");
-    expect(body).toContain("t('account.passkeyUnsupported')");
+    const body = source.slice(dialogAt, dialogAt + 1600);
+    expect(body).toContain("!passkeyPlatformOk ?");
+    expect(body).toContain('t("account.passkeyUnsupported")');
     // ...and the ceremony submit is impossible where it cannot run:
-    // the exact attribute, on the SUBMIT BUTTON'S OWN TAG (R26: the
-    // 1200-char window decoupled the capability leg from its consumer —
+    // the exact expression, on the SUBMIT BUTTON'S OWN TAG (R26: the
+    // window decoupled the capability leg from its consumer —
     // hardcoding the flag or dropping the submit gate walked through).
-    // MUT:passkey-submit-gate pins the attribute at its element.
-    const submitAt = source.indexOf('@click="enrollPasskey"');
+    // MUT:passkey-submit-gate pins the expression at its element.
+    const submitAt = source.indexOf("onClick={enrollPasskey}");
     expect(submitAt).toBeGreaterThan(dialogAt);
     const submitTagAt = source.lastIndexOf("<HkButton", submitAt);
     expect(submitTagAt).toBeGreaterThan(0);
     const submitTagEnd = source.indexOf(">", submitAt);
     expect(submitTagEnd).toBeGreaterThan(submitTagAt);
     expect(source.slice(submitTagAt, submitTagEnd)).toContain(
-      ':disabled="!canChange || !passkeyPlatformOk"',
+      "disabled={!canChange.value || !passkeyPlatformOk}",
     );
   });
 
@@ -190,30 +259,30 @@ describe("the passkey card is always offered", () => {
     // reverted; Escape/overlay/✕ during the browser prompt would close
     // the window and let the header "+" reopen it into a second
     // concurrent ceremony — two permanent credentials).
-    const enrolAt = source.indexOf('v-model="passkeyEnrolling"');
+    const enrolAt = source.indexOf("modelValue={passkeyEnrolling.value}");
     expect(enrolAt).toBeGreaterThan(0);
     const enrolTagAt = source.lastIndexOf("<HkAdaptiveDialog", enrolAt);
     expect(enrolTagAt).toBeGreaterThan(0);
     const enrolTagEnd = source.indexOf(">\n", enrolAt);
     expect(enrolTagEnd).toBeGreaterThan(enrolAt);
     expect(source.slice(enrolTagAt, enrolTagEnd)).toContain(
-      ':closable="!passkeyBusy"',
+      "closable={!passkeyBusy.value}",
     );
-    // Anchor on the dialog's OWN :title key — the one attribute that
+    // Anchor on the dialog's OWN title key — the one attribute that
     // cannot be reordered away (it IS the dialog's identity) — and take
     // the whole block up to the next dialog: order-agnostic within the
     // tag, so an attribute reorder cannot drop the gate from the window
     // (R30: the @update anchor preceded :closable and a
     // semantics-preserving reorder excluded it).
-    const renameTitleAt = source.indexOf(':title="t(\'account.passkeyRename\')"');
+    const renameTitleAt = source.indexOf('title={t("account.passkeyRename")}');
     expect(renameTitleAt).toBeGreaterThan(0);
     const renameTagAt = source.lastIndexOf("<HkAdaptiveDialog", renameTitleAt);
     expect(renameTagAt).toBeGreaterThan(0);
     const renameNextAt = source.indexOf("<HkAdaptiveDialog", renameTitleAt);
     const renameEnd = renameNextAt > 0 ? renameNextAt : renameTitleAt + 800;
     const renameWindow = source.slice(renameTagAt, renameEnd);
-    expect(renameWindow).toContain(':closable="!passkeyBusy"');
-    expect(renameWindow).toContain(':model-value="passkeyRenaming !== null"');
+    expect(renameWindow).toContain("closable={!passkeyBusy.value}");
+    expect(renameWindow).toContain("modelValue={passkeyRenaming.value !== null}");
     // ...and the opener short-circuits while a ceremony is live, BEFORE
     // the window opens (R31 M14: the guard after the open reopens the
     // window mid-ceremony — R24's two-concurrent-credentials defect).
@@ -237,33 +306,29 @@ describe("the passkey card is always offered", () => {
 
   it("every way-in action on the page carries the lock gate (R28 finding)", () => {
     // MUT:passkey-page-lock-inventory — dropping ANY of the six
-    // exact-gate template sites or either provider-op guard reddens
-    // this. The linked card's unlink ⋯ was the R4 defect species, live
-    // for a locked session (R28's rendered probe: unlink enabled while
+    // exact-gate sites or either provider-op guard reddens this. The
+    // linked card's unlink ⋯ was the R4 defect species, live for a
+    // locked session (R28's rendered probe: unlink enabled while
     // password/TOTP/manage/roster were disabled).
-    expect(source.match(/:disabled="!canChange"/g)?.length).toBe(6);
+    expect(source.match(/disabled=\{!canChange\.value\}/g)?.length).toBe(6);
     // The password row's gate: its own tag too (R31 M10 — the count was
     // its only cover; a decoy on the rename Cancel kept it at six).
     // MUT:passkey-password-row-gate — dropping it reddens this.
-    const passwordAt = source.indexOf('@select="openPasswordModal()"');
+    const passwordAt = source.indexOf("onSelect={() => openPasswordModal()}");
     expect(passwordAt).toBeGreaterThan(0);
     const passwordTagAt = source.lastIndexOf("<HkRowActions", passwordAt);
     expect(passwordTagAt).toBeGreaterThan(0);
-    const passwordTagEnd = source.indexOf(">", passwordAt);
-    expect(passwordTagEnd).toBeGreaterThan(passwordAt);
-    expect(source.slice(passwordTagAt, passwordTagEnd)).toContain(
-      ':disabled="!canChange"',
+    const passwordTag = exprAt(source.indexOf("{", passwordAt));
+    expect(source.slice(passwordTagAt, passwordAt + passwordTag.length)).toContain(
+      "disabled={!canChange.value}",
     );
     // The linked rows' unlink gate: anchored on its own select handler.
-    const unlinkAt = source.indexOf('@select="unlinkTarget = identity"');
+    const unlinkAt = source.indexOf("onSelect={() => (unlinkTarget.value = identity)}");
     expect(unlinkAt).toBeGreaterThan(0);
     const unlinkTagAt = source.lastIndexOf("<HkRowActions", unlinkAt);
     expect(unlinkTagAt).toBeGreaterThan(0);
-    const unlinkTagEnd = source.indexOf(">", unlinkAt);
-    expect(unlinkTagEnd).toBeGreaterThan(unlinkAt);
-    expect(source.slice(unlinkTagAt, unlinkTagEnd)).toContain(
-      ':disabled="!canChange"',
-    );
+    // Scope to THAT tag only: the lane's own opening tag carries the gate.
+    expect(source.slice(unlinkTagAt, unlinkAt)).toContain("disabled={!canChange.value}");
     // The provider-op guards re-check the lock themselves, severally.
     const linkAt = source.indexOf("async function link");
     expect(linkAt).toBeGreaterThan(0);
@@ -298,45 +363,49 @@ describe("the passkey card is always offered", () => {
     // MUT:passkey-lock-gates — reverting ANY single site reddens this:
     // the row menu's gate, the rename Save's gate, or either handler's
     // re-check.
-    const rowMenuAt = source.indexOf('v-for="entry in passkeys"');
+    const rowMenuAt = source.indexOf("passkeys.value.map((entry) =>");
     expect(rowMenuAt).toBeGreaterThan(0);
-    // The row's own ⋯ lane sits AFTER its v-for in the template.
+    // The row's own ⋯ lane sits AFTER its map in the render, and the
+    // lane's scope runs to its own closing tag — a sibling lane (the
+    // empty state's add button carries the same expression) cannot
+    // satisfy the assertion on the reverted row's behalf.
     const rowMenuTagAt = source.indexOf("<HkRowActions", rowMenuAt);
     expect(rowMenuTagAt).toBeGreaterThan(rowMenuAt);
-    // Scope to THAT tag only — up to its self-closing "/>" — so a sibling
-    // lane (the empty state's add button carries the same expression)
-    // cannot satisfy the assertion on the reverted row's behalf.
     const rowMenuTagEnd = source.indexOf("/>", rowMenuTagAt);
     expect(rowMenuTagEnd).toBeGreaterThan(rowMenuTagAt);
     expect(source.slice(rowMenuTagAt, rowMenuTagEnd)).toContain(
-      ':disabled="!canChange || passkeyBusy"',
+      "disabled={!canChange.value || passkeyBusy.value}",
     );
 
     // The security row's ⋯ (manage) is the enrolment window's entry from
     // the security card — its gate is its own site (R13: the only lock
     // gate with no pin; removing it was invisible).
-    // MUT:passkey-manage-gate — deleting the attribute reddens this.
-    const manageAt = source.indexOf("t('account.passkeyManage')");
+    // MUT:passkey-manage-gate — deleting the expression reddens this.
+    const manageAt = source.indexOf('t("account.passkeyManage")');
     expect(manageAt).toBeGreaterThan(0);
     const manageTagAt = source.lastIndexOf("<HkRowActions", manageAt);
     expect(manageTagAt).toBeGreaterThan(0);
     const manageTagEnd = source.indexOf("/>", manageAt);
     expect(manageTagEnd).toBeGreaterThan(manageAt);
     expect(source.slice(manageTagAt, manageTagEnd)).toContain(
-      ':disabled="!canChange"',
+      "disabled={!canChange.value}",
     );
 
     // The rename dialog's Save, anchored on its own click binding.
-    expect(source).toContain(':disabled="!canChange"\n          @click="applyRename');
+    expect(source).toContain(
+      "disabled={!canChange.value}\n                onClick={() => applyRename(renamingEntry.value)}",
+    );
 
     // The empty state's add button carries the same gate at its own site
     // (R12: the row menu's twin used to satisfy a file-wide check).
-    const addBtnAt = source.indexOf('@click="openPasskeyEnroll()"');
+    const addBtnAt = source.indexOf("onClick={() => openPasskeyEnroll()}");
     expect(addBtnAt).toBeGreaterThan(0);
     const addBtnTagAt = source.lastIndexOf("<HkButton", addBtnAt);
+    expect(addBtnTagAt).toBeGreaterThan(0);
     const addBtnTagEnd = source.indexOf(">", addBtnAt);
+    expect(addBtnTagEnd).toBeGreaterThan(addBtnTagAt);
     expect(source.slice(addBtnTagAt, addBtnTagEnd)).toContain(
-      ':disabled="!canChange || passkeyBusy"',
+      "disabled={!canChange.value || passkeyBusy.value}",
     );
 
     // Both handlers re-check the lock themselves (severally, not jointly):
@@ -356,13 +425,14 @@ describe("the passkey card is always offered", () => {
 
 describe("the roster's states", () => {
   it("settled-empty is an explicit empty state, never a skeleton", () => {
-    const emptySlotAt = source.indexOf("<template #empty>", source.indexOf("passkeyRoster"));
+    // The roster's empty LANE: in the SFC it was `<template #empty>`, in
+    // JSX it is the card's `empty: () => (` slot entry.
+    const emptySlotAt = source.indexOf("empty: () => (", source.indexOf("passkeyRoster"));
     expect(emptySlotAt).toBeGreaterThan(0);
     const emptyBody = source.slice(emptySlotAt, emptySlotAt + 1600);
     expect(emptyBody).toContain("<HkEmptyState");
-    // Attribute-bound expressions quote the key with single quotes.
-    expect(emptyBody).toContain("t('account.passkeyEmptyTitle')");
-    expect(emptyBody).toContain("t('account.passkeyEmptyHint')");
+    expect(emptyBody).toContain('title={t("account.passkeyEmptyTitle")}');
+    expect(emptyBody).toContain('description={t("account.passkeyEmptyHint")}');
     expect(emptyBody).not.toContain("<HkSkeletonList");
     // The empty state names the way out: the add action.
     expect(emptyBody).toContain('t("account.passkeyAdd")');
@@ -374,29 +444,35 @@ describe("the roster's states", () => {
     // first), so the roster must render "unavailable", not "no passkeys".
     // MUT:passkey-refusal-not-a-fact — collapsing the unknown state back
     // into the empty one reddens this.
-    const emptySlotAt = source.indexOf("<template #empty>", source.indexOf("passkeyRoster"));
+    const emptySlotAt = source.indexOf("empty: () => (", source.indexOf("passkeyRoster"));
     // Wide enough for BOTH arms (unknown + settled-empty): element-scoped
     // finds inside, not a fixed window that shrinks under edits.
     const emptyBody = source.slice(emptySlotAt, emptySlotAt + 2600);
     // The unknown branch leads, keyed on its own flag.
-    expect(emptyBody).toContain('v-if="passkeyUnknown"');
-    const unknownAt = emptyBody.indexOf('v-if="passkeyUnknown"');
+    expect(emptyBody).toContain("passkeyUnknown.value ?");
+    const unknownAt = emptyBody.indexOf("passkeyUnknown.value ?");
     expect(unknownAt).toBeGreaterThan(0);
-    expect(emptyBody).toContain("t('account.passkeyUnknownTitle')");
-    expect(emptyBody).toContain("t('account.passkeyUnknownHint')");
+    expect(emptyBody).toContain('t("account.passkeyUnknownTitle")');
+    expect(emptyBody).toContain('t("account.passkeyUnknownHint")');
     // The genuine empty state is the SECOND arm — found structurally:
-    // the unknown tag OPENS before its own v-if attribute, so the next
-    // HkEmptyState after that attribute is the settled-empty one
+    // the unknown tag OPENS before its own condition, so the next
+    // HkEmptyState after that condition is the settled-empty one
     // (R19: M21–M23 reddened on a whitespace-verbatim literal rather
     // than the property; this match is structural instead).
-    const vifAt = emptyBody.indexOf('v-if="passkeyUnknown"');
-    expect(vifAt).toBeGreaterThan(0);
-    const unknownTagAt = emptyBody.lastIndexOf("<HkEmptyState", vifAt);
-    expect(unknownTagAt).toBeGreaterThan(0);
-    const elseTagAt = emptyBody.indexOf("<HkEmptyState", vifAt);
-    expect(elseTagAt).toBeGreaterThan(vifAt);
-    const elseBody = emptyBody.slice(elseTagAt, elseTagAt + 300);
-    expect(elseBody).toContain("t('account.passkeyEmptyTitle')");
+    const condAt = emptyBody.indexOf("passkeyUnknown.value ?");
+    expect(condAt).toBeGreaterThan(0);
+    // In a render function the condition governs a ternary whose arms are
+    // the two panels: the UNKNOWN panel sits between the condition and the
+    // `: (`, the settled-empty one after it. Anchor on the titles — the
+    // tags themselves never carry the condition in JSX.
+    const ternaryAt = emptyBody.indexOf(": (", condAt);
+    expect(ternaryAt).toBeGreaterThan(condAt);
+    const unknownTagAt = emptyBody.indexOf('t("account.passkeyUnknownTitle")', condAt);
+    expect(unknownTagAt).toBeGreaterThan(condAt);
+    const elseTagAt = emptyBody.indexOf('t("account.passkeyEmptyTitle")', condAt);
+    expect(elseTagAt).toBeGreaterThan(ternaryAt);
+    const elseBody = emptyBody.slice(elseTagAt - 200, elseTagAt + 300);
+    expect(elseBody).toContain('t("account.passkeyEmptyTitle")');
     // ...and the flag is driven by the refusal path only.
     const loadAt = source.indexOf("async function loadPasskeys");
     const loadBody = source.slice(loadAt, source.indexOf("async function enrollPasskey"));
@@ -414,10 +490,13 @@ describe("the roster's states", () => {
     // here used `<template #footerActions>`, which no shell reads: its
     // buttons (Cancel / Save / Add passkey / Enable TOTP) rendered
     // NOWHERE. Probed empirically with the pinned 0.55.537 build.
-    // MUT:passkey-dialog-footer-slot — reverting a footer to
-    // `#footerActions` reddens this.
+    // In the render-function form the slot is an `footer: () => (`
+    // entry of the children object; the dead spelling has no JSX form
+    // at all, so the negative pin reads the SFC token and the positive
+    // one counts the live slot entries.
+    // MUT:passkey-dialog-footer-slot — reverting a footer reddens this.
     expect(source).not.toContain("#footerActions");
-    expect(source.match(/<template #footer>/g)?.length).toBe(5);
+    expect(source.match(/footer: \(\) => \(/g)?.length).toBe(5);
     // The same dead slot lived in three other views (11 sites repo-wide);
     // all are converted, so the family-wide sweep is pinned too.
     // MUT:footer-slot-sweep — reintroducing `#footerActions` anywhere
@@ -441,14 +520,12 @@ describe("the roster's states", () => {
     const enrolAt = source.indexOf("async function enrollPasskey");
     expect(enrolAt).toBeGreaterThan(0);
     const enrolBody = source.slice(enrolAt, source.indexOf("async function applyRename"));
-    // The handler pins read raw text (R34 M17 — a commented-out close
-    // survived): strip comments before asserting.
-    const enrolCode = enrolBody
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/^[ \t]*\/\/.*$/gm, "");
-    const tryStart = enrolCode.indexOf("try {");
+    // The handler pins read comment-blanked text (R34 M17 — a
+    // commented-out close survived): the house blanker already ran over
+    // the whole source, so no second stripper is needed here.
+    const tryStart = enrolBody.indexOf("try {");
     expect(tryStart).toBeGreaterThan(0);
-    const tryBody = enrolCode.slice(tryStart, enrolCode.indexOf("} catch"));
+    const tryBody = enrolBody.slice(tryStart, enrolBody.indexOf("} catch"));
     const awaitedAt = tryBody.indexOf("await registerPasskey(name);");
     expect(awaitedAt).toBeGreaterThan(0);
     const closeAt = tryBody.indexOf("passkeyEnrolling.value = false;", awaitedAt);
@@ -503,13 +580,13 @@ describe("the roster's states", () => {
   });
 
   it("the roster skeleton is the loading lane only", () => {
-    const loadingAt = source.indexOf('v-if="!passkeyLoaded"');
+    const loadingAt = source.indexOf("!passkeyLoaded.value ?");
     expect(loadingAt).toBeGreaterThan(0);
     const skeletonAt = source.indexOf("<HkSkeletonList", loadingAt);
     expect(skeletonAt).toBeGreaterThan(loadingAt);
     // The skeleton stands BEFORE the rows branch, not after it in an
     // empty slot.
-    const rowsAt = source.indexOf('v-for="entry in passkeys"', loadingAt);
+    const rowsAt = source.indexOf("passkeys.value.map((entry) =>", loadingAt);
     expect(rowsAt).toBeGreaterThan(skeletonAt);
   });
 
@@ -533,12 +610,10 @@ describe("the roster's states", () => {
 });
 
 describe("the enrolment flow classifies the authenticator's refusals (WP-C)", () => {
-  const source = accountViewSource.replace(/<!--[\s\S]*?-->/g, "");
-
   it("MUT:already-registered-classified — a re-enrolment is the friendly outcome", () => {
     // The browser's InvalidStateError AND the server's named refusal both
     // classify to the already-registered copy (R12-A chest parity).
-    expect(source).toContain('classifyPasskeyFailure(err)');
+    expect(source).toContain("classifyPasskeyFailure(err)");
     expect(source).toContain('kind === "already_registered"');
     // The server refusal is matched on the STRUCTURED path (the master
     // law: err.path, never the message prose) — MUT:already-registered-structured.
@@ -549,16 +624,16 @@ describe("the enrolment flow classifies the authenticator's refusals (WP-C)", ()
     // everything). Bounded: between the arm's condition and the else's
     // generic assignment, only the friendly form may appear.
     const armAt = source.indexOf('kind === "already_registered" ||');
-    const elseAt = source.indexOf('passkeyError.value = String(err instanceof Error', armAt);
+    const elseAt = source.indexOf("passkeyError.value = String(err instanceof Error", armAt);
     expect(elseAt).toBeGreaterThan(armAt);
     // The region INCLUDING the else's generic assignment: an appended
     // overwrite after the else (R14-A's escape) would make the generic
     // count 2 instead of the exactly-one legitimate else assignment.
     const region = source.slice(armAt, elseAt + 240);
-    expect(region.split('passkeyError.value = String(err instanceof Error').length - 1).toBe(1);
+    expect(region.split("passkeyError.value = String(err instanceof Error").length - 1).toBe(1);
     const armBlock = source.slice(armAt, elseAt);
     expect(armBlock).toContain('passkeyError.value = t("account.passkeyAlreadyRegistered")');
-    expect(armBlock).not.toContain('passkeyError.value = String');
+    expect(armBlock).not.toContain("passkeyError.value = String");
     // The util maps the browser's error name.
     expect(classifyPasskeyFailure(new DOMException("dup", "InvalidStateError"))).toBe(
       "already_registered",
@@ -591,13 +666,13 @@ describe("the enrolment flow classifies the authenticator's refusals (WP-C)", ()
     // INSIDE the enrolment form (after the unsupported hint), not
     // card-wide — R1-t2-c: a card-level banner nagged every Edge visitor
     // whether or not they were enrolling.
-    const formUnsupported = source.indexOf(":message=\"t('account.passkeyUnsupported')\"");
-    const edgeAt = source.indexOf('v-if="edgeLike"');
-    const formError = source.indexOf('v-if="passkeyError"');
+    const formUnsupported = source.indexOf('message={t("account.passkeyUnsupported")}');
+    const edgeAt = source.indexOf("edgeLike ?");
+    const formError = source.indexOf("passkeyError.value ?");
     expect(formUnsupported).toBeGreaterThan(0);
     expect(edgeAt).toBeGreaterThan(formUnsupported);
     expect(formError).toBeGreaterThan(edgeAt);
-    expect(source).toContain(":message=\"t('account.passkeyEdgeAdvisory')\"");
+    expect(source).toContain('message={t("account.passkeyEdgeAdvisory")}');
     // The UA MATCH itself (R1-t2-b M5: `isEdgeLike() → false` survived the
     // type-only pin) — behaviour, not just type.
     vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0" });

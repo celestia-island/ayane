@@ -1,0 +1,137 @@
+/* Account page styles — carried from the scoped style block of the
+   AccountView vue SFC onto this tsx render-function component (a
+   component with a render function has no style block, so these rules
+   ride this sibling sheet through a plain global import in the
+   AccountView tsx file).
+
+   ── Selector disposition ──────────────────────────────────────────────
+
+   The vue scoped compiler used to give every rule a per-component data
+   attribute, which kept even a GENERIC name private to the component.
+   This sheet is global, so shared names are handled explicitly:
+
+   - the card-loading lane and the dialog-form stack are declared HERE,
+     GLOBALLY (no wrapper): the account page's dialogs teleport to the
+   document body — OUTSIDE the page wrapper — so a wrapper-prefixed rule
+   would never reach them, and a wrapper-less global copy is the only
+   rule a direct visit to this route can load (the rule's old owners are
+   lazy route chunks this route never fetches — the round-1 finding).
+     Their values are byte-identical to the owning sheets', so wherever
+     those owners' scoped rules ALSO apply, the double application is
+     invisible. When those owners convert and their scoped copies
+     disappear, these global rules become the only definitions — the
+     intended end state.
+   - every other live class is namespaced under the page wrapper class
+     (the HkScrollContainer viewport class), pinned at its own brace by
+     the style contract test.
+
+   The style contract fails if any class the render writes goes
+   undeclared AND unowned, and requires the two teleport-lane rules at
+   their braces — so neither a dropped rule nor a one-sided rename
+   strands a live class. */
+
+
+
+/* The two page-level notices sit in the same centred column as the
+   sections, with the page header's own breathing room below them. */
+.ay-page .ay-account-band {
+  margin-block-end: var(--space-16, 1rem);
+}
+
+/* The locked-session strip: the alert spans the column, the unlock
+   button underneath it. */
+.ay-page .ay-account-locked {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-8, 0.5rem);
+}
+
+.ay-page .ay-account-locked > :first-child {
+  align-self: stretch;
+}
+
+/* The identity row's leading block (the row's default slot): the avatar
+   beside the name / tag / address column. */
+.ay-page .ay-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12, 0.75rem);
+  min-width: 0;
+  padding-block-start: var(--space-4, 0.25rem);
+}
+
+.ay-page .ay-identity-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 0.125rem);
+  min-width: 0;
+}
+
+.ay-page .ay-identity-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8, 0.5rem);
+  min-width: 0;
+}
+
+.ay-page .ay-identity-name {
+  font-size: var(--text-sm, 0.875rem);
+  font-weight: 600;
+  color: rgb(var(--color-text));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Both were one rule in the SFC (the compiler merged the identical
+   bodies); kept apart so each class is individually pinnable. */
+.ay-page .ay-identity-address {
+  font-size: var(--text-xs, 0.75rem);
+}
+
+.ay-page .ay-identity-note {
+  font-size: var(--text-xs, 0.75rem);
+}
+
+/* TOTP enrolment content: the scan hint, the QR plate and the manual
+   secret — the window's field stack comes from .ay-dialog-form. */
+.ay-page .ay-totp-scan {
+  margin: 0;
+}
+
+.ay-page .ay-totp-qr {
+  display: flex;
+  justify-content: center;
+}
+
+.ay-page .ay-totp-secret {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4, 0.25rem);
+}
+
+.ay-page .ay-totp-secret-code {
+  font-size: 0.85rem;
+  letter-spacing: 0.08em;
+  word-break: break-all;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgb(var(--color-surface));
+  border: 1px solid rgb(var(--color-border) / 60%);
+}
+
+/* The card-loading lane and the dialog-form stack: declared GLOBALLY
+   (see the disposition above — the account page's dialogs teleport to
+   the document body, outside the page wrapper, and the old owners are
+   lazy chunks a direct visit never loads). Values byte-identical to the
+   owning sheets'. */
+.ay-card-loading {
+  padding: var(--space-12, 0.75rem) var(--space-16, 1rem);
+}
+
+.ay-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12, 0.75rem);
+}
