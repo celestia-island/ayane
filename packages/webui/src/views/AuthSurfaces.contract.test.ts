@@ -22,38 +22,15 @@
  * is not mistaken for one.
  */
 import { describe, expect, it } from "vitest";
-import ts from "typescript";
 import { parse } from "vue/compiler-sfc";
+
+import { blankComments } from "../lib/commentBlank";
 
 import loginSource from "../views/LoginView.tsx?raw";
 import accountSource from "../views/AccountView.vue?raw";
 
-/** Blank COMMENTS only (string literals stay: a call's argument is one). */
 function stripComments(name: string, text: string): string {
-  const sf = ts.createSourceFile(
-    name,
-    text,
-    ts.ScriptTarget.Latest,
-    false,
-    name.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-  );
-  const ranges: Array<[number, number]> = [];
-  const walk = (node: ts.Node): void => {
-    const isComment =
-      node.kind >= ts.SyntaxKind.FirstTriviaToken && node.kind <= ts.SyntaxKind.LastTriviaToken;
-    if (isComment) ranges.push([node.getStart(sf), node.getEnd()]);
-    ts.forEachChild(node, walk);
-  };
-  walk(sf);
-  ranges.sort((a, b) => a[0] - b[0]);
-  let out = "";
-  let copied = 0;
-  for (const [start, end] of ranges) {
-    if (start < copied) continue;
-    out += text.slice(copied, start) + " ".repeat(end - start);
-    copied = end;
-  }
-  return out + text.slice(copied);
+  return blankComments(name, text);
 }
 
 interface Surface {
@@ -66,11 +43,13 @@ interface Surface {
 function surface(name: string, source: string): Surface {
   if (name.endsWith(".tsx")) {
     // A render-function component is ONE TS file: the "script" is the
-    // comment-blanked whole, and the "template" is the JSX from the shell
-    // tag onward (the same block the SFC parser would have handed over).
+    // comment-blanked whole, and the "template" is the comment-blanked JSX
+    // from the shell tag onward (the same block the SFC parser would have
+    // handed over) — a comment spelling an anchor must not satisfy the
+    // template pins.
     const script = stripComments(name, source);
-    const shellAt = source.indexOf("<HkAuthScreen>");
-    return { name, script, template: shellAt >= 0 ? source.slice(shellAt) : "", style: "" };
+    const shellAt = script.indexOf("<HkAuthScreen>");
+    return { name, script, template: shellAt >= 0 ? script.slice(shellAt) : "", style: "" };
   }
   const sfc = parse(source, { filename: name });
   return {
@@ -137,10 +116,13 @@ describe("the sign-in page renders in hikari's shell", () => {
 
   it("carries no hand-rolled centring box of its own", () => {
     // The retired geometry: a full-viewport flex centre on a page div.
-    // The centring is hikari's business now (HkAuthScreen's stage).
+    // The centring is hikari's business now (HkAuthScreen's stage), and
+    // the view's own styles live in the app-wide app.css (guarded by
+    // AppShell's dist pin) — the .tsx source carries no inline style of
+    // its own, so the assertions run against the SOURCE (a hardcoded
+    // `style: ""` here would make them tautological).
     // MUT:auth-page-hand-rolled-geometry
-    expect(LOGIN.style).not.toContain("100vh");
-    expect(LOGIN.style.trim()).toBe("");
-    expect(LOGIN.template).not.toContain('class="login-page"');
+    expect(loginSource).not.toContain("100vh");
+    expect(loginSource).not.toContain('class="login-page"');
   });
 });

@@ -12,9 +12,13 @@
  * - the LOAD (source): App.tsx must import ./app.css — the `<style src>`
  *   counterpart (MUT:app-css-import-dropped);
  * - the ARRIVAL (artifact): the committed dist bundle must still carry a
- *   known app.css selector — the dist is tracked (rust_embed embeds it),
- *   so a rebuild that rides a broken stylesheet reddens here
- *   (MUT:app-css-selector-lost).
+ *   known app.css selector AT ITS BRACE (a substring would survive a
+ *   rename like `.ay-page-dead{`, which keeps the prefix but kills the
+ *   rule — the exact stray-rename class) — the dist is tracked
+ *   (rust_embed embeds it), so a rebuild that rides a broken stylesheet
+ *   reddens here (MUT:app-css-selector-lost).
+ * - the SHELL's render: HkToast stays mounted on the root (nothing else
+ *   observed its deletion) (MUT:app-shell-toast-dropped).
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
@@ -40,7 +44,13 @@ describe("the app shell loads the shared stylesheet", () => {
     const css = cssFiles
       .map((file) => readFileSync(`${distDir}/${file}`, "utf8"))
       .join("\n");
-    expect(css).toContain(".ay-page");
-    expect(css).toContain(".muted");
+    expect(css).toContain(".ay-page{");
+    expect(css).toContain(".muted{");
+  });
+
+  it("App.tsx keeps the family toast outlet mounted", () => {
+    // MUT:app-shell-toast-dropped — deleting <HkToast /> passed the whole
+    // suite (nothing else observes the shell's render output).
+    expect(appSource).toContain("<HkToast />");
   });
 });

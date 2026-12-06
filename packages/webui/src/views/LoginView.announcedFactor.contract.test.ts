@@ -10,11 +10,11 @@ import { describe, expect, it } from "vitest";
 
 import { t, TABLES } from "../lib/i18n";
 import viewSource from "./LoginView.tsx?raw";
+import { blankComments } from "../lib/commentBlank";
 
-/** The source read whole (a `.tsx` file carries no HTML comments;
- *  the assertions read code, and the TS-parser tests blank comments
- *  where a comment could counterfeit a call). */
-const source = viewSource;
+/** Comments blanked (length-preserving): an anchor or arm token left
+ *  ONLY in a comment must never satisfy these pins. */
+const source = blankComments("LoginView.tsx", viewSource);
 /** Whitespace-collapsed: the arms wrap the same admission condition
  *  differently, and appended clauses must break a whole-condition pin
  *  rather than ride along as extra substrings (R12 findings). */

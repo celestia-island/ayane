@@ -206,16 +206,21 @@ describe("the remedy is translated everywhere the panel is", () => {
 });
 
 describe("the claim form's locked-mailbox lane", () => {
-  it("a claimed locked mailbox opens the unlock card carrying its address", async () => {
+  it("a claimed locked mailbox verifies through session.unlockMailbox with its address", async () => {
     // The registration submit's `needs_mailbox_password` arm MUST arm the
     // unlock context (unlockAddress + account): unlockAddress is the gate
     // that routes the verify call to `session.unlockMailbox` instead of
-    // `session.login`, and the account name rides the step-up copy. The
-    // source pins alone missed a conversion that dropped both assignments
-    // (138 green tests, wrong unlock lane) — this pins the BEHAVIOR.
-    // MUT:claim-unlock-context-armed — deleting either assignment from
-    // submitClaim's needs_mailbox_password branch reddens this (the
-    // rendered step-up copy loses the mailbox address entirely).
+    // `session.login`. The source pins alone missed a conversion that
+    // dropped BOTH assignments (138 green tests, wrong unlock lane), and
+    // an address-on-screen pin missed the single-line drop of
+    // `unlockAddress` (account supplies the address through the step-up
+    // copy independently) — so this pin observes the ROUTE the verify
+    // proof takes, plus the unlock copy.
+    // MUT:claim-unlock-context-armed — deleting EITHER assignment from
+    // submitClaim's needs_mailbox_password branch reddens this:
+    // unlockAddress flips the route to `session.login`; account removes
+    // the address from the step-up copy.
+    const calls: string[] = [];
     const restore = stubRpc({
       "session.claimMailbox": {
         token: "tok",
@@ -224,7 +229,14 @@ describe("the claim form's locked-mailbox lane", () => {
         needs_mailbox_password: true,
         return_to: null,
       },
+      "session.unlockMailbox": { totp_required: false },
     });
+    const spied = rpc as unknown as { call: typeof rpc.call };
+    const inner = spied.call;
+    spied.call = (async (method: string) => {
+      calls.push(method);
+      return await (inner as (m: string) => Promise<unknown>)(method);
+    }) as typeof rpc.call;
     try {
       const view = await mountAt(LoginView, "/login?claim=tok");
       // The claim card is up; fill the two HkInputs and submit the form.
@@ -240,10 +252,25 @@ describe("the claim form's locked-mailbox lane", () => {
       expect(submit, "the claim card renders its submit").not.toBeNull();
       submit!.click();
       await settle();
-      // The step-up card names the mailbox: without the armed unlock
-      // context the card renders the generic copy with no address at all.
+      // The step-up card is the UNLOCK card (its copy names the mailbox).
+      expect(text(view)).toContain(t("login.unlock.title"));
       expect(text(view)).toContain("mx@example.test");
+      // Prove the ladder: the password factor submits to the UNLOCK lane.
+      const password = view.querySelector('input[name="mfa-verify-password"]') as HTMLInputElement | null;
+      expect(password, "the unlock card asks for the mailbox password").not.toBeNull();
+      password!.value = "pw";
+      password!.dispatchEvent(new Event("input"));
+      await settle();
+      const verifyButton = [...view.querySelectorAll("button")].find((button) =>
+        (button.textContent ?? "").includes("Verify"),
+      ) as HTMLButtonElement | null;
+      expect(verifyButton, "the verify card renders its submit").not.toBeNull();
+      verifyButton!.click();
+      await settle();
+      expect(calls, "the verify proof took the unlock lane").toContain("session.unlockMailbox");
+      expect(calls, "the verify proof must not fall back to the login ladder").not.toContain("session.login");
     } finally {
+      spied.call = inner;
       restore();
     }
   });

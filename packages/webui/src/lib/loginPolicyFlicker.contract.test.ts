@@ -12,39 +12,13 @@
  * visitor has picked a channel themselves.
  */
 import { describe, expect, it } from "vitest";
-import ts from "typescript";
-
 import viewSource from "../views/LoginView.tsx?raw";
 
-/** The whole component source with comments blanked (the house idiom —
- *  a `.tsx` file IS a TS source file, so the parser reads it whole; no
- *  SFC block extraction). */
-const sfc = (() => {
-  const sf = ts.createSourceFile(
-    "LoginView.tsx",
-    viewSource,
-    ts.ScriptTarget.Latest,
-    false,
-    ts.ScriptKind.TSX,
-  );
-  const ranges: Array<[number, number]> = [];
-  const walk = (node: ts.Node): void => {
-    if (node.kind >= ts.SyntaxKind.FirstTriviaToken && node.kind <= ts.SyntaxKind.LastTriviaToken) {
-      ranges.push([node.getStart(sf), node.getEnd()]);
-    }
-    ts.forEachChild(node, walk);
-  };
-  ts.forEachChild(sf, walk);
-  ranges.sort((a, b) => a[0] - b[0]);
-  let out = "";
-  let copied = 0;
-  for (const [start, end] of ranges) {
-    if (start < copied) continue;
-    out += viewSource.slice(copied, start) + " ".repeat(end - start);
-    copied = end;
-  }
-  return out + viewSource.slice(copied);
-})();
+import { blankComments } from "./commentBlank";
+
+/** The whole component source with comments blanked (the real
+ *  blanker — see commentBlank.ts for why the old walk blanked nothing). */
+const sfc = blankComments("LoginView.tsx", viewSource);
 
 describe("the channel strip keeps the visitor's choice", () => {
   it("the policy watch defers to a visitor's own selection", () => {

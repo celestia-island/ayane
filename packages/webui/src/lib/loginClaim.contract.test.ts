@@ -19,42 +19,13 @@
  * setup-side pin and vice versa.
  */
 import { describe, expect, it } from "vitest";
-import ts from "typescript";
 
 import viewSource from "../views/LoginView.tsx?raw";
+import { blankComments } from "./commentBlank";
 import { t } from "../lib/i18n";
 
-/** Blank COMMENTS only. The call's argument is a string literal, so it is
- *  kept: what must not count is a comment spelling the call. */
-const commentFree = (() => {
-  const sf = ts.createSourceFile(
-    "LoginView.tsx",
-    viewSource,
-    ts.ScriptTarget.Latest,
-    false,
-    ts.ScriptKind.TSX,
-  );
-  const ranges: Array<[number, number]> = [];
-  const walk = (node: ts.Node): void => {
-    const isComment =
-      node.kind >= ts.SyntaxKind.FirstTriviaToken &&
-      node.kind <= ts.SyntaxKind.LastTriviaToken;
-    if (isComment) {
-      ranges.push([node.getStart(sf), node.getEnd()]);
-    }
-    ts.forEachChild(node, walk);
-  };
-  walk(sf);
-  ranges.sort((a, b) => a[0] - b[0]);
-  let out = "";
-  let copied = 0;
-  for (const [start, end] of ranges) {
-    if (start < copied) continue;
-    out += viewSource.slice(copied, start) + " ".repeat(end - start);
-    copied = end;
-  }
-  return out + viewSource.slice(copied);
-})();
+/** Blank COMMENTS only (the real blanker — see commentBlank.ts). */
+const commentFree = blankComments("LoginView.tsx", viewSource);
 
 /** The two regions, split at the render function. */
 const renderAt = commentFree.indexOf("return () => (");
