@@ -36,11 +36,19 @@ const viewSourceBlanked = blankComments("ComposeView.tsx", viewSource);
 /** The sheet's SOURCE, read off disk (the AccountView precedent). */
 const SHEET = readFileSync(path.join(process.cwd(), "src/views/ComposeView.scss"), "utf8");
 
-/** Every `class="…"` the render writes, split into class tokens. */
+/** Every class the render writes — from `class="…"` string literals AND
+ *  from the static JSX token forms a render function may carry
+ *  (`class={"a b"}`, `class={["a", cond ? "b" : ""]}`). Read off the
+ *  comment-blanked source, so a prose mention is never a producer. */
 function liveClasses(): string[] {
   const found = new Set<string>();
   for (const match of viewSourceBlanked.matchAll(/class="([^"]+)"/g)) {
     for (const token of match[1].split(/\s+/)) if (token) found.add(token);
+  }
+  for (const match of viewSourceBlanked.matchAll(/class=\{([\s\S]*?)\}/g)) {
+    for (const lit of match[1].matchAll(/"([^"]+)"|'([^']+)'/g)) {
+      for (const token of (lit[1] ?? lit[2] ?? "").split(/\s+/)) if (token) found.add(token);
+    }
   }
   return [...found].sort();
 }
@@ -82,6 +90,20 @@ describe("every live class resolves against a declared rule", () => {
     const declared = new Set(declaredClasses());
     const orphaned = live.filter((name) => !declared.has(name) && !(name in OWNED_ELSEWHERE));
     expect(orphaned, `undeclared + unowned classes: ${orphaned.join(", ")}`).toEqual([]);
+  });
+
+  it("every class the render writes is a rule's OWN head, not a trailing compound", () => {
+    // The orphan check above is satisfied by ANY selector mentioning the
+    // class — including a compound tail (`.compose-attach:hover .face`).
+    // A rule the producer actually relies on must stand at its own head.
+    // MUT:compose-css-selector-lost — renaming a rule's head while a
+    // compound elsewhere still names the class reddens HERE.
+    for (const name of liveClasses()) {
+      if (name in OWNED_ELSEWHERE) continue;
+      expect(SHEET, `${name} must head a rule of its own`).toMatch(
+        new RegExp(`(?:^|[},])\\s*\\.${name}(?![a-z0-9-])[^{}]*\\{`, "m"),
+      );
+    }
   });
 
   it("the deep chain survives as plain descendant selectors, still closed", () => {

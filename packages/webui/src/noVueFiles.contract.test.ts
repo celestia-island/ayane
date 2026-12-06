@@ -72,13 +72,20 @@ describe("the SFC lane is retired", () => {
 });
 
 describe("the SFC toolchain is out of the package", () => {
-  it("vite.config.ts does not load @vitejs/plugin-vue", () => {
+  it("neither vite.config.ts nor vitest.config.ts loads @vitejs/plugin-vue", () => {
     // MUT:no-vue-gate — re-adding the plugin is the first step back.
-    const config = readFileSync(path.join(ROOT, "vite.config.ts"), "utf8");
-    expect(config).not.toContain("@vitejs/plugin-vue\"");
-    // The JSX plugin STAYS: every view is a render-function component.
-    expect(config).toContain("@vitejs/plugin-vue-jsx");
-    expect(config).toContain("vueJsx()");
+    // A SPECIFIER check, not a quote-suffixed substring: `'@vitejs/plugin-vue'`
+    // (single-quoted), a bare `import x from "@vitejs/plugin-vue"` and any
+    // require form all match; `-jsx` is a different specifier and does not.
+    const SFC_PLUGIN = /["']@vitejs\/plugin-vue["']/;
+    for (const file of ["vite.config.ts", "vitest.config.ts"]) {
+      const config = readFileSync(path.join(ROOT, file), "utf8");
+      expect(config, `${file} must not load the SFC plugin`).not.toMatch(SFC_PLUGIN);
+      // The JSX plugin STAYS: every view is a render-function component.
+      expect(config, `${file} keeps the JSX plugin`).toContain("@vitejs/plugin-vue-jsx");
+    }
+    const viteConfig = readFileSync(path.join(ROOT, "vite.config.ts"), "utf8");
+    expect(viteConfig).toContain("vueJsx()");
   });
 
   it("package.json declares no @vitejs/plugin-vue", () => {
