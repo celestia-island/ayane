@@ -23,6 +23,7 @@ import { rpc } from "../lib/rpc";
 import { t } from "../lib/i18n";
 import { toastError, toastSuccess } from "../lib/toast";
 import { usePageCreateAction } from "../lib/pageChrome";
+import { useAuthority } from "../lib/authority";
 
 /** The four independent switches the backend stores under `policy.variants`. */
 interface AddressVariants {
@@ -54,6 +55,10 @@ const loading = ref(true);
  *  (an empty deny list) about data the page never saw (R9). */
 const loadFailed = ref(false);
 const busy = ref(false);
+// The write posture: an auditor (read-only tier) reads everything but
+// faces no live write control — the server refuses the writes anyway;
+// the button must not pose (the UsersView standard, 2026-12-06 RBAC).
+const { canAdmin } = useAuthority();
 
 /** The two editable lists, in the reading order the page shows them. */
 const LISTS: { key: ListKey; icon: LucideIcon; title: string; note: string }[] = [
@@ -80,9 +85,11 @@ function ruleNote(rule: string): string {
 }
 
 /** The rows' one action — the ⋯ menu, where the remove lives. */
-const removeItems = computed<HkMenuItem[]>(() => [
-  { key: "remove", label: t("net.lists.remove"), icon: Trash2, danger: true },
-]);
+const removeItems = computed<HkMenuItem[]>(() =>
+  canAdmin.value
+    ? [{ key: "remove", label: t("net.lists.remove"), icon: Trash2, danger: true }]
+    : [],
+);
 
 async function load(): Promise<void> {
   try {
@@ -163,6 +170,7 @@ usePageCreateAction({
     createOpen.value = true;
   },
   disabled: busy,
+  visible: () => canAdmin.value,
 });
 
 async function submitCreate(): Promise<void> {
@@ -251,7 +259,7 @@ async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<v
               <HkSwitch
                 :model-value="variants[row.key]"
                 :aria-label="t(row.label)"
-                :disabled="busy"
+                :disabled="busy || !canAdmin"
                 @update:model-value="(v: boolean) => toggleVariant(row.key, v)"
               />
             </template>
@@ -300,7 +308,7 @@ async function toggleVariant(key: keyof AddressVariants, on: boolean): Promise<v
         <HkButton
           variant="primary"
           :loading="busy"
-          :disabled="!createDraft.trim()"
+          :disabled="!createDraft.trim() || !canAdmin"
           @click="submitCreate"
         >
           {{ t("admin.create") }}

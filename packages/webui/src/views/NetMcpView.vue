@@ -20,6 +20,7 @@ import { rpc } from "../lib/rpc";
 import { t } from "../lib/i18n";
 import { toastError, toastSuccess } from "../lib/toast";
 import { usePageWindowAction } from "../lib/pageChrome";
+import { useAuthority } from "../lib/authority";
 
 interface McpGet {
   tools: string[];
@@ -37,6 +38,9 @@ const CATALOG = [
 const enabled = ref<string[]>([]);
 const hasToken = ref(false);
 const busy = ref(false);
+// The write posture (the UsersView standard): an auditor reads the
+// roster but faces no live write control.
+const { canAdmin } = useAuthority();
 const loading = ref(true);
 /** The slice never loaded: saving here would overwrite the server's tool
  *  list with THIS page's (empty) default, so save and rotate rest until a
@@ -56,7 +60,7 @@ usePageWindowAction({
   icon: KeyRound,
   onOpen: () => (rotateConfirm.value = true),
   disabled: busy,
-  visible: () => !loadFailed.value && !loading.value,
+  visible: () => !loadFailed.value && !loading.value && canAdmin.value,
 });
 
 async function load(): Promise<void> {
@@ -129,7 +133,7 @@ async function confirmRotate(): Promise<void> {
               <HkSwitch
                 :model-value="enabled.includes(tool.name)"
                 :aria-label="tool.name"
-                :disabled="busy"
+                :disabled="busy || !canAdmin"
                 @update:model-value="(v: boolean) => toggle(tool.name, v)"
               />
             </template>
