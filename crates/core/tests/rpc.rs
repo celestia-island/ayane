@@ -2652,3 +2652,4 @@ async fn whoami_names_the_authority_the_session_holds() {
     assert_eq!(reply["result"]["authority"], "user", "{reply}");
     assert_eq!(reply["result"]["admin"], false);
 }
+

@@ -379,7 +379,9 @@ impl SessionStore {
         // hatch aside): an admin account's ordinary login already carries
         // the admin session, so the webmail never asks for a second
         // credential.
-        let admin = account.is_some_and(|account| account.admin);
+        // The ROLE is the source of truth; the mirror is never consulted.
+        let admin =
+            account.is_some_and(|account| account.role == ayane_proto::AccountRole::Admin);
         self.mint(
             address,
             display_name,
@@ -540,7 +542,7 @@ impl SessionStore {
             .find(|account| account.address == address)
             .ok_or(LoginError::UnknownAccount)?;
         let display_name = account.display_name.clone();
-        let admin = account.admin;
+        let admin = account.role == ayane_proto::AccountRole::Admin;
         self.mint(
             address,
             display_name,

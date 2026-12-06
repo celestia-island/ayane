@@ -637,8 +637,13 @@ pub struct Account {
     pub role: AccountRole,
     /// The legacy admin mirror of [`Account::role`] (`role == Admin`).
     /// Still WRITTEN so an older binary can read a newer state without
-    /// silently demoting its administrators; no current reader consults
-    /// it — the role is the one source of truth.
+    /// silently demoting its administrators. No in-process reader
+    /// consults it — every authority question derives from the role —
+    /// and [`DesiredState::validate`] refuses a diverging pair at every
+    /// WRITE. (The boundary: `load` deserializes without validating, so
+    /// a hand-corrupted store file can carry a diverging pair until the
+    /// next write refuses it; the role stays the answer in the
+    /// meantime.)
     #[serde(default)]
     pub admin: bool,
     /// The TOTP second factor this account signs in with, when enrolled.

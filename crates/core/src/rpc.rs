@@ -861,7 +861,9 @@ async fn claim_mailbox(
                     .map(|row| row.display_name.clone())
                     .unwrap_or_else(|| target.local().to_owned())
             }),
-            row.as_ref().map(|row| row.admin).unwrap_or(false),
+            row.as_ref()
+                .map(|row| row.role == ayane_proto::AccountRole::Admin)
+                .unwrap_or(false),
             stored.cached_credential(&target),
             passwordless,
         )
@@ -1918,7 +1920,10 @@ async fn mail_from_addresses(
         .desired
         .accounts
         .iter()
-        .any(|account| account.address == session.address && account.admin);
+        .any(|account| {
+            account.address == session.address
+                && account.role == ayane_proto::AccountRole::Admin
+        });
     if session.admin && live_admin {
         for account in &stored.desired.accounts {
             if account.address != session.address {
@@ -2009,7 +2014,10 @@ fn admin_operates_mailbox(
         .desired
         .accounts
         .iter()
-        .any(|account| account.address == session.address && account.admin);
+        .any(|account| {
+            account.address == session.address
+                && account.role == ayane_proto::AccountRole::Admin
+        });
     let hosted_target = stored
         .desired
         .accounts
@@ -3742,6 +3750,7 @@ mod tests {
             .iter_mut()
             .find(|account| account.address == address("langyo@acgsyzx.me"))
         {
+            account.role = ayane_proto::AccountRole::Admin;
             account.admin = true;
         }
         (session, stored)

@@ -244,7 +244,12 @@ const domainDraft = ref({ name: "", catch_all: "", enabled: true });
 const groupDraft = ref({ name: "", grant: "user" as GroupGrant });
 
 usePageCreateAction({
-  label: () => (activeModule.value === "domains" ? t("users.addDomain") : t("users.addAccount")),
+  label: () =>
+    activeModule.value === "domains"
+      ? t("users.addDomain")
+      : activeModule.value === "groups"
+        ? t("users.addGroup")
+        : t("users.addAccount"),
   onCreate: () => {
     createError.value = "";
     accountDraft.value = { address: "", display_name: "", password: "", confirm: "", quota_mib: "", role: "user" };
@@ -253,7 +258,10 @@ usePageCreateAction({
     createOpen.value = true;
   },
   disabled: busy,
-  visible: () => activeModule.value !== "dns",
+  // Creating anything (an account, a domain, a GROUP) is a write: an
+  // auditor gets no "+" at all — the server refuses the RPC regardless,
+  // but the button must not pose.
+  visible: () => activeModule.value !== "dns" && canAdmin.value,
 });
 
 /** The create window's submit: one entity, written and applied by the
@@ -775,6 +783,7 @@ function quotaLabel(bytes: number): string {
             :options="ROLE_OPTIONS()"
             :label="t('users.col.role')"
             hide-label
+            :disabled="!canAdmin"
           />
         </div>
         <p v-if="createError" class="ay-dialog-error">{{ createError }}</p>
@@ -825,7 +834,7 @@ function quotaLabel(bytes: number): string {
         <HkButton variant="primary" :disabled="busy || !canAdmin" @click="saveAccountGroups">
           {{ t("users.saveMembership") }}
         </HkButton>
-        <HkButton variant="primary" :disabled="busy" @click="openReset">
+        <HkButton variant="primary" :disabled="busy || !canAdmin" @click="openReset">
           {{ t("users.resetPassword") }}
         </HkButton>
         <HkButton variant="ghost" :disabled="busy" @click="accountManage.close()">
@@ -866,7 +875,7 @@ function quotaLabel(bytes: number): string {
     >
       <div class="ay-dialog-form">
         <p class="ay-dialog-entity">{{ groupManage.row.value?.name }}</p>
-        <HkInput v-model="groupEditDraft.name" :label="t('users.groupName')" :maxlength="64" />
+        <HkInput v-model="groupEditDraft.name" :label="t('users.groupName')" :maxlength="64" :disabled="!canAdmin" />
         <div class="ay-dialog-row">
           <span>{{ t("users.groupGrant") }}</span>
           <HkPopupSelect
@@ -874,6 +883,7 @@ function quotaLabel(bytes: number): string {
             :options="GRANT_OPTIONS()"
             :label="t('users.groupGrant')"
             hide-label
+            :disabled="!canAdmin"
           />
         </div>
         <p class="ay-dialog-entity">{{ t("users.col.members") }}</p>
@@ -881,6 +891,7 @@ function quotaLabel(bytes: number): string {
           <span>{{ account.display_name || account.address }} <span class="muted">{{ account.address }}</span></span>
           <HkCheckbox
             :model-value="groupMembersDraft.includes(account.id)"
+            :disabled="!canAdmin"
             :aria-label="account.address"
             @update:model-value="() => toggleGroupMember(account.id)"
           />
@@ -888,13 +899,13 @@ function quotaLabel(bytes: number): string {
         <p v-if="groupEditError" class="ay-dialog-error">{{ groupEditError }}</p>
       </div>
       <template #footer>
-        <HkButton variant="danger" :disabled="busy" @click="deleteGroup">
+        <HkButton variant="danger" :disabled="busy || !canAdmin" @click="deleteGroup">
           {{ t("users.deleteGroup") }}
         </HkButton>
         <HkButton variant="ghost" :disabled="busy" @click="groupManage.close()">
           {{ t("admin.cancel") }}
         </HkButton>
-        <HkButton variant="primary" :loading="busy" @click="saveGroupEdit">
+        <HkButton variant="primary" :loading="busy" :disabled="!canAdmin" @click="saveGroupEdit">
           {{ t("admin.edit") }}
         </HkButton>
       </template>
@@ -914,21 +925,22 @@ function quotaLabel(bytes: number): string {
           v-model="domainEditDraft.catch_all"
           :label="t('users.col.catchAll')"
           :placeholder="t('users.catchAllPlaceholder')"
+          :disabled="!canAdmin"
         />
         <div class="ay-dialog-row">
           <span>{{ t("users.col.enabled") }}</span>
-          <HkSwitch v-model="domainEditDraft.enabled" :aria-label="t('users.col.enabled')" />
+          <HkSwitch v-model="domainEditDraft.enabled" :disabled="!canAdmin" :aria-label="t('users.col.enabled')" />
         </div>
         <p v-if="domainEditError" class="ay-dialog-error">{{ domainEditError }}</p>
       </div>
       <template #footer>
-        <HkButton variant="danger" :disabled="busy" @click="submitDomainDelete">
+        <HkButton variant="danger" :disabled="busy || !canAdmin" @click="submitDomainDelete">
           {{ t("users.deleteDomain") }}
         </HkButton>
         <HkButton variant="ghost" :disabled="busy" @click="domainManage.close()">
           {{ t("admin.cancel") }}
         </HkButton>
-        <HkButton variant="primary" :loading="busy" @click="submitDomainEdit">
+        <HkButton variant="primary" :loading="busy" :disabled="!canAdmin" @click="submitDomainEdit">
           {{ t("admin.edit") }}
         </HkButton>
       </template>

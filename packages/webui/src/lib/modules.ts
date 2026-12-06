@@ -1,4 +1,4 @@
-/** The three module pages, their modules in landing order, and their
+/** The four module pages, their modules in landing order, and their
  *  dock labels — the ONE table the router (unknown-segment fallback),
  *  the shell footer (the switcher pills) and the views (module from
  *  route) all read, so the three can never disagree. */
@@ -28,6 +28,7 @@ export const MODULE_PAGES = {
       { value: "accounts", labelKey: "admin.modules.accounts" },
       { value: "domains", labelKey: "admin.modules.domains" },
       { value: "dns", labelKey: "admin.modules.dns" },
+      { value: "groups", labelKey: "admin.modules.groups" },
     ],
   },
 } as const;

@@ -5,10 +5,13 @@ import {
   groupsOf,
   isGroupUplifted,
   roleOf,
+  type AccountRowView,
   type RbacGroupView,
 } from "./rbac";
 
-const account = (overrides: { id?: string; role?: string; admin?: boolean } = {}) => ({
+const account = (
+  overrides: Partial<Pick<AccountRowView, "id" | "role" | "admin">> = {},
+): AccountRowView => ({
   id: overrides.id ?? "a-1",
   role: overrides.role,
   admin: overrides.admin,
