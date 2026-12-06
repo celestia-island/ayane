@@ -401,6 +401,8 @@ export default defineComponent({
         setSessionToken(result.token);
         remember(result.address, result.display_name);
         if (result.needs_mailbox_password) {
+          unlockAddress.value = result.address;
+          account.value = result.address;
           providerReturnTo.value = result.return_to ?? "";
           verifyOpen.value = true;
           phase.value = "form";

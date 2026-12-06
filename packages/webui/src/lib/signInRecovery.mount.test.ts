@@ -204,3 +204,47 @@ describe("the remedy is translated everywhere the panel is", () => {
     }
   });
 });
+
+describe("the claim form's locked-mailbox lane", () => {
+  it("a claimed locked mailbox opens the unlock card carrying its address", async () => {
+    // The registration submit's `needs_mailbox_password` arm MUST arm the
+    // unlock context (unlockAddress + account): unlockAddress is the gate
+    // that routes the verify call to `session.unlockMailbox` instead of
+    // `session.login`, and the account name rides the step-up copy. The
+    // source pins alone missed a conversion that dropped both assignments
+    // (138 green tests, wrong unlock lane) — this pins the BEHAVIOR.
+    // MUT:claim-unlock-context-armed — deleting either assignment from
+    // submitClaim's needs_mailbox_password branch reddens this (the
+    // rendered step-up copy loses the mailbox address entirely).
+    const restore = stubRpc({
+      "session.claimMailbox": {
+        token: "tok",
+        address: "mx@example.test",
+        display_name: "mx",
+        needs_mailbox_password: true,
+        return_to: null,
+      },
+    });
+    try {
+      const view = await mountAt(LoginView, "/login?claim=tok");
+      // The claim card is up; fill the two HkInputs and submit the form.
+      const local = view.querySelector('input[name="mailbox-local"]') as HTMLInputElement | null;
+      const display = view.querySelector('input[name="mailbox-display"]') as HTMLInputElement | null;
+      expect(local, "the claim card renders its inputs").not.toBeNull();
+      local!.value = "mx";
+      local!.dispatchEvent(new Event("input"));
+      display!.value = "mx";
+      display!.dispatchEvent(new Event("input"));
+      await settle();
+      const submit = view.querySelector('button[type="submit"]') as HTMLButtonElement | null;
+      expect(submit, "the claim card renders its submit").not.toBeNull();
+      submit!.click();
+      await settle();
+      // The step-up card names the mailbox: without the armed unlock
+      // context the card renders the generic copy with no address at all.
+      expect(text(view)).toContain("mx@example.test");
+    } finally {
+      restore();
+    }
+  });
+});
