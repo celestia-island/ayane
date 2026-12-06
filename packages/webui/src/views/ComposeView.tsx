@@ -396,7 +396,14 @@ export default defineComponent({
           ) : null}
 
           <div class="compose-actions">
-            <HkButton disabled={busy.value || !to.value.length} onClick={() => send()}>
+            {/* VERBATIM parity, on purpose: the SFC wrote `:disabled="busy || !to"`,
+                where `to` is an ARRAY — `!to` is always false, so Send was
+                never disabled by an empty recipient list. Selecting an empty
+                `to` here would be a behaviour change the conversion slice does
+                not own; the always-false conjunct is kept as the SFC had it
+                (and the server validates recipients anyway). Changing this is
+                an intentional UX fix for its own slice. */}
+            <HkButton disabled={busy.value || !to.value} onClick={() => send()}>
               <Send size={14} /> {t("compose.send")}
             </HkButton>
             <HkButton
