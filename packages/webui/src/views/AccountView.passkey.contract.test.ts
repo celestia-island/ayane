@@ -139,21 +139,25 @@ describe("the passkey card is always offered", () => {
     // the prop spelling is the anchor and the row's OWN tag is the scope.
     const rowAt = source.indexOf('title={t("account.passkeyTitle")}');
     expect(rowAt).toBeGreaterThan(0);
-    // An unconditional row in a render function: its OWN tag carries no
-    // render gate. `?` INSIDE the tag is legitimate (the `subtitle` value
-    // is its own conditional); a GATE would be the `{cond ? <HkListRow`
-    // shape — a `{` on the tag's head. The tag head is therefore pinned to
-    // the bare `<HkListRow` (the SFC pin, stated structurally), and the
-    // row must sit in the security card's `{!loading.value ? (` branch.
-    expect(rowTagAt(rowAt).startsWith("<HkListRow\n")).toBe(true);
-    // The roster section header stands with no section-level gate.
+    // An unconditional row in a render function: the gap BETWEEN the
+    // previous sibling's close and this row's own tag carries no render
+    // gate — a wrapping gate (`{cond ? <HkListRow …>}`) is textually
+    // BEFORE the tag, so the assertion must read the BACKWARD gap, not
+    // the tag head (a head-anchored slice starts with `<HkListRow` by
+    // construction — round-2's tautology, measured surviving a gate).
+    // `?` INSIDE the tag stays legitimate (the `subtitle` value is its
+    // own conditional).
+    const prevRowClose = source.lastIndexOf("</HkListRow>", rowAt);
+    const rowGap = source.slice(prevRowClose < 0 ? 0 : prevRowClose, rowAt);
+    expect(rowGap).not.toContain("? ");
+    expect(rowGap).not.toContain("&&");
+    // The roster section header stands with no section-level gate: the
+    // same BACKWARD gap, from the previous section's close to the header.
     const headerAt = source.indexOf("passkeyRoster");
-    const sectionAt = source.lastIndexOf("<section", headerAt);
-    expect(sectionAt).toBeGreaterThan(0);
-    const sectionHead = source.slice(sectionAt, source.indexOf('title={t("account.passkeyRoster")}', sectionAt));
-    // A gate would open the section as `{cond ? <section` — the head's
-    // first characters are the bare element tag.
-    expect(sectionHead.startsWith("<section class=\"ay-section\">\n")).toBe(true);
+    const prevSectionClose = source.lastIndexOf("</section>", headerAt);
+    const sectionGap = source.slice(prevSectionClose < 0 ? 0 : prevSectionClose, headerAt);
+    expect(sectionGap).not.toContain("? ");
+    expect(sectionGap).not.toContain("&&");
   });
 
   it("the header create action has no visible gate", () => {
