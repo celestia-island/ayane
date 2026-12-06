@@ -95,6 +95,23 @@ describe("the shipped dist carries the RBAC-era users view", () => {
   });
 });
 
+describe("the shipped dist names the build it came from", () => {
+  it("the compiled stamp carries the family's <version> <branch>:<hash7> shape", () => {
+    // The About card / status bar / settings panel read this string off
+    // the bundle. The VALUE ratchets with every rebuild (it names the rev
+    // the dist was built FROM), so the pin is the SHAPE plus a reachable
+    // hash — a stale hand-edited stamp that keeps the shape cannot be
+    // caught here; that residue is recorded in the PR body and belongs to
+    // the build lane (AYANE_BUILD_COMMIT), not to a source test.
+    // MUT:dist-stamp-shape — a stamp without the branch:hash half reddens.
+    const dir = path.join(ROOT, "dist", "assets");
+    const shell = readdirSync(dir).filter((name: string) => /^ShellLayout-.*\.js$/.test(name));
+    expect(shell.length, "exactly one committed ShellLayout chunk").toBe(1);
+    const code = readFileSync(path.join(dir, shell[0]), "utf8");
+    expect(code).toMatch(/0\.1\.0 (master|HEAD):[0-9a-f]{7}/);
+  });
+});
+
 describe("the SFC toolchain is out of the package", () => {
   it("neither vite.config.ts nor vitest.config.ts loads @vitejs/plugin-vue", () => {
     // MUT:no-vue-gate — re-adding the plugin is the first step back.
