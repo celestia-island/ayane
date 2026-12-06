@@ -117,6 +117,19 @@ describe("every live class resolves against a declared rule", () => {
     expect(SHEET).toMatch(/^\.read-body\.html a \{ color:/m);
   });
 
+  it("the sanitised body element carries the marker the ban hangs on", () => {
+    // The tracking-pixel ban is `.read-body.html img/video/iframe
+    // { display: none }` — it matches ONLY while the body element carries
+    // BOTH tokens. Pinning the sheet alone protects the rule's existence,
+    // not its reach: dropping `html` from the render left the whole suite
+    // green while remote img/video/iframe stopped being hidden
+    // (round-3 finding, the source-side twin of the artifact hole).
+    // MUT:read-body-marker-dropped — renaming the class on one side
+    // reddens here.
+    expect(viewSourceBlanked).toContain('class="read-body html"');
+    expect(viewSourceBlanked).toContain("innerHTML={message.value.html}");
+  });
+
   it("the sheet keeps no scoped-only or :deep() syntax", () => {
     const rules = SHEET.replace(/\/\*[\s\S]*?\*\//g, "");
     expect(rules).not.toContain(":deep(");
