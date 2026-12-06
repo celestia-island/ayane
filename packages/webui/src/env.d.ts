@@ -1,9 +1,7 @@
 /// <reference types="vite/client" />
-declare module "*.vue" {
-  import type { DefineComponent } from "vue";
-  const component: DefineComponent<object, object, unknown>;
-  export default component;
-}
+// No `*.vue` module shim: the SFC lane is retired (the last `.vue` view is
+// a `.tsx` render-function component now). TypeScript is the gate that
+// keeps it that way — a reintroduced `.vue` import no longer typechecks.
 
 // ScreenOrientation.lock is experimental; hikari's source uses it and the
 // workspace lib types do not declare it.

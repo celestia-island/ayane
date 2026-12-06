@@ -1,0 +1,145 @@
+/* Reading pane styles — carried from the scoped style block of the
+   ReadView vue SFC onto this tsx render-function component (a component
+   with a render function has no style block, so these rules ride this
+   sibling sheet through a plain global import in the ReadView tsx file).
+
+   ── Selector disposition ──────────────────────────────────────────────
+
+   Every selector is this component's OWN vocabulary: the `read` root and
+   the `read-*` family are written only by ReadView, and grep finds no
+   other sheet (or app.css) declaring them. So the whole sheet is a plain
+   global import with the rules UNCHANGED rather than namespaced under a
+   wrapper — the root class IS the namespace, and every occurrence of this
+   component (the /read/:box/:uid route AND the inbox's embedded detail
+   slot) renders under it.
+
+   Two scoped-compiler artefacts are retired with the compiler:
+
+   - `:deep(x)` is gone. Inside a scoped block it meant "match x anywhere
+     below this component's root, without the data attribute"; a
+     render-function component has no scope attribute, so the plain
+     descendant selector `.read-body.html a` IS that rule — same match,
+     strictly (the host's own elements carry the `.html` class).
+   - the per-component scope attributes the compiler appended to every
+     selector are gone with it; the style contract test asserts the sheet
+     carries neither marker (this note deliberately does not spell the
+     marker out — a comment is not the thing it warns about, but a naive
+     substring pin cannot tell the difference).
+
+   The one rule the compiler could NOT keep is noted in place: the html
+   body's `a` / `img` / `video` / `iframe` targets are v-html CONTENT, not
+   elements this component compiles, and the previous descendant chain
+   already reached them (a scoped rule only attains the component's own
+   elements — which is why the source used `:deep()` there). */
+
+.read { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 860px; margin: 0 auto; }
+
+/* The wait state: skeleton at the top (the reader's own shape), the
+ * spinner centred in the space below — centred, not parked under the
+ * skeleton, so a slow read doesn't look like a broken empty pane. The
+ * localized label is visually hidden: it is the live-region
+ * announcement, never the picture. */
+.read-loading {
+  display: flex;
+  flex-direction: column;
+  /* The box claims a reasonable slice of the pane itself: the hosts
+     differ (the embed's detail body is a scroll box, the route page
+     scrolls too), so rather than depend on a definite ancestor height
+     the wait declares the floor and centres within it. */
+  min-height: clamp(16rem, 55vh, 30rem);
+}
+
+.read-loading-label {
+  position: absolute;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.read-loading-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: none;
+  padding: 2px 0 18px;
+}
+
+.read-loading-spin {
+  margin-block: auto;
+  display: flex;
+  justify-content: center;
+}
+.read-embedded { max-width: none; }
+.read-top { display: flex; gap: 8px; align-items: center; }
+.read h2 { margin: 0; font-size: 1.3rem; }
+/* The envelope header is a LABEL BLOCK, not a card: the reader already
+ * frames the body, and a second outline directly above it reads as one
+ * frame too many (field report). No border, no fill — the rows align with
+ * the subject above and the body below. */
+.read-headers {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0;
+}
+
+.read-header-row {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.read-header-label {
+  flex: none;
+  width: 4rem;
+  font-size: 0.72rem;
+  color: rgb(var(--color-muted));
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.read-header-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 0.85rem;
+  color: rgb(var(--color-text));
+  overflow-wrap: anywhere;
+}
+/* A message body is text, not a panel: no frame, no fill. The envelope
+ * above it is separated by a divider instead, so a plain-text mail reads
+ * as one column instead of a box inside a box. */
+.read-body {
+  white-space: pre-wrap;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
+/* The envelope/body divider: one faint rule, the full measure. */
+.read-divider {
+  margin: 2px 0 4px;
+  border: 0;
+  border-top: 1px solid var(--border-faint, rgb(var(--color-border) / 12%));
+}
+.read-body.html { white-space: normal; }
+.read-body.html a { color: rgb(var(--color-primary, 108 178 255)); }
+.read-body.html img,
+.read-body.html video,
+.read-body.html iframe { display: none; }
+.read-attachments { width: 100%; border-collapse: collapse; font-size: 13px; }
+.read-attachments th,
+.read-attachments td { text-align: left; padding: 6px 8px; border-bottom: 1px solid rgb(var(--color-border, 35 42 55)); }
+.read-attachments code { font-size: 11px; word-break: break-all; }
+
+/* The failure card centres in the same band the loading skeleton uses. */
+.read-failed {
+  margin: clamp(4rem, 20vh, 10rem) auto 0;
+  max-width: 32rem;
+}

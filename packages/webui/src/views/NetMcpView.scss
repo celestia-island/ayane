@@ -1,0 +1,55 @@
+/* Net MCP page styles — carried from the scoped style block of the
+   NetMcpView vue SFC onto this tsx render-function component (a
+   component with a render function has no style block, so these rules
+   ride this sibling sheet through a plain global import in the
+   NetMcpView tsx file).
+
+   ── Selector disposition ──────────────────────────────────────────────
+
+   The vue scoped compiler used to give every rule a per-component data
+   attribute, which kept the rules below private to this component. This
+   sheet is global, so the sharing is explicit:
+
+   - .ay-card-loading is a SHARED lane (AccountView.scss, NetListsView.scss
+     and this sheet all declare it). The values here are BYTE-IDENTICAL to
+     the owner of record's (AccountView.scss). The copy is deliberate: a
+     direct visit to /net-mcp never loads the account page's chunk, so the
+     lane would be stranded without it.
+   - .ay-mcp-token and .ay-mcp-minted are this page's OWN classes, but they
+     are written INSIDE the minted-token HkAdaptiveDialog, which teleports
+     to the document body — OUTSIDE this page's .ay-page wrapper — so they
+     are declared GLOBALLY (no wrapper prefix).
+   - `muted` is app.css's, not this sheet's.
+
+   There is no other rule: .ay-page and .ay-section are app.css's own, and
+   that (plus the teleport lanes above) is why no selector here is
+   namespaced under the page wrapper. */
+
+/* An in-card loading lane (the skeleton): the card is unpadded by
+   contract, so the lane carries the rows' own inset — full-bleed bars
+   would be cut through by the card's rounded corners. */
+.ay-card-loading {
+  padding: var(--space-12, 0.75rem) var(--space-16, 1rem);
+}
+
+/* One box that wraps a long token inside itself — an inline box would be
+   sliced into a fragment per line on a narrow screen. */
+.ay-mcp-token {
+  display: inline-block;
+  max-width: 100%;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.8rem;
+  word-break: break-all;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgb(var(--color-surface));
+  border: 1px solid rgb(var(--color-border) / 60%);
+}
+
+/* The mint window's stack: token, the once-note, the copy affordance. */
+.ay-mcp-minted {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-12, 0.75rem);
+}

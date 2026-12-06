@@ -1,0 +1,78 @@
+/* Users (admin) page styles — carried from the scoped style block of the
+   UsersView vue SFC onto this tsx render-function component (a component
+   with a render function has no style block, so these rules ride this
+   sibling sheet through a plain global import in the UsersView tsx file).
+
+   ── Selector disposition ──────────────────────────────────────────────
+
+   Every rule here styles the page's secondary WINDOWS, not its tables: the
+   four `.ay-dialog-*` classes are written only inside HkAdaptiveDialog
+   bodies. Those dialogs teleport to the document body — OUTSIDE this
+   page's .ay-page wrapper — so the whole sheet is declared GLOBALLY (no
+   wrapper prefix); a namespaced rule would never reach the teleported
+   content.
+
+   One of the four names is SHARED family vocabulary: AccountView.scss
+   owns .ay-dialog-form and declares it globally for the same reason, and
+   the net lists' sheet declares it too. The values here are
+   BYTE-IDENTICAL to those sheets' for that rule, so wherever an owner's
+   rule also applies the double application is invisible. The other three
+   — .ay-dialog-row, .ay-dialog-entity and .ay-dialog-error — are this
+   page's own (this sheet is their only definition).
+
+   `.ay-role-cell` / `.ay-role-uplift` / `.ay-dialog-disabled` arrived with
+   the RBAC wave (#100, merged after this conversion's base): the first two
+   style the accounts table's role COLUMN (inside the page, not a window) and
+   the third dims a membership editor an auditor may not write. They share
+   this sheet because they are this page's own vocabulary; `.ay-role-*` are
+   therefore the only rules here that are NOT inside a teleported window, and
+   they stay unprefixed for one reason — both names are page-unique by grep,
+   so a `.ay-page` prefix would buy no isolation while splitting one sheet's
+   disposition in two.
+
+   `muted` is app.css's, not this sheet's. */
+
+/* The secondary windows' field stack: one column; the manage windows'
+   subtitles name the entity under edit. */
+.ay-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12, 0.75rem);
+}
+.ay-dialog-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12, 0.75rem);
+}
+.ay-dialog-entity {
+  margin: 0;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-xs, 0.75rem);
+  color: rgb(var(--color-muted));
+}
+.ay-dialog-error {
+  margin: 0;
+  color: rgb(var(--color-error));
+  font-size: var(--text-xs, 0.75rem);
+}
+
+/* The accounts table's role cell: the tier dropdown with the group-uplift
+   badge beside it. */
+.ay-role-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+}
+.ay-role-uplift {
+  font-size: var(--text-xs, 0.75rem);
+  color: rgb(var(--color-muted));
+  white-space: nowrap;
+}
+/* A membership editor an auditor may not write: dimmed and inert, so the
+   checkboxes read as "not yours to change" rather than broken. */
+.ay-dialog-disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}

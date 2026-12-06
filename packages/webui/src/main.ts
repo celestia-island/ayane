@@ -63,7 +63,7 @@ const router = createRouter({
         { path: "trash", component: () => import("./views/InboxView.tsx"), props: { mailbox: "Trash" } },
         {
           path: "read/:box/:uid",
-          component: () => import("./views/ReadView.vue"),
+          component: () => import("./views/ReadView.tsx"),
           props: (route) => {
             // The id is the maildir file name; `Number()` here would turn it
             // into NaN and every open message would 404 against the reader.
@@ -81,7 +81,7 @@ const router = createRouter({
             };
           },
         },
-        { path: "compose", component: () => import("./views/ComposeView.vue") },
+        { path: "compose", component: () => import("./views/ComposeView.tsx") },
         // Linked sign-ins: the one place a provider identity is linked to
         // (or unlinked from) the signed-in mailbox.
         { path: "account", component: () => import("./views/AccountView.tsx") },
@@ -93,15 +93,15 @@ const router = createRouter({
         // but a known module name reads as that first module (each view's
         // own fallback).
         { path: "admin", redirect: "/admin/accounts" },
-        { path: "admin/:module", component: () => import("./views/UsersView.vue") },
+        { path: "admin/:module", component: () => import("./views/UsersView.tsx") },
         { path: "net-cert", redirect: "/net-cert/tls" },
         { path: "net-cert/:module", component: () => import("./views/NetCertView.tsx") },
         { path: "net-traffic", redirect: "/net-traffic/dashboard" },
         { path: "net-traffic/:module", component: () => import("./views/NetTrafficView.tsx") },
 
-        { path: "net-lists", component: () => import("./views/NetListsView.vue") },
+        { path: "net-lists", component: () => import("./views/NetListsView.tsx") },
         { path: "net-audit", component: () => import("./views/NetAuditView.tsx") },
-        { path: "net-mcp", component: () => import("./views/NetMcpView.vue") },
+        { path: "net-mcp", component: () => import("./views/NetMcpView.tsx") },
         // The catch-all stays LAST: vue-router scores paths (static beats
         // splat) so placement is not load-bearing today, but reading the
         // table bottom-up keeps the "unknown falls through to here" intent

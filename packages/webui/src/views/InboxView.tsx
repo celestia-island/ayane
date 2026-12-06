@@ -15,7 +15,7 @@ import {
 } from "@celestia-island/hikari";
 import { MoreHorizontal } from "lucide-vue-next";
 
-import ReadView from "./ReadView.vue";
+import ReadView from "./ReadView.tsx";
 
 import { rpc } from "../lib/rpc";
 import { inboxUnread } from "../lib/mailbox";
