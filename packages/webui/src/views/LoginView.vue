@@ -65,17 +65,21 @@ const router = useRouter();
 const route = useRoute();
 const channel = ref("credentials");
 /**
- * The visitor's own choice, marked at BOTH strip entrances: a tab pick
- * (`onChannelPick`) and an sso start (`onSsoClick`). The policy watch
- * stops overriding the default once this is set. Both marks matter
- * because on a warm reload the strip paints instantly from the
- * sessionStorage cache while the probe is still in flight — a click
- * lands before the flight settles, and the settling assignment used to
- * snap the strip back to the mailbox card (2026-12-03 user report: the
- * sso-button path; 2026-12-06 follow-up: the same snap on the TAB path,
- * which the first fix missed because `v-model` wrote the pick straight
- * into the ref, bypassing this marker — the visitor had to click
- * Celestia twice after every fresh load).
+ * The policy-default latch, armed at BOTH strip entrances: a tab pick
+ * (`onChannelPick`) and an sso start (`onSsoClick`). Once armed it stays
+ * armed for the life of the page — the policy settles at most once (the
+ * probe is a single flight), so the latch costs exactly one assignment,
+ * and it is deliberately NOT reset on a failed sso start: a reset would
+ * let a late-settling flight snap the strip away from the provider the
+ * visitor just tried. The latch exists because on a warm reload the
+ * strip paints instantly from the sessionStorage cache while the probe
+ * is still in flight — a click lands before the flight settles, and the
+ * settling assignment used to snap the strip back to the mailbox card
+ * (2026-12-03 user report: the sso-button path; 2026-12-06 follow-up:
+ * the same snap on the TAB path, which the first fix missed because
+ * `v-model` wrote the pick straight into the ref, bypassing this
+ * marker — the visitor had to click Celestia twice after every fresh
+ * load).
  */
 const channelTouched = ref(false);
 /** A strip tab was picked: record the choice BEFORE the write, so a
