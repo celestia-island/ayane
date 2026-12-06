@@ -245,9 +245,10 @@ describe("the stripper: only code survives", () => {
     // The render-function counterpart of the old synthetic <template>
     // probe: the doc comment, the line comment, the string constant, the
     // element text, the static-looking attribute, the column-0 `<script>`
-    // inside a `<pre>` and the JSX brace comment are all gone; the braced
-    // attribute, the template interpolation, the `.map` body and the
-    // conditional arm are the four calls.
+    // inside a `<pre>` and the JSX brace comment are all gone; the live
+    // calls are the `.map` body, the conditional arm and the braced
+    // attribute — three (measured; the `{label}` interpolation carries a
+    // string, not a call).
     // MUT:line-shape-stripper MUT:whole-template MUT:jsx-text-is-code
     expect(countTsx(SYNTHETIC_TSX)).toBe(3);
   });

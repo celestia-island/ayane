@@ -109,16 +109,22 @@ describe("every live class resolves against a declared rule", () => {
     // route never loads. Every other own class is namespaced.
     const TELEPORT_LANES = ["ay-card-loading", "ay-dialog-form"];
     for (const name of own) {
+      // LINE-ANCHORED AT ITS BRACE: a substring test survives both a
+      // one-sided rename (the tail of `.ay-account-band-renamed {`) and a
+      // wrong-shape move (a teleport lane prefixed with the page wrapper
+      // still contains the unprefixed form; a doubled wrapper still
+      // contains the single-prefix form). Anchoring at line start kills
+      // all three (round-3 probe set).
       if (TELEPORT_LANES.includes(name)) {
-        // AT ITS BRACE either way: a prefix substring test survives a
-        // one-sided rename (`.ay-account-band-renamed {` still contains
-        // the class token).
-        expect(SHEET, `${name} is not declared at its own brace`).toContain(
-          `.${name} {`,
+        expect(SHEET, `${name} must stay GLOBAL at its own brace`).toMatch(
+          new RegExp(`^\\.${name}\\s*\\{`, "m"),
+        );
+        expect(SHEET, `${name} must NOT hide under the page wrapper`).not.toMatch(
+          new RegExp(`^\\.ay-page \\.${name}\\s*\\{`, "m"),
         );
       } else {
-        expect(SHEET, `${name} is not namespaced at its own brace`).toContain(
-          `.ay-page .${name} {`,
+        expect(SHEET, `${name} is not namespaced at its own brace`).toMatch(
+          new RegExp(`^\\.ay-page \\.${name}\\s*\\{`, "m"),
         );
       }
     }
