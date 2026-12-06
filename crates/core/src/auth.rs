@@ -1999,7 +1999,7 @@ async fn sign_in(app: &AppState, login: &RelayLogin) -> CallbackOutcome {
     let handoff = Handoff::new(
         row.address.clone(),
         row.display_name.clone(),
-        row.admin,
+        row.role == ayane_proto::AccountRole::Admin,
         stored.cached_credential(&row.address),
         return_to.map(str::to_owned),
     );
@@ -2086,7 +2086,7 @@ async fn claimable(app: &AppState, login: &RelayLogin) -> Option<CallbackOutcome
         login.identity.clone(),
         row.address.clone(),
         row.display_name.clone(),
-        row.admin,
+        row.role == ayane_proto::AccountRole::Admin,
         login.return_to.clone(),
     );
     let address = row.address.to_string();
@@ -2925,9 +2925,14 @@ mod tests {
                 address: Address::parse(raw).expect("address"),
                 display_name: format!("Owner {index}"),
                 quota_bytes: 0,
+                role: if index == 0 {
+                    ayane_proto::AccountRole::Admin
+                } else {
+                    ayane_proto::AccountRole::User
+                },
+                admin: index == 0,
                 totp: None,
                 passkeys: Vec::new(),
-                admin: index == 0,
                 passkey_user_handle: None,
             });
         }

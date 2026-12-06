@@ -18,6 +18,7 @@ import {
 } from "@celestia-island/hikari";
 
 import { rpc } from "../lib/rpc";
+import { useAuthority } from "../lib/authority";
 import { t } from "../lib/i18n";
 import { toastError, toastSuccess } from "../lib/toast";
 
@@ -79,6 +80,10 @@ export default defineComponent({
     const draftAiToken = ref("");
     const draftError = ref("");
     const busy = ref(false);
+    // The write posture (the UsersView standard): an auditor reads the
+    // audit configuration but faces no live write control. The RUN action
+    // is a read-channel scan and stays available.
+    const { canAdmin } = useAuthority();
     const loading = ref(true);
     const running = ref(false);
     const report = ref<AuditReport | null>(null);
@@ -242,14 +247,16 @@ export default defineComponent({
                                 <HkSwitch
                                   modelValue={enabled.value}
                                   onUpdate:modelValue={(v: boolean) => void save({ enabled: v })}
-                                  disabled={busy.value}
+                                  disabled={busy.value || !canAdmin.value}
                                   label={t("net.audit.enabledRow")}
                                 />
-                                <HkRowActions
-                                  size={28}
-                                  items={[{ key: "edit", label: t("admin.edit") }]}
-                                  onSelect={() => openKeywords()}
-                                />
+                                canAdmin.value ? (
+                                  <HkRowActions
+                                    size={28}
+                                    items={[{ key: "edit", label: t("admin.edit") }]}
+                                    onSelect={() => openKeywords()}
+                                  />
+                                ) : null
                               </>
                             ),
                           }}
@@ -291,7 +298,7 @@ export default defineComponent({
                       <HkButton variant="ghost" disabled={busy.value} onClick={() => (keywordsOpen.value = false)}>
                         {t("admin.cancel")}
                       </HkButton>
-                      <HkButton variant="primary" size="sm" loading={busy.value} onClick={() => void saveKeywords()}>
+                      <HkButton variant="primary" size="sm" loading={busy.value} disabled={!canAdmin.value} onClick={() => void saveKeywords()}>
                         {t("admin.save")}
                       </HkButton>
                     </>
@@ -335,7 +342,7 @@ export default defineComponent({
                       <HkButton variant="ghost" disabled={busy.value} onClick={() => (aiOpen.value = false)}>
                         {t("admin.cancel")}
                       </HkButton>
-                      <HkButton variant="primary" size="sm" loading={busy.value} onClick={() => void saveAi()}>
+                      <HkButton variant="primary" size="sm" loading={busy.value} disabled={!canAdmin.value} onClick={() => void saveAi()}>
                         {t("admin.save")}
                       </HkButton>
                     </>

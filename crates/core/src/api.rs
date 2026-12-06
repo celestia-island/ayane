@@ -45,6 +45,20 @@ pub struct PutState {
     pub mcp: Option<ayane_proto::McpConfig>,
 }
 
+/// Carry the configured groups over a whole-state PUT, pruning every
+/// membership whose account the body no longer lists. Without this, a
+/// legitimate account removal would be refused wholesale by the orphan
+/// member check in `validate`.
+fn prune_group_memberships(
+    mut groups: Vec<ayane_proto::RbacGroup>,
+    live: &std::collections::HashSet<Uuid>,
+) -> Vec<ayane_proto::RbacGroup> {
+    for group in &mut groups {
+        group.members.retain(|id| live.contains(id));
+    }
+    groups
+}
+
 /// One account as submitted: like [`Account`] plus the plaintext password.
 #[derive(Debug, Clone, Deserialize)]
 pub struct PutAccount {
@@ -55,7 +69,14 @@ pub struct PutAccount {
     /// Quota in bytes; 0 = unlimited.
     #[serde(default)]
     pub quota_bytes: u64,
-    /// Whether this account administers the service.
+    /// The account's role. Optional: absent folds the legacy `admin`
+    /// bool the same way the stored state does (`true` → admin, else a
+    /// plain user), so existing provisioning bodies keep their meaning.
+    #[serde(default)]
+    pub role: Option<ayane_proto::AccountRole>,
+    /// The legacy admin mirror of `role` (read only when `role` is
+    /// absent). Kept accepted so existing provisioning bodies keep
+    /// working unchanged.
     #[serde(default)]
     pub admin: bool,
     /// The plaintext password to set (hashed, never stored in the clear);
@@ -334,6 +355,15 @@ pub async fn put_state_impl(app: &AppState, body: PutState) -> Result<PutStateAc
         policy: body.policy,
         audit,
         mcp,
+        // The groups carry over, but their MEMBERSHIPS follow the
+        // accounts: a whole-state PUT that removes an account prunes it
+        // from every roster right here, so the snapshot never lands with
+        // an orphan member (which `validate` would refuse wholesale —
+        // and with it the legitimate account removal too).
+        groups: {
+            let live: std::collections::HashSet<Uuid> = ids_by_address.values().copied().collect();
+            prune_group_memberships(keep.groups, &live)
+        },
     };
     let mut password_hashes = HashMap::with_capacity(body.accounts.len());
 
@@ -372,7 +402,15 @@ pub async fn put_state_impl(app: &AppState, body: PutState) -> Result<PutStateAc
             address: account.address.clone(),
             display_name: account.display_name.clone(),
             quota_bytes: account.quota_bytes,
-            admin: account.admin,
+            role: account.role.unwrap_or(if account.admin {
+                ayane_proto::AccountRole::Admin
+            } else {
+                ayane_proto::AccountRole::User
+            }),
+            admin: account
+                .role
+                .is_some_and(|role| role == ayane_proto::AccountRole::Admin)
+                || (account.role.is_none() && account.admin),
             totp,
             passkeys: existing_passkeys
                 .get(account.address.as_str())
@@ -561,4 +599,62 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         .zip(b.iter())
         .fold(0u8, |acc, (x, y)| acc | (x ^ y))
         == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_whole_state_put_prunes_memberships_of_removed_accounts() {
+        let kept = uuid::Uuid::new_v4();
+        let removed = uuid::Uuid::new_v4();
+        let groups = vec![
+            ayane_proto::RbacGroup {
+                id: uuid::Uuid::new_v4(),
+                name: "mixed".to_owned(),
+                grant: ayane_proto::GroupGrant::Auditor,
+                members: vec![kept, removed],
+            },
+            ayane_proto::RbacGroup {
+                id: uuid::Uuid::new_v4(),
+                name: "all-gone".to_owned(),
+                grant: ayane_proto::GroupGrant::User,
+                members: vec![removed],
+            },
+        ];
+        let live: std::collections::HashSet<Uuid> = [kept].into_iter().collect();
+        let out = prune_group_memberships(groups, &live);
+        assert_eq!(out[0].members, vec![kept], "the live member stays");
+        assert!(
+            out[1].members.is_empty(),
+            "the removed member leaves every roster"
+        );
+        let state = ayane_proto::DesiredState {
+            domains: vec![ayane_proto::MailDomain {
+                name: "example.test".to_owned(),
+                catch_all: None,
+                enabled: true,
+                dkim: None,
+            }],
+            accounts: vec![ayane_proto::Account {
+                id: kept,
+                address: ayane_proto::Address::parse("kept@example.test").expect("addr"),
+                display_name: "Kept".to_owned(),
+                quota_bytes: 0,
+                role: ayane_proto::AccountRole::User,
+                admin: false,
+                totp: None,
+                passkeys: Vec::new(),
+                passkey_user_handle: None,
+            }],
+            aliases: Vec::new(),
+            shared: Vec::new(),
+            policy: Default::default(),
+            audit: Default::default(),
+            mcp: Default::default(),
+            groups: out,
+        };
+        state.validate().expect("the pruned snapshot validates");
+    }
 }

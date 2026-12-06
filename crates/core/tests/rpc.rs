@@ -53,6 +53,7 @@ fn demo_accounts() -> Vec<ayane_proto::Account> {
         quota_bytes: 0,
         totp: None,
         passkeys: Vec::new(),
+        role: ayane_proto::AccountRole::User,
         admin: false,
         passkey_user_handle: None,
     }]
@@ -447,7 +448,10 @@ async fn admin_methods_require_an_admin_session() {
     .await;
     assert_eq!(
         reply["error"]["message"].as_str().expect("m"),
-        "Admin.Forbidden: admin account required"
+        // The graded gate: this seed account is a PLAIN USER, so even the
+        // read tier (auditor) is above it. The message names the tier the
+        // caller lacks.
+        "Admin.Forbidden: auditor authority required"
     );
 
     // Admin login opens the gate and the state flows back.
@@ -1294,8 +1298,6 @@ mod passkey_ceremony {
         serde_json::from_str(&text).expect("json reply")
     }
 
-
-
     /// `call`, from a named client address — the per-IP challenge throttle
     /// only counts ceremonies that arrived from a resolvable address.
     async fn call_from(surface: &RpcSurface, request: Value, ip: Option<&str>) -> Value {
@@ -1379,6 +1381,7 @@ mod passkey_ceremony {
                 created_at: 0,
                 transports: Vec::new(),
             }],
+            role: ayane_proto::AccountRole::User,
             admin: false,
             passkey_user_handle: Some("handle-1".to_owned()),
         };
@@ -1533,7 +1536,6 @@ mod passkey_ceremony {
         );
     }
 
-
     #[tokio::test]
     async fn a_duplicate_enrolment_refusal_carries_its_own_code() {
         // MUT:already-registered-wire — the crafted-attestation ceremony
@@ -1551,7 +1553,10 @@ mod passkey_ceremony {
             ),
         )
         .await;
-        let token = login["result"]["token"].as_str().expect("session").to_owned();
+        let token = login["result"]["token"]
+            .as_str()
+            .expect("session")
+            .to_owned();
         let mut ctx = ayane::rpc::WsContext::new();
         ctx.token = Some(token);
         ctx.remote_ip = Some(PROBE_IP.to_owned());
@@ -1562,9 +1567,13 @@ mod passkey_ceremony {
             rpc_request("account.passkey.options", json!({}), json!(2)),
         )
         .await;
-        let challenge = options["result"]["challenge_b64"].as_str().expect("challenge").to_owned();
+        let challenge = options["result"]["challenge_b64"]
+            .as_str()
+            .expect("challenge")
+            .to_owned();
         let (id, _key, cose_b64) = enrolled_keypair(0x21);
-        let cose = kirino::auth::passport::webauthn::base64url_decode(cose_b64.as_str()).expect("cose");
+        let cose =
+            kirino::auth::passport::webauthn::base64url_decode(cose_b64.as_str()).expect("cose");
 
         // CREATE authData: rpIdHash || UP|UV|AT || counter(0) || aaguid ||
         // credIdLen || credId || COSE key.
@@ -1576,7 +1585,8 @@ mod passkey_ceremony {
         auth.push(0x45);
         auth.extend_from_slice(&0u32.to_be_bytes());
         auth.extend_from_slice(&[0u8; 16]);
-        let cred_id = kirino::auth::passport::webauthn::base64url_decode(id.as_str()).expect("cred id");
+        let cred_id =
+            kirino::auth::passport::webauthn::base64url_decode(id.as_str()).expect("cred id");
         auth.extend_from_slice(&(cred_id.len() as u16).to_be_bytes());
         auth.extend_from_slice(&cred_id);
         auth.extend_from_slice(&cose);
@@ -1609,7 +1619,10 @@ mod passkey_ceremony {
             rpc_request("account.passkey.options", json!({}), json!(4)),
         )
         .await;
-        let challenge = options["result"]["challenge_b64"].as_str().expect("challenge").to_owned();
+        let challenge = options["result"]["challenge_b64"]
+            .as_str()
+            .expect("challenge")
+            .to_owned();
         let client_data = create_client_data_json(&challenge);
         let mut auth = {
             use sha2::Digest;
@@ -2189,4 +2202,454 @@ async fn the_discovery_names_celestia_and_never_a_passkey_lane() {
         !http.to_string().contains("passkey"),
         "no passkey lane anywhere in the document: {http}"
     );
+}
+
+// ── the RBAC ladder: graded gates, group uplift, the role channel ──────
+//
+// The management surface opens its READ channels at auditor authority and
+// its WRITE channels at admin. Authority is computed LIVE from the
+// account's role and its group memberships, so every flip here bites a
+// session that is already open — the property the whole ladder rests on.
+
+/// The demo account's id, read through the management surface.
+async fn demo_account_id(surface: &RpcSurface, admin: &str) -> String {
+    let reply = call(
+        surface,
+        rpc_request("admin.state.get", json!({ "token": admin }), json!(0)),
+    )
+    .await;
+    reply["result"]["accounts"][0]["id"]
+        .as_str()
+        .expect("account id")
+        .to_owned()
+}
+
+/// Arrange the demo account's role the way an admin would — through the
+/// role channel (the store is under the surface's exclusive lock, so a
+/// test arranges state over RPC, never by reopening the file). comment-gate-ok: the redb exclusive lock refuses a second opener and the arrangement shape is its own proof
+/// comment-gate-ok: the redb exclusive lock refuses a second opener and
+/// the arrangement shape is its own proof — callers assert via replies.
+async fn set_role_of(surface: &RpcSurface, admin: &str, role: &str) {
+    let reply = call(
+        surface,
+        rpc_request(
+            "admin.accounts.setRole",
+            json!({ "token": admin, "address": "test@example.test", "role": role }),
+            json!(0),
+        ),
+    )
+    .await;
+    assert_eq!(reply["result"]["saved"], true, "arrange role: {reply}");
+}
+
+/// Arrange the demo account's `testers` group membership: `Some(grant)`
+/// creates or re-grants the group with the account as its member, `None`
+/// deletes it. Everything rides the admin channels — same lock reason.
+async fn set_group_grant_of(surface: &RpcSurface, admin: &str, grant: Option<&str>) {
+    let state = call(
+        surface,
+        rpc_request("admin.state.get", json!({ "token": admin }), json!(0)),
+    )
+    .await;
+    let existing = state["result"]["groups"]
+        .as_array()
+        .expect("groups array")
+        .iter()
+        .find(|group| group["name"] == "testers")
+        .and_then(|group| group["id"].as_str().map(str::to_owned));
+    match (grant, existing) {
+        (Some(grant), Some(id)) => {
+            let reply = call(
+                surface,
+                rpc_request(
+                    "admin.groups.put",
+                    json!({ "token": admin, "id": id, "name": "testers", "grant": grant }),
+                    json!(0),
+                ),
+            )
+            .await;
+            assert_eq!(reply["result"]["saved"], true, "re-grant: {reply}");
+            let member = demo_account_id(surface, admin).await;
+            let reply = call(
+                surface,
+                rpc_request(
+                    "admin.groups.setMembers",
+                    json!({ "token": admin, "id": id, "members": [member] }),
+                    json!(0),
+                ),
+            )
+            .await;
+            assert_eq!(reply["result"]["saved"], true, "re-member: {reply}");
+        }
+        (Some(grant), None) => {
+            let reply = call(
+                surface,
+                rpc_request(
+                    "admin.groups.put",
+                    json!({ "token": admin, "name": "testers", "grant": grant }),
+                    json!(0),
+                ),
+            )
+            .await;
+            assert_eq!(reply["result"]["saved"], true, "create group: {reply}");
+            let state = call(
+                surface,
+                rpc_request("admin.state.get", json!({ "token": admin }), json!(0)),
+            )
+            .await;
+            let id = state["result"]["groups"]
+                .as_array()
+                .expect("groups array")
+                .iter()
+                .find(|group| group["name"] == "testers")
+                .and_then(|group| group["id"].as_str().map(str::to_owned))
+                .expect("created group id");
+            let member = demo_account_id(surface, admin).await;
+            let reply = call(
+                surface,
+                rpc_request(
+                    "admin.groups.setMembers",
+                    json!({ "token": admin, "id": id, "members": [member] }),
+                    json!(0),
+                ),
+            )
+            .await;
+            assert_eq!(reply["result"]["saved"], true, "member: {reply}");
+        }
+        (None, Some(id)) => {
+            let reply = call(
+                surface,
+                rpc_request(
+                    "admin.groups.delete",
+                    json!({ "token": admin, "id": id }),
+                    json!(0),
+                ),
+            )
+            .await;
+            assert_eq!(reply["result"]["deleted"], true, "delete group: {reply}");
+        }
+        (None, None) => {}
+    }
+}
+
+/// Log the demo account in and return its session token.
+async fn plain_login(surface: &RpcSurface) -> String {
+    let reply = call(
+        surface,
+        rpc_request(
+            "session.login",
+            json!({ "address": "test@example.test", "password": PASSWORD }),
+            json!(1),
+        ),
+    )
+    .await;
+    reply["result"]["token"].as_str().expect("token").to_owned()
+}
+
+#[tokio::test]
+async fn the_read_tier_opens_to_an_auditor_and_writes_stay_refused() {
+    let (surface, _root) = surface("rbac-graded").await;
+    let admin = admin_token(&surface).await;
+    set_role_of(&surface, &admin, "auditor").await;
+    let token = plain_login(&surface).await;
+
+    // The read tier: state, audit, traffic all answer.
+    let reply = call(
+        &surface,
+        rpc_request("admin.state.get", json!({ "token": token }), json!(2)),
+    )
+    .await;
+    assert_eq!(
+        reply["error"],
+        json!(null),
+        "an auditor reads the state: {reply}"
+    );
+    let reply = call(
+        &surface,
+        rpc_request("admin.policy.get", json!({ "token": token }), json!(3)),
+    )
+    .await;
+    assert_eq!(
+        reply["error"],
+        json!(null),
+        "an auditor reads policy: {reply}"
+    );
+
+    // A write channel refuses the same session, BY NAME.
+    let reply = call(
+        &surface,
+        rpc_request(
+            "admin.accounts.setPassword",
+            json!({ "token": token, "address": "test@example.test", "password": "another-password" }),
+            json!(4),
+        ),
+    )
+    .await;
+    assert_eq!(
+        reply["error"]["message"], "Admin.Forbidden: admin account required",
+        "a write channel stays admin-only: {reply}"
+    );
+    // …and the role channel too (granting authority is the tightest door).
+    let reply = call(
+        &surface,
+        rpc_request(
+            "admin.accounts.setRole",
+            json!({ "token": token, "address": "test@example.test", "role": "admin" }),
+            json!(5),
+        ),
+    )
+    .await;
+    assert_eq!(
+        reply["error"]["code"], -32000,
+        "auditor cannot setRole: {reply}"
+    );
+}
+
+#[tokio::test]
+async fn a_group_lifts_a_plain_user_to_read_only_and_dropping_the_membership_drops_the_grant() {
+    let (surface, _root) = surface("rbac-group-lift").await;
+    let admin = admin_token(&surface).await;
+    let token = plain_login(&surface).await;
+
+    // A plain user reads nothing.
+    let reply = call(
+        &surface,
+        rpc_request("admin.state.get", json!({ "token": token }), json!(1)),
+    )
+    .await;
+    assert_eq!(
+        reply["error"]["message"], "Admin.Forbidden: auditor authority required",
+        "a plain user is below the read tier: {reply}"
+    );
+
+    // The group lifts them to read-only — with no re-login: the gate is
+    // computed live.
+    set_group_grant_of(&surface, &admin, Some("auditor")).await;
+    let reply = call(
+        &surface,
+        rpc_request("admin.state.get", json!({ "token": token }), json!(2)),
+    )
+    .await;
+    assert_eq!(
+        reply["error"],
+        json!(null),
+        "the group lifts to read: {reply}"
+    );
+    // …and a write is still out of reach.
+    let reply = call(
+        &surface,
+        rpc_request(
+            "admin.accounts.setRole",
+            json!({ "token": token, "address": "test@example.test", "role": "admin" }),
+            json!(3),
+        ),
+    )
+    .await;
+    assert_eq!(
+        reply["error"]["code"], -32000,
+        "group lift never grants admin: {reply}"
+    );
+
+    // Dropping the membership drops the grant, again live.
+    set_group_grant_of(&surface, &admin, None).await;
+    let reply = call(
+        &surface,
+        rpc_request("admin.state.get", json!({ "token": token }), json!(4)),
+    )
+    .await;
+    assert_eq!(
+        reply["error"]["message"], "Admin.Forbidden: auditor authority required",
+        "no membership, no grant: {reply}"
+    );
+}
+
+#[tokio::test]
+async fn set_role_is_the_only_channel_that_can_grant_admin() {
+    let (surface, _root) = surface("rbac-role-channel").await;
+    // An admin mints an auditor…
+    let admin = admin_token(&surface).await;
+    let reply = call(
+        &surface,
+        rpc_request(
+            "admin.accounts.setRole",
+            json!({ "token": admin, "address": "test@example.test", "role": "auditor" }),
+            json!(1),
+        ),
+    )
+    .await;
+    assert_eq!(reply["result"]["saved"], true, "{reply}");
+    assert_eq!(reply["result"]["role"], "auditor");
+
+    // …whose very next whoami answers with the tier, and whose mirror is
+    // consistent (an old binary reading the state keeps its people).
+    let token = plain_login(&surface).await;
+    let reply = call(
+        &surface,
+        rpc_request("session.whoami", json!({ "token": token }), json!(2)),
+    )
+    .await;
+    assert_eq!(reply["result"]["authority"], "auditor", "{reply}");
+    assert_eq!(reply["result"]["admin"], false);
+
+    // The promotion: the same channel, live, to admin.
+    let reply = call(
+        &surface,
+        rpc_request(
+            "admin.accounts.setRole",
+            json!({ "token": admin, "address": "test@example.test", "role": "admin" }),
+            json!(3),
+        ),
+    )
+    .await;
+    assert_eq!(reply["result"]["saved"], true, "{reply}");
+    let reply = call(
+        &surface,
+        rpc_request("session.whoami", json!({ "token": token }), json!(4)),
+    )
+    .await;
+    assert_eq!(reply["result"]["authority"], "admin", "{reply}");
+    assert_eq!(reply["result"]["admin"], true);
+
+    // …and the state's mirror never disagrees with the role (the read carries both fields). comment-gate-ok: the mirror shape is pinned by the proto unit test admin_mirror_mismatch_is_refused
+    let reply = call(
+        &surface,
+        rpc_request("admin.state.get", json!({ "token": admin }), json!(5)),
+    )
+    .await;
+    let account = &reply["result"]["accounts"][0];
+    assert_eq!(account["role"], "admin", "{reply}");
+    assert_eq!(account["admin"], true, "{reply}");
+}
+
+#[tokio::test]
+async fn the_groups_channels_manage_the_roster_and_refuse_junk() {
+    let (surface, _root) = surface("rbac-groups-crud").await;
+    let admin = admin_token(&surface).await;
+
+    // Create.
+    let reply = call(
+        &surface,
+        rpc_request(
+            "admin.groups.put",
+            json!({ "token": admin, "name": " Night shift ", "grant": "auditor" }),
+            json!(1),
+        ),
+    )
+    .await;
+    assert_eq!(reply["result"]["saved"], true, "{reply}");
+
+    // The state carries it, trimmed, with an id to target.
+    let reply = call(
+        &surface,
+        rpc_request("admin.state.get", json!({ "token": admin }), json!(2)),
+    )
+    .await;
+    let group = &reply["result"]["groups"][0];
+    assert_eq!(group["name"], "Night shift");
+    assert_eq!(group["grant"], "auditor");
+    let id = group["id"].as_str().expect("id").to_owned();
+
+    // A duplicate name (case-insensitively) is refused; so is an orphan
+    // member and a bad grant word.
+    for (params, why) in [
+        (
+            json!({ "token": admin, "name": "night SHIFT", "grant": "auditor" }),
+            "duplicate name",
+        ),
+        (
+            json!({ "token": admin, "name": "ops", "grant": "admin" }),
+            "admin is not group-grantable",
+        ),
+        (
+            json!({ "token": admin, "name": "ops", "grant": "spectator" }),
+            "unknown grant",
+        ),
+    ] {
+        let reply = call(&surface, rpc_request("admin.groups.put", params, json!(3))).await;
+        assert_eq!(reply["error"]["code"], -32000, "{why}: {reply}");
+    }
+    let reply = call(
+        &surface,
+        rpc_request(
+            "admin.groups.setMembers",
+            json!({ "token": admin, "id": id, "members": [uuid::Uuid::new_v4().to_string()] }),
+            json!(4),
+        ),
+    )
+    .await;
+    assert_eq!(reply["error"]["message"], "Admin.StateRejected: user group `Night shift` is malformed: a member names no account on this instance", "{reply}");
+
+    // Rename in place (memberships survive; the id is the key).
+    let reply = call(
+        &surface,
+        rpc_request(
+            "admin.groups.put",
+            json!({ "token": admin, "id": id, "name": "noc" }),
+            json!(5),
+        ),
+    )
+    .await;
+    assert_eq!(reply["result"]["saved"], true, "{reply}");
+    let reply = call(
+        &surface,
+        rpc_request("admin.state.get", json!({ "token": admin }), json!(6)),
+    )
+    .await;
+    assert_eq!(reply["result"]["groups"][0]["name"], "noc");
+
+    // Delete: the group (and its memberships) are gone.
+    let reply = call(
+        &surface,
+        rpc_request(
+            "admin.groups.delete",
+            json!({ "token": admin, "id": id }),
+            json!(7),
+        ),
+    )
+    .await;
+    assert_eq!(reply["result"]["deleted"], true, "{reply}");
+    let reply = call(
+        &surface,
+        rpc_request("admin.state.get", json!({ "token": admin }), json!(8)),
+    )
+    .await;
+    assert_eq!(reply["result"]["groups"].as_array().map(Vec::len), Some(0));
+    // A second delete names no group.
+    let reply = call(
+        &surface,
+        rpc_request(
+            "admin.groups.delete",
+            json!({ "token": admin, "id": id }),
+            json!(9),
+        ),
+    )
+    .await;
+    assert_eq!(
+        reply["error"]["message"], "Admin.MalformedState: no such group",
+        "{reply}"
+    );
+}
+
+#[tokio::test]
+async fn whoami_names_the_authority_the_session_holds() {
+    let (surface, _root) = surface("rbac-whoami").await;
+    // The admin-token override: authority admin, mirror admin.
+    let admin = admin_token(&surface).await;
+    let reply = call(
+        &surface,
+        rpc_request("session.whoami", json!({ "token": admin }), json!(1)),
+    )
+    .await;
+    assert_eq!(reply["result"]["authority"], "admin", "{reply}");
+    assert_eq!(reply["result"]["admin"], true);
+
+    // A plain mailbox session: authority user (the read tier stays shut).
+    let token = plain_login(&surface).await;
+    let reply = call(
+        &surface,
+        rpc_request("session.whoami", json!({ "token": token }), json!(2)),
+    )
+    .await;
+    assert_eq!(reply["result"]["authority"], "user", "{reply}");
+    assert_eq!(reply["result"]["admin"], false);
 }

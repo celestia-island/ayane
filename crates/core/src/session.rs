@@ -379,7 +379,8 @@ impl SessionStore {
         // hatch aside): an admin account's ordinary login already carries
         // the admin session, so the webmail never asks for a second
         // credential.
-        let admin = account.is_some_and(|account| account.admin);
+        // The ROLE is the source of truth; the mirror is never consulted.
+        let admin = account.is_some_and(|account| account.role == ayane_proto::AccountRole::Admin);
         self.mint(
             address,
             display_name,
@@ -540,7 +541,7 @@ impl SessionStore {
             .find(|account| account.address == address)
             .ok_or(LoginError::UnknownAccount)?;
         let display_name = account.display_name.clone();
-        let admin = account.admin;
+        let admin = account.role == ayane_proto::AccountRole::Admin;
         self.mint(
             address,
             display_name,
@@ -606,34 +607,73 @@ impl SessionStore {
     /// predicate is the one every other reader of the flag shares.
     #[must_use]
     pub fn is_admin(&self, store: &dyn StateStore, session: &Session) -> bool {
+        self.authority(store, session) == ayane_proto::Authority::Admin
+    }
+
+    /// The authority the session holds RIGHT NOW, computed live from the
+    /// account's role and its configured group memberships — a role flip
+    /// or a group edit bites sessions that are already open. The ladder is
+    /// [`ayane_proto::Authority`]: a management READ channel opens at
+    /// [`Authority::Auditor`], a WRITE channel at [`Authority::Admin`]
+    /// (the graded gate is `rpc::require_authority`).
+    ///
+    /// Admin is deliberately NOT group-grantable: groups lift a member up
+    /// to read-only at most, so the bootstrap question "who may
+    /// administer" stays answerable from the account's own role (and the
+    /// admin token override stays the break-glass path).
+    ///
+    /// A locked session holds none of it (see [`Self::is_admin`], whose
+    /// predicate this computes); a session whose account has vanished
+    /// from the live table holds none either.
+    #[must_use]
+    pub fn authority(&self, store: &dyn StateStore, session: &Session) -> ayane_proto::Authority {
+        use ayane_proto::Authority;
         // MUT:locked-no-admin — checked first, before the token-override
         // shortcut and before the live table: a locked session is never an
         // admin, whatever either would say.
         if session.needs_mailbox_password {
-            return false;
+            return Authority::User;
         }
-        // The no-password marker of a token-override session — and ONLY
-        // that one. A claimed (provider) session on a passwordless mailbox
-        // mints unlocked with no password either; if it took this
-        // shortcut, a demoted admin would keep `admin: true` forever (the
-        // live table below would never be consulted). Its authority comes
-        // from the live check, exactly as a passkey session's does.
-        if session.admin
-            && session.password.is_none()
-            && !matches!(
-                session.origin,
-                SessionOrigin::Passkey | SessionOrigin::Provider
-            )
-        {
-            return true;
+        // The token-override session, by ORIGIN — the break-glass mint
+        // (`admin_login`) is the only one that carries
+        // [`SessionOrigin::AdminToken`], and it must answer Admin even
+        // when `store.load()` fails (there is no `admin@localhost`
+        // account for the live table to find). The mint-time `admin`
+        // bool is deliberately NOT consulted for any other origin: a
+        // claimed (provider) session on a passwordless mailbox mints
+        // unlocked with no password either, and a PRE-#52 persisted
+        // record carries NO origin field at all (serde default =
+        // Password) — if such a record could reach this shortcut, a
+        // mint-time `admin: true` would outrank the live table for one
+        // persistence TTL (review round 1's S3). Every other origin
+        // answers from the live check, exactly as a passkey session's
+        // does.
+        if session.origin == SessionOrigin::AdminToken {
+            return Authority::Admin;
         }
-        store.load().is_ok_and(|stored| {
-            stored
-                .desired
-                .accounts
-                .iter()
-                .any(|account| account.address == session.address && account.admin)
-        })
+        store
+            .load()
+            .ok()
+            .and_then(|stored| {
+                stored
+                    .desired
+                    .accounts
+                    .iter()
+                    .find(|account| account.address == session.address)
+                    .map(|account| {
+                        // The baseline role, lifted by the best group that
+                        // carries the account. Groups grant up to read-only;
+                        // the top of the ladder is role-only.
+                        let mut level = Authority::from(account.role);
+                        for group in &stored.desired.groups {
+                            if group.members.contains(&account.id) {
+                                level = level.max(Authority::from(group.grant));
+                            }
+                        }
+                        level
+                    })
+            })
+            .unwrap_or(Authority::User)
     }
 
     /// Drop a session.
@@ -754,6 +794,7 @@ mod tests {
                     quota_bytes: 0,
                     totp: None,
                     passkeys: Vec::new(),
+                    role: ayane_proto::AccountRole::User,
                     admin: false,
                     passkey_user_handle: None,
                 }
@@ -797,6 +838,7 @@ mod tests {
                     quota_bytes: 0,
                     totp: None,
                     passkeys: Vec::new(),
+                    role: ayane_proto::AccountRole::User,
                     admin: false,
                     passkey_user_handle: None,
                 }],
@@ -836,6 +878,7 @@ mod tests {
             quota_bytes: 0,
             totp: None,
             passkeys: Vec::new(),
+            role: ayane_proto::AccountRole::User,
             admin: false,
             passkey_user_handle: None,
         };
@@ -985,6 +1028,9 @@ mod tests {
     fn a_locked_provider_session_earns_admin_only_through_the_live_table() {
         let store = store_with_password("boss@example.test", "correct-horse-battery");
         let mut stored = store.load().expect("load");
+        // The ROLE is the source of truth (the bool is its mirror); a
+        // grant seeded through the mirror alone would not lift anyone.
+        stored.desired.accounts[0].role = ayane_proto::AccountRole::Admin;
         stored.desired.accounts[0].admin = true;
         store.save(&stored).expect("save");
         let sessions = SessionStore::new();
@@ -1008,10 +1054,13 @@ mod tests {
         assert!(sessions.is_admin(&store, &unlocked));
         // MUT:locked-admin-live — it is not a token-override session: the
         // grant is read from the live table, so withdrawing it bites at once.
+        // The ROLE carries the grant (the bool is its mirror).
+        stored.desired.accounts[0].role = ayane_proto::AccountRole::User;
         stored.desired.accounts[0].admin = false;
         store.save(&stored).expect("save");
         assert!(!sessions.is_admin(&store, &unlocked));
         // Granting it back is read the same way.
+        stored.desired.accounts[0].role = ayane_proto::AccountRole::Admin;
         stored.desired.accounts[0].admin = true;
         store.save(&stored).expect("save");
         assert!(sessions.is_admin(&store, &unlocked));
@@ -1040,6 +1089,7 @@ mod tests {
                         secret: secret.to_owned(),
                         last_step: 0,
                     }),
+                    role: ayane_proto::AccountRole::User,
                     admin: false,
                     passkey_user_handle: None,
                     passkeys: Vec::new(),
@@ -1076,6 +1126,7 @@ mod tests {
                     display_name: "Test".to_owned(),
                     quota_bytes: 0,
                     totp: None,
+                    role: ayane_proto::AccountRole::User,
                     admin: false,
                     passkey_user_handle: Some("dGVzdC1oYW5kbGU".to_owned()),
                     passkeys: vec![ayane_proto::PasskeyCredential {

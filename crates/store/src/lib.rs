@@ -503,6 +503,7 @@ mod tests {
                     totp: None,
                     passkeys: Vec::new(),
                     passkey_user_handle: None,
+                    role: ayane_proto::AccountRole::User,
                     admin: false,
                 }],
                 aliases: Vec::new(),
@@ -510,6 +511,8 @@ mod tests {
                 policy: Policy::default(),
                 audit: Default::default(),
                 mcp: Default::default(),
+
+                groups: Vec::new(),
             },
             password_hashes: hashes,
             external_identities: Vec::new(),

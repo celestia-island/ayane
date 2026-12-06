@@ -1858,6 +1858,7 @@ mod tests {
             quota_bytes: 0,
             totp: None,
             passkeys: Vec::new(),
+            role: ayane_proto::AccountRole::User,
             admin: false,
             passkey_user_handle: None,
         }

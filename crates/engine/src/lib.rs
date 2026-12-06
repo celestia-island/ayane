@@ -517,6 +517,7 @@ mod tests {
                     quota_bytes: 1_073_741_824,
                     totp: None,
                     passkeys: Vec::new(),
+                    role: ayane_proto::AccountRole::User,
                     admin: false,
                     passkey_user_handle: None,
                 },
@@ -527,6 +528,7 @@ mod tests {
                     quota_bytes: 0,
                     totp: None,
                     passkeys: Vec::new(),
+                    role: ayane_proto::AccountRole::User,
                     admin: false,
                     passkey_user_handle: None,
                 },
@@ -546,6 +548,8 @@ mod tests {
             },
             audit: Default::default(),
             mcp: Default::default(),
+
+            groups: Vec::new(),
         }
     }
 
@@ -851,6 +855,7 @@ mod tests {
                 quota_bytes: 0,
                 totp: None,
                 passkeys: Vec::new(),
+                role: ayane_proto::AccountRole::User,
                 admin: false,
                 passkey_user_handle: None,
             });
@@ -1069,6 +1074,7 @@ mod tests {
                 quota_bytes: 0,
                 totp: None,
                 passkeys: Vec::new(),
+                role: ayane_proto::AccountRole::User,
                 admin: false,
                 passkey_user_handle: None,
             }],
@@ -1299,6 +1305,7 @@ mod tests {
             quota_bytes: 0,
             totp: None,
             passkeys: Vec::new(),
+            role: ayane_proto::AccountRole::User,
             admin: false,
             passkey_user_handle: None,
         });
