@@ -71,13 +71,40 @@ describe("the SFC lane is retired", () => {
   });
 });
 
+describe("the shipped dist carries the RBAC-era users view", () => {
+  it("the committed UsersView chunk is post-#100 (no pre-RBAC bundle)", () => {
+    // The committed dist is RustEmbed-ed into the release binary
+    // (crates/core/src/webui.rs), so a stale chunk SHIPS. Round 2 proved
+    // the ride itself was unpinned: overwriting or deleting the chunk
+    // left 194/194 green while the shipped panel lost the whole RBAC
+    // feature. This is the artifact half of the ride (the source half is
+    // the tsx itself).
+    // MUT:dist-usersview-stale — restoring the pre-#100 chunk (or
+    // deleting it) reddens here.
+    const dir = path.join(ROOT, "dist", "assets");
+    const chunks = readdirSync(dir).filter(
+      (name: string) => /^UsersView-.*\.js$/.test(name),
+    );
+    expect(chunks.length, "exactly one committed UsersView chunk").toBe(1);
+    const code = readFileSync(path.join(dir, chunks[0]), "utf8");
+    // #100's method set: the role ladder and the groups surface MUST be
+    // in the shipped bundle, and the retired pre-#100 name MUST not.
+    expect(code, "the role ladder ships").toContain("setRole");
+    expect(code, "the groups surface ships").toContain("groups.setMembers");
+    expect(code, "the pre-#100 method name is gone").not.toContain("setAdmin");
+  });
+});
+
 describe("the SFC toolchain is out of the package", () => {
   it("neither vite.config.ts nor vitest.config.ts loads @vitejs/plugin-vue", () => {
     // MUT:no-vue-gate — re-adding the plugin is the first step back.
     // A SPECIFIER check, not a quote-suffixed substring: `'@vitejs/plugin-vue'`
     // (single-quoted), a bare `import x from "@vitejs/plugin-vue"` and any
     // require form all match; `-jsx` is a different specifier and does not.
-    const SFC_PLUGIN = /["']@vitejs\/plugin-vue["']/;
+    // Backtick and SUBPATH forms too: `"@vitejs/plugin-vue/dist/index.mjs"`
+    // is the same plugin, and a template literal is a specifier like any
+    // other (round-2 escape hatches, both probed green before this).
+    const SFC_PLUGIN = /["'`]@vitejs\/plugin-vue(\/|["'`])/;
     for (const file of ["vite.config.ts", "vitest.config.ts"]) {
       const config = readFileSync(path.join(ROOT, file), "utf8");
       expect(config, `${file} must not load the SFC plugin`).not.toMatch(SFC_PLUGIN);
