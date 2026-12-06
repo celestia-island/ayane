@@ -1,6 +1,5 @@
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import vueSfc from "@vitejs/plugin-vue";
 import vueJsx from "@vitejs/plugin-vue-jsx";
 import { defineConfig } from "vite";
 
@@ -52,8 +51,13 @@ function buildVersion(): string {
 
 // Build-only config (family convention: no dev server, no HMR, no proxy —
 // rebuilds are driven externally and the dist is embedded into the binary).
+//
+// Plugins: the JSX transform only. The SFC lane (@vitejs/plugin-vue) was
+// retired with the last `.vue` view — every view is a render-function
+// component now, so the SFC compiler has nothing to compile. The no-vue
+// gate (src/noVueFiles.contract.test.ts) fails if either half comes back.
 export default defineConfig({
-  plugins: [vueSfc(), vueJsx()],
+  plugins: [vueJsx()],
   define: {
     __AYANE_VERSION__: JSON.stringify(buildVersion()),
   },

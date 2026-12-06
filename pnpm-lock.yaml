@@ -33,9 +33,6 @@ importers:
       '@types/three':
         specifier: ^0.185
         version: 0.185.4
-      '@vitejs/plugin-vue':
-        specifier: ^6
-        version: 6.0.11(vite@8.3.8(@types/node@24.19.2)(sass@1.108.2))(vue@3.5.46(typescript@5.9.3))
       '@vitejs/plugin-vue-jsx':
         specifier: ^5
         version: 5.1.6(vite@8.3.8(@types/node@24.19.2)(sass@1.108.2))(vue@3.5.46(typescript@5.9.3))
@@ -539,13 +536,6 @@ packages:
     peerDependencies:
       vite: ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
       vue: ^3.0.0
-
-  '@vitejs/plugin-vue@6.0.11':
-    resolution: {integrity: sha512-m48lskIUJGlB6qUiYhDMI8nd2ngeidz2U4nKTjqI13cFMu5rH8JeEILPkDtK9Fk/TjBA2pkj8AlbenqDaKu+ww==}
-    engines: {node: ^20.19.0 || >=22.12.0}
-    peerDependencies:
-      vite: ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
-      vue: ^3.2.25 || ^3.6.0-rc.15
 
   '@vitest/mocker@5.1.2':
     resolution: {integrity: sha512-UGc97wUIy0Ji2+9GxzHEJiOhiwkaukgE7VYcUNnjpX3sWnwQ8XogmNXX4WyOukxYgKb8Nh2XFa7KId0ZjpmVhQ==}
@@ -1705,12 +1695,6 @@ snapshots:
       vue: 3.5.46(typescript@5.9.3)
     transitivePeerDependencies:
       - supports-color
-
-  '@vitejs/plugin-vue@6.0.11(vite@8.3.8(@types/node@24.19.2)(sass@1.108.2))(vue@3.5.46(typescript@5.9.3))':
-    dependencies:
-      '@rolldown/pluginutils': 1.1.1
-      vite: 8.3.8(@types/node@24.19.2)(sass@1.108.2)
-      vue: 3.5.46(typescript@5.9.3)
 
   '@vitest/mocker@5.1.2(vite@8.3.8(@types/node@24.19.2)(sass@1.108.2))':
     dependencies:

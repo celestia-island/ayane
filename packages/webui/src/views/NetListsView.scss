@@ -1,0 +1,53 @@
+/* Net lists page styles — carried from the scoped style block of the
+   NetListsView vue SFC onto this tsx render-function component (a
+   component with a render function has no style block, so these rules
+   ride this sibling sheet through a plain global import in the
+   NetListsView tsx file).
+
+   ── Selector disposition ──────────────────────────────────────────────
+
+   The vue scoped compiler used to give every rule a per-component data
+   attribute, which kept the rules below private to this component. This
+   sheet is global, so the sharing is explicit:
+
+   - .ay-card-loading is a SHARED lane: AccountView.scss declares it
+     globally (the account page's dialogs teleport out of its wrapper)
+     and NetMcpView's sheet carries its own copy. It is the same name
+     this page's two loading lanes ride, so the values here are
+     BYTE-IDENTICAL to AccountView.scss's — the sheet is only, ever,
+     one definition of the lane. Declaring it here too is deliberate:
+     a direct visit to /net-lists never loads the account page's chunk,
+     so a definition that only lives there would strand this page's
+     lanes. (Owner of record: AccountView.scss — its style contract
+     pins the rule at its own brace.)
+   - .ay-dialog-form and .ay-dialog-note live INSIDE the add-rule
+     HkAdaptiveDialog, which teleports to the document body — OUTSIDE
+     this page's .ay-page wrapper — so they are declared GLOBALLY (no
+     wrapper prefix). .ay-dialog-form is shared vocabulary (AccountView,
+     UsersView and NetAuditView write it too); its values are
+     byte-identical to the owning sheets', so the double application is
+     invisible wherever an owner's rule also applies. .ay-dialog-note is
+     this page's own.
+
+   There is no other rule: every class this render writes is either
+   declared above or owned by app.css (.ay-page, .ay-section, .muted),
+   which is why no selector is namespaced under the page wrapper. */
+
+/* An in-card loading lane (the skeletons): the card is unpadded by
+   contract, so the lane carries the rows' own inset — full-bleed bars
+   would be cut through by the card's rounded corners. */
+.ay-card-loading {
+  padding: var(--space-12, 0.75rem) var(--space-16, 1rem);
+}
+
+/* The secondary window's field stack: one column, the note under the
+   input, mirroring the family's dialog forms. */
+.ay-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12, 0.75rem);
+}
+.ay-dialog-note {
+  margin: 0;
+  font-size: var(--text-xs, 0.75rem);
+}

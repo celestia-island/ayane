@@ -23,7 +23,6 @@ function installedPackageDir(name: string, from: string): string {
   }
 }
 import vueJsx from "@vitejs/plugin-vue-jsx";
-import vue from "@vitejs/plugin-vue";
 
 /**
  * The webui's test lane (F18): the package had NO runner, so the pure
@@ -32,12 +31,17 @@ import vue from "@vitejs/plugin-vue";
  * still green (measured in review round R5 of #64).
  *
  * The lane is deliberately small and dependency-light: happy-dom for the
- * DOM, the same vue/vue-jsx plugins the build uses (so a .tsx view can be
- * mounted when a test needs it), and no coverage threshold — a runner that
- * is cheap to run is a runner that actually runs on every change.
+ * DOM, the same JSX plugin the build uses (so a .tsx view can be mounted
+ * when a test needs it), and no coverage threshold — a runner that is
+ * cheap to run is a runner that actually runs on every change.
+ *
+ * The SFC plugin is gone with the last `.vue` view: no source in this
+ * package is a single-file component, so the lane has nothing to compile
+ * with it. The build config and the no-vue gate
+ * (src/noVueFiles.contract.test.ts) pin the same retirement.
  */
 export default defineConfig({
-  plugins: [vue(), vueJsx()],
+  plugins: [vueJsx()],
   resolve: {
     // The lane resolves `@celestia-island/hikari` to the REAL PATH of the
     // installed package (2026-12-04 review, R3/R4).

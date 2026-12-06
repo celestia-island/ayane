@@ -19,7 +19,6 @@
   "devDependencies": {
     "@types/node": "^24",
     "@types/three": "^0.185",
-    "@vitejs/plugin-vue": "^6",
     "@vitejs/plugin-vue-jsx": "^5",
     "happy-dom": "^20",
     "sass": "^1",

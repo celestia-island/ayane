@@ -1,0 +1,95 @@
+/* Composer styles — carried from the scoped style block of the
+   ComposeView vue SFC onto this tsx render-function component (a
+   component with a render function has no style block, so these rules
+   ride this sibling sheet through a plain global import in the
+   ComposeView tsx file).
+
+   ── Selector disposition ──────────────────────────────────────────────
+
+   The `compose*` vocabulary is this page's OWN: grep finds no other sheet
+   (or app.css) declaring it, and the `.compose` root is written only here.
+   So the sheet is a plain global import, unchanged, rather than
+   namespaced under a wrapper — `.compose` IS the namespace, and every rule
+   below hangs off it (an unprefixed `.compose-*` class never matches
+   anything outside a composer subtree).
+
+   ── The one disposition that is NOT cosmetic: `:deep()` ───────────────
+
+   The scoped compiler armed `.compose :deep(.hk-card)` with the composer's
+   data attribute and then let the descendant selector match ANY `.hk-card`
+   under it; the deep page-owning layout below depends on that, and both of
+   its targets are INSIDE this component's own subtree (HkSectionCard's card
+   and HkMarkdownEditor's editor element are host-rendered children of the
+   composer, not teleported furniture). Written out, the same match is the
+   plain descendant selector `.compose .hk-card` — dropping the `:deep()`
+   wrapper changes nothing and the scoped compiler is gone with the SFC.
+
+   The full-flex chain is why every link carries `min-height: 0`; see the
+   comment on the rule itself. */
+
+.compose {
+  width: 100%;
+  /* Stage host gives a definite height; the composer fills it and owns
+     its own internal scroll — nothing in it may push the page. */
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+/* The composer owns the page: a shipped sheet fills the viewport rather
+   than floating as a centred card with dead space under it — and EVERY
+   column-flex link in the chain carries `min-height: 0`. A flex item's
+   automatic minimum is its content height, and the one content that
+   grows without bound is the editor's rendered preview: left automatic
+   anywhere from the section down, that height propagates up the whole
+   chain, the editor grows past the stage, and the card (an
+   `overflow: hidden` box) scrolls silently to the caret with no bar and
+   no way back. With the chain closed, the editor gets exactly the space
+   left over and both its panes scroll inside themselves. The floor below
+   is the editor's own body floor plus its toolbar; a stage too short for
+   fields + floor + actions would push the actions row under the card's
+   clip, so short viewports get a smaller floor instead. */
+.compose .hk-section-card,
+.compose .hk-card { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.compose .hk-card-body { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.compose-fields { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }
+.compose-editor { display: flex; flex-direction: column; gap: 4px; flex: 1; min-height: 0; }
+.compose-editor .hk-md-editor { flex: 1; min-height: 16rem; }
+/* Short stages (landscape phones, squashed windows): a smaller editor
+   floor keeps Send and its row inside the card instead of clipped. */
+@media (max-height: 700px) {
+  .compose-editor .hk-md-editor { min-height: 7rem; }
+}
+.compose-editor-label { font-size: 0.8125rem; opacity: 0.85; }
+.compose-variant-hint { margin: -4px 0 0; font-size: 0.8125rem; }
+.compose-attachments { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+.compose-actions { display: flex; gap: 10px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+.compose-attach input { display: none; }
+/* The label's visible half: hikari's ghost md button, written out because
+   the `.vue` SFC drew it with an HkButton it could not actually configure
+   (`tag="span"` / `tabIndex` are not props) — the values are copied from
+   HkButton.scss (.hk-btn + .hk-btn-md + .hk-btn-ghost) so the row's
+   rhythm is unchanged, and the `:hover` pair keeps the ghost's own
+   feedback now that the element is no longer the component's. */
+.compose-attach-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-6);
+  font-family: inherit;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md, 8px);
+  padding: var(--space-8) var(--space-16);
+  font-size: var(--text-base);
+  min-height: 2.5rem;
+  background: transparent;
+  color: rgb(var(--color-text));
+}
+.compose-attach:hover .compose-attach-face { background: var(--c-primary-light); }
+.compose-tpl-form { display: flex; flex-direction: column; gap: 12px; }
+.compose-tpl-actions { display: flex; justify-content: flex-end; }

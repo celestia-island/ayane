@@ -51,9 +51,9 @@ import {
 } from "../utils/passkey";
 import { blankComments } from "../lib/commentBlank";
 import viewSource from "./AccountView.tsx?raw";
-import netListsViewSource from "./NetListsView.vue?raw";
-import netMcpViewSource from "./NetMcpView.vue?raw";
-import usersViewSource from "./UsersView.vue?raw";
+import netListsViewSource from "./NetListsView.tsx?raw";
+import netMcpViewSource from "./NetMcpView.tsx?raw";
+import usersViewSource from "./UsersView.tsx?raw";
 import passkeyUtilSource from "../utils/passkey.ts?raw";
 
 /** Comments blanked (length-preserving): an anchor or arm token left
@@ -498,13 +498,19 @@ describe("the roster's states", () => {
     expect(source).not.toContain("#footerActions");
     expect(source.match(/footer: \(\) => \(/g)?.length).toBe(5);
     // The same dead slot lived in three other views (11 sites repo-wide);
-    // all are converted, so the family-wide sweep is pinned too.
+    // all are converted, so the family-wide sweep is pinned too. The
+    // three sources are READ COMMENTS-BLANKED now (the `.vue` → `.tsx`
+    // slice): every one of them documents the dead spelling in its own
+    // header, and a token that survives only in a comment is not a slot.
+    // The dead spelling has no JSX form at all, so the negative pin reads
+    // the SFC token on the blanked text — an editor cannot reintroduce it
+    // by writing a comment.
     // MUT:footer-slot-sweep — reintroducing `#footerActions` anywhere
     // reddens this.
     const otherViews = [
-      netListsViewSource,
-      netMcpViewSource,
-      usersViewSource,
+      blankComments("NetListsView.tsx", netListsViewSource),
+      blankComments("NetMcpView.tsx", netMcpViewSource),
+      blankComments("UsersView.tsx", usersViewSource),
     ].join("\n");
     expect(otherViews).not.toContain("#footerActions");
   });
