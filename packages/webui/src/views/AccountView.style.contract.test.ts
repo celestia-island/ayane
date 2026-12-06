@@ -103,18 +103,25 @@ describe("every live class resolves against a declared rule", () => {
     // owns (app.css and the surviving scoped sheets are excluded).
     const own = declaredClasses().filter((name) => !(name in OWNED_ELSEWHERE));
     expect(own.length).toBeGreaterThan(0);
+    // The teleport lanes are declared GLOBALLY (no wrapper): the account
+    // page's dialogs teleport to the document body — outside the page
+    // wrapper — and the old owners are lazy chunks a direct visit to this
+    // route never loads. Every other own class is namespaced.
+    const TELEPORT_LANES = ["ay-card-loading", "ay-dialog-form"];
     for (const name of own) {
-      // AT ITS BRACE: a prefix substring test survives a one-sided rename
-      // (`.ay-account-band-renamed {` still contains the class token).
-      expect(SHEET, `${name} is not namespaced at its own brace`).toContain(
-        `.ay-page .${name} {`,
-      );
+      if (TELEPORT_LANES.includes(name)) {
+        // AT ITS BRACE either way: a prefix substring test survives a
+        // one-sided rename (`.ay-account-band-renamed {` still contains
+        // the class token).
+        expect(SHEET, `${name} is not declared at its own brace`).toContain(
+          `.${name} {`,
+        );
+      } else {
+        expect(SHEET, `${name} is not namespaced at its own brace`).toContain(
+          `.ay-page .${name} {`,
+        );
+      }
     }
-    // The teleport lanes at their braces too — the round-1 S1: a direct
-    // visit to this route loads no other view's sheet, so these two MUST
-    // be declared here.
-    expect(SHEET).toContain(".ay-card-loading {");
-    expect(SHEET).toContain(".ay-dialog-form {");
   });
 
   it("the sheet keeps no scoped-only or :deep() syntax", () => {
