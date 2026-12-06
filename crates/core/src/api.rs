@@ -361,8 +361,7 @@ pub async fn put_state_impl(app: &AppState, body: PutState) -> Result<PutStateAc
         // an orphan member (which `validate` would refuse wholesale —
         // and with it the legitimate account removal too).
         groups: {
-            let live: std::collections::HashSet<Uuid> =
-                ids_by_address.values().copied().collect();
+            let live: std::collections::HashSet<Uuid> = ids_by_address.values().copied().collect();
             prune_group_memberships(keep.groups, &live)
         },
     };
@@ -627,7 +626,10 @@ mod tests {
         let live: std::collections::HashSet<Uuid> = [kept].into_iter().collect();
         let out = prune_group_memberships(groups, &live);
         assert_eq!(out[0].members, vec![kept], "the live member stays");
-        assert!(out[1].members.is_empty(), "the removed member leaves every roster");
+        assert!(
+            out[1].members.is_empty(),
+            "the removed member leaves every roster"
+        );
         let state = ayane_proto::DesiredState {
             domains: vec![ayane_proto::MailDomain {
                 name: "example.test".to_owned(),

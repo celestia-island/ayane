@@ -380,8 +380,7 @@ impl SessionStore {
         // the admin session, so the webmail never asks for a second
         // credential.
         // The ROLE is the source of truth; the mirror is never consulted.
-        let admin =
-            account.is_some_and(|account| account.role == ayane_proto::AccountRole::Admin);
+        let admin = account.is_some_and(|account| account.role == ayane_proto::AccountRole::Admin);
         self.mint(
             address,
             display_name,
@@ -635,19 +634,21 @@ impl SessionStore {
         if session.needs_mailbox_password {
             return Authority::User;
         }
-        // The no-password marker of a token-override session — and ONLY
-        // that one. A claimed (provider) session on a passwordless mailbox
-        // mints unlocked with no password either; if it took this
-        // shortcut, a demoted admin would keep `admin: true` forever (the
-        // live table below would never be consulted). Its authority comes
-        // from the live check, exactly as a passkey session's does.
-        if session.admin
-            && session.password.is_none()
-            && !matches!(
-                session.origin,
-                SessionOrigin::Passkey | SessionOrigin::Provider
-            )
-        {
+        // The token-override session, by ORIGIN — the break-glass mint
+        // (`admin_login`) is the only one that carries
+        // [`SessionOrigin::AdminToken`], and it must answer Admin even
+        // when `store.load()` fails (there is no `admin@localhost`
+        // account for the live table to find). The mint-time `admin`
+        // bool is deliberately NOT consulted for any other origin: a
+        // claimed (provider) session on a passwordless mailbox mints
+        // unlocked with no password either, and a PRE-#52 persisted
+        // record carries NO origin field at all (serde default =
+        // Password) — if such a record could reach this shortcut, a
+        // mint-time `admin: true` would outrank the live table for one
+        // persistence TTL (review round 1's S3). Every other origin
+        // answers from the live check, exactly as a passkey session's
+        // does.
+        if session.origin == SessionOrigin::AdminToken {
             return Authority::Admin;
         }
         store

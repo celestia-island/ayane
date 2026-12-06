@@ -1916,14 +1916,9 @@ async fn mail_from_addresses(
     // mailbox the admin can no longer operate would be display-only
     // staleness, but it is exactly the shape this confirmation exists to
     // eliminate.
-    let live_admin = stored
-        .desired
-        .accounts
-        .iter()
-        .any(|account| {
-            account.address == session.address
-                && account.role == ayane_proto::AccountRole::Admin
-        });
+    let live_admin = stored.desired.accounts.iter().any(|account| {
+        account.address == session.address && account.role == ayane_proto::AccountRole::Admin
+    });
     if session.admin && live_admin {
         for account in &stored.desired.accounts {
             if account.address != session.address {
@@ -2010,14 +2005,9 @@ fn admin_operates_mailbox(
     // 12h TTL (the doctrine this module shares with `require_admin`).
     // Locked and token-override shapes are refused by `mail_route` before
     // a resolver is reached, so neither shortcut applies here.
-    let live_admin = stored
-        .desired
-        .accounts
-        .iter()
-        .any(|account| {
-            account.address == session.address
-                && account.role == ayane_proto::AccountRole::Admin
-        });
+    let live_admin = stored.desired.accounts.iter().any(|account| {
+        account.address == session.address && account.role == ayane_proto::AccountRole::Admin
+    });
     let hosted_target = stored
         .desired
         .accounts
@@ -2331,11 +2321,15 @@ fn parse_role(params: &Value) -> Option<ayane_proto::AccountRole> {
 /// re-keys memberships.
 fn groups_put(app: &AppState, params: &Value) -> Result<Value, AppError> {
     let name = required(params, "name")?.trim().to_owned();
-    let grant = match params.get("grant") {
-        None | Some(Value::Null) => ayane_proto::GroupGrant::User,
+    // An ABSENT grant means "keep what the group has" on the update path
+    // (a pure rename must not silently revoke the whole roster's grant —
+    // the slice family's missing-field-keeps convention) and "the
+    // default" on the create path.
+    let grant_param = match params.get("grant") {
+        None | Some(Value::Null) => None,
         Some(Value::String(s)) => match s.as_str() {
-            "user" => ayane_proto::GroupGrant::User,
-            "auditor" => ayane_proto::GroupGrant::Auditor,
+            "user" => Some(ayane_proto::GroupGrant::User),
+            "auditor" => Some(ayane_proto::GroupGrant::Auditor),
             other => {
                 return Err(AppError::new(
                     "Admin.MalformedParams",
@@ -2360,27 +2354,34 @@ fn groups_put(app: &AppState, params: &Value) -> Result<Value, AppError> {
     // MUT:locked-admin-write — same lock discipline as every narrow write.
     update_state(app, &mut |stored| {
         let groups = &mut stored.desired.groups;
-        match id {
+        let effective_grant = match id {
             Some(id) => {
                 let group = groups
                     .iter_mut()
                     .find(|group| group.id == id)
                     .ok_or_else(|| AppError::new("Admin.MalformedState", "no such group"))?;
                 group.name = name.clone();
-                group.grant = grant;
+                if let Some(grant) = grant_param {
+                    group.grant = grant;
+                }
+                group.grant
             }
-            None => groups.push(ayane_proto::RbacGroup {
-                id: uuid::Uuid::new_v4(),
-                name: name.clone(),
-                grant,
-                members: Vec::new(),
-            }),
-        }
+            None => {
+                let grant = grant_param.unwrap_or(ayane_proto::GroupGrant::User);
+                groups.push(ayane_proto::RbacGroup {
+                    id: uuid::Uuid::new_v4(),
+                    name: name.clone(),
+                    grant,
+                    members: Vec::new(),
+                });
+                grant
+            }
+        };
         stored
             .desired
             .validate()
             .map_err(|e| AppError::new("Admin.StateRejected", e.to_string()))?;
-        Ok(json!({ "saved": true, "name": name, "grant": grant }))
+        Ok(json!({ "saved": true, "name": name, "grant": effective_grant }))
     })
 }
 
