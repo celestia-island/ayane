@@ -95,7 +95,7 @@ describe("both screens render the remedy", () => {
     // the toast on the account page and the failed screen cannot drift into
     // two different remedies.
     const views = await Promise.all([
-      import("../views/LoginView.vue?raw"),
+      import("../views/LoginView.tsx?raw"),
       import("../views/AccountView.vue?raw"),
     ]);
     for (const mod of views) {

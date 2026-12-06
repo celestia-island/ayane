@@ -15,20 +15,28 @@
  *     own; it is now hikari's `HkAuthScreen` (whose stage centres
  *     structurally). A `100vh` centre coming back is the other regression.
  *
- * The views are read the way their compilers read them: comments are
- * blanked with the TypeScript parser first, so a comment that merely
- * SPELLS a call is not mistaken for one.
+ * The views are read the way their compilers read them: a `.vue` file goes
+ * through Vue's SFC parser (the account page, until its own conversion);
+ * a `.tsx` file IS a TypeScript source file, and its comments are blanked
+ * with the TypeScript parser first, so a comment that merely SPELLS a call
+ * is not mistaken for one.
  */
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
 import { parse } from "vue/compiler-sfc";
 
-import loginSource from "../views/LoginView.vue?raw";
+import loginSource from "../views/LoginView.tsx?raw";
 import accountSource from "../views/AccountView.vue?raw";
 
 /** Blank COMMENTS only (string literals stay: a call's argument is one). */
-function stripComments(text: string): string {
-  const sf = ts.createSourceFile("sfc.ts", text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+function stripComments(name: string, text: string): string {
+  const sf = ts.createSourceFile(
+    name,
+    text,
+    ts.ScriptTarget.Latest,
+    false,
+    name.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
   const ranges: Array<[number, number]> = [];
   const walk = (node: ts.Node): void => {
     const isComment =
@@ -56,16 +64,24 @@ interface Surface {
 }
 
 function surface(name: string, source: string): Surface {
+  if (name.endsWith(".tsx")) {
+    // A render-function component is ONE TS file: the "script" is the
+    // comment-blanked whole, and the "template" is the JSX from the shell
+    // tag onward (the same block the SFC parser would have handed over).
+    const script = stripComments(name, source);
+    const shellAt = source.indexOf("<HkAuthScreen>");
+    return { name, script, template: shellAt >= 0 ? source.slice(shellAt) : "", style: "" };
+  }
   const sfc = parse(source, { filename: name });
   return {
     name,
-    script: sfc.descriptor.scriptSetup ? stripComments(sfc.descriptor.scriptSetup.content) : "",
+    script: sfc.descriptor.scriptSetup ? stripComments(name, sfc.descriptor.scriptSetup.content) : "",
     template: sfc.descriptor.template?.content ?? "",
     style: sfc.descriptor.styles.map((s) => s.content).join("\n"),
   };
 }
 
-const LOGIN = surface("LoginView.vue", loginSource);
+const LOGIN = surface("LoginView.tsx", loginSource);
 const ACCOUNT = surface("AccountView.vue", accountSource);
 
 describe("no local provider-error dictionary", () => {
@@ -112,7 +128,7 @@ describe("the sign-in page renders in hikari's shell", () => {
     const close = LOGIN.template.indexOf("</HkAuthScreen>");
     expect(open).toBeGreaterThanOrEqual(0);
     expect(close).toBeGreaterThan(open);
-    for (const anchor of ["'completing'", "'failed'", "'claim'", "<HkLoginFlow"]) {
+    for (const anchor of ['"completing"', '"failed"', '"claim"', "<HkLoginFlow"]) {
       const at = LOGIN.template.indexOf(anchor);
       expect(at, anchor).toBeGreaterThan(open);
       expect(at, anchor).toBeLessThan(close);
@@ -120,8 +136,8 @@ describe("the sign-in page renders in hikari's shell", () => {
   });
 
   it("carries no hand-rolled centring box of its own", () => {
-    // The retired geometry: `min-height: 100vh` + flex centre on a page
-    // div. `100dvh` is hikari's business now.
+    // The retired geometry: a full-viewport flex centre on a page div.
+    // The centring is hikari's business now (HkAuthScreen's stage).
     // MUT:auth-page-hand-rolled-geometry
     expect(LOGIN.style).not.toContain("100vh");
     expect(LOGIN.style.trim()).toBe("");

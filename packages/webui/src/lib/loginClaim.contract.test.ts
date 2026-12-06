@@ -7,26 +7,26 @@
  * lands in, and the submit is the ONE call that turns the claim into a
  * link) and the copy (a screen nobody can read is not a screen).
  *
- * The view is read as its compilers read it: a comment or a string that
- * merely spells the call is not a call, so the script block is stripped
- * with the TypeScript parser before counting.
+ * The view is read as its compiler reads it: a `.tsx` file IS a TypeScript
+ * source file, so comments are stripped with the TypeScript parser before
+ * counting — a comment or a string that merely spells the call is not a
+ * call, while the call's own string argument stays.
  */
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
-import { parse } from "vue/compiler-sfc";
 
-import viewSource from "../views/LoginView.vue?raw";
+import viewSource from "../views/LoginView.tsx?raw";
 import { t } from "../lib/i18n";
 
 /** Blank COMMENTS only. The call's argument is a string literal, so it is
  *  kept: what must not count is a comment spelling the call. */
-function stripComments(text: string): string {
+const sfc = (() => {
   const sf = ts.createSourceFile(
-    "LoginView.ts",
-    text,
+    "LoginView.tsx",
+    viewSource,
     ts.ScriptTarget.Latest,
     false,
-    ts.ScriptKind.TS,
+    ts.ScriptKind.TSX,
   );
   const ranges: Array<[number, number]> = [];
   const walk = (node: ts.Node): void => {
@@ -44,21 +44,15 @@ function stripComments(text: string): string {
   let copied = 0;
   for (const [start, end] of ranges) {
     if (start < copied) continue;
-    out += text.slice(copied, start) + " ".repeat(end - start);
+    out += viewSource.slice(copied, start) + " ".repeat(end - start);
     copied = end;
   }
-  return out + text.slice(copied);
-}
-
-const sfc = parse(viewSource, { filename: "LoginView.vue" });
-const scriptCode = sfc.descriptor.scriptSetup
-  ? stripComments(sfc.descriptor.scriptSetup.content)
-  : "";
-const template = sfc.descriptor.template?.content ?? "";
+  return out + viewSource.slice(copied);
+})();
 
 /** Occurrences of `needle` in the code (never in a comment or a string). */
 function callsTo(needle: string): number {
-  return scriptCode.split(needle).length - 1;
+  return sfc.split(needle).length - 1;
 }
 
 describe("the first-sign-in registration form", () => {
@@ -68,13 +62,13 @@ describe("the first-sign-in registration form", () => {
   });
 
   it("is the screen the callback's claim lands on", () => {
-    // The route reads `?claim=` and enters the claim phase; the template
+    // The route reads `?claim=` and enters the claim phase; the render
     // gates the card on it.
-    expect(scriptCode).toContain('route.query.claim');
-    expect(scriptCode).toContain(`phase.value = "claim"`);
-    expect(template).toContain(`phase === 'claim'`);
+    expect(sfc).toContain('route.query.claim');
+    expect(sfc).toContain(`phase.value = "claim"`);
+    expect(sfc).toContain(`phase.value === "claim" ?`);
     // MUT:claim-form-unreachable — a phase nothing renders is a dead end.
-    expect(template).toContain("submitClaim");
+    expect(sfc).toContain("void submitClaim();");
   });
 
   it("edits the mailbox NAME through HkInput's suffix, never the domain", () => {
@@ -82,12 +76,12 @@ describe("the first-sign-in registration form", () => {
     // input's SUFFIX slot (the domain is the server's, matched), and the
     // submit sends only the local part — the server re-derives the domain
     // from the claim.
-    expect(template).toContain("<HkInput");
-    expect(template).toContain('v-model="claimLocal"');
-    expect(template).toContain("#suffix");
-    expect(template).toContain("{{ claimDomain }}");
-    expect(scriptCode).toContain("local_part: claimLocal.value.trim()");
-    expect(scriptCode.includes("domain:")).toBe(false);
+    expect(sfc).toContain("<HkInput");
+    expect(sfc).toContain("modelValue={claimLocal.value}");
+    expect(sfc).toContain("suffix: () =>");
+    expect(sfc).toContain("{claimDomain.value}");
+    expect(sfc).toContain("local_part: claimLocal.value.trim()");
+    expect(sfc.includes("domain:")).toBe(false);
   });
 
   it("gates the credentials card on the server's password flag", () => {
@@ -95,16 +89,16 @@ describe("the first-sign-in registration form", () => {
     // submit to a server that refuses password logins. The gate reads the
     // discovery's own word, and it is MUT-pinned (carrying the card
     // unconditionally is the regression).
-    expect(scriptCode).toContain("loginPolicy.value.password === true");
-    expect(scriptCode).toContain("mailboxAllowed ? [mailbox] : []");
+    expect(sfc).toContain("loginPolicy.value.password === true");
+    expect(sfc).toContain("mailboxAllowed ? [mailbox] : []");
   });
 
   it("reads the claim query before stripping it", () => {
     // R1 F2: the URL strip used to run BEFORE the reads, so the form
     // always rendered an empty mailbox. The read index must precede the
     // replace index in the mounted hook.
-    const readAt = scriptCode.indexOf("String(route.query.address");
-    const stripAt = scriptCode.indexOf("router.replace({ path: \"/login\"");
+    const readAt = sfc.indexOf("String(route.query.address");
+    const stripAt = sfc.indexOf('router.replace({ path: "/login"');
     expect(readAt).toBeGreaterThan(0);
     expect(stripAt).toBeGreaterThan(0);
     // MUT:claim-read-after-strip — swapping the order reddens this.

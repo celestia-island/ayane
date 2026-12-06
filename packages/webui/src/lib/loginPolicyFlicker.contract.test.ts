@@ -14,13 +14,19 @@
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
 
-import viewSource from "../views/LoginView.vue?raw";
+import viewSource from "../views/LoginView.tsx?raw";
 
-/** The setup block with comments blanked (the house idiom). */
+/** The whole component source with comments blanked (the house idiom —
+ *  a `.tsx` file IS a TS source file, so the parser reads it whole; no
+ *  SFC block extraction). */
 const sfc = (() => {
-  const parsed = /<script setup[^>]*>([\s\S]*?)<\/script>/.exec(viewSource);
-  const text = parsed?.[1] ?? "";
-  const sf = ts.createSourceFile("LoginView.ts", text, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+  const sf = ts.createSourceFile(
+    "LoginView.tsx",
+    viewSource,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TSX,
+  );
   const ranges: Array<[number, number]> = [];
   const walk = (node: ts.Node): void => {
     if (node.kind >= ts.SyntaxKind.FirstTriviaToken && node.kind <= ts.SyntaxKind.LastTriviaToken) {
@@ -34,10 +40,10 @@ const sfc = (() => {
   let copied = 0;
   for (const [start, end] of ranges) {
     if (start < copied) continue;
-    out += text.slice(copied, start) + " ".repeat(end - start);
+    out += viewSource.slice(copied, start) + " ".repeat(end - start);
     copied = end;
   }
-  return out + text.slice(copied);
+  return out + viewSource.slice(copied);
 })();
 
 describe("the channel strip keeps the visitor's choice", () => {
@@ -68,8 +74,8 @@ describe("the channel strip keeps the visitor's choice", () => {
     // `onChannelPick`, or restoring a bare `v-model="channel"`, reddens
     // this test (both mutations measured 2026-12-06, one failed each).
     expect(viewSource).not.toMatch(/v-model="channel"/);
-    expect(viewSource).toContain(':model-value="channel"');
-    expect(viewSource).toContain('@update:model-value="onChannelPick"');
+    expect(viewSource).toContain("modelValue={channel.value}");
+    expect(viewSource).toContain("onUpdate:modelValue={onChannelPick}");
     // The handler marks the choice BEFORE assigning it, so a flight
     // settling in the same window reads the marker.
     const pickAt = sfc.indexOf("function onChannelPick");

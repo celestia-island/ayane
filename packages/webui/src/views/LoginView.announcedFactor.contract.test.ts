@@ -9,10 +9,12 @@
 import { describe, expect, it } from "vitest";
 
 import { t, TABLES } from "../lib/i18n";
-import viewSource from "./LoginView.vue?raw";
+import viewSource from "./LoginView.tsx?raw";
 
-/** HTML comments stripped: the assertions read the rendered shape. */
-const source = viewSource.replace(/<!--[\s\S]*?-->/g, "");
+/** The source read whole (a `.tsx` file carries no HTML comments;
+ *  the assertions read code, and the TS-parser tests blank comments
+ *  where a comment could counterfeit a call). */
+const source = viewSource;
 /** Whitespace-collapsed: the arms wrap the same admission condition
  *  differently, and appended clauses must break a whole-condition pin
  *  rather than ride along as extra substrings (R12 findings). */
@@ -69,7 +71,9 @@ describe("the verify card announces the server's factor set", () => {
     expect(finallyAt).toBeGreaterThan(0);
     // Bound the finally by its OWN closing brace — a delete moved out of
     // the block (R16-A M-A) falls outside the slice and reddens. MUT:pendingGens-release-in-arm
-    const finallyClose = body.indexOf("\n    }", finallyAt);
+    // The anchor depth is the `.tsx` arm's own (the component body nests
+    // inside setup(), two levels deeper than the old SFC script block).
+    const finallyClose = body.indexOf("\n        }", finallyAt);
     expect(finallyClose).toBeGreaterThan(finallyAt);
     const finallyBody = body.slice(finallyAt, finallyClose);
     expect(finallyBody).toContain("pendingGens.delete(generation);");
@@ -201,7 +205,7 @@ describe("the verify card announces the server's factor set", () => {
     // MUT:picker-when-multiple — hardcoding the picker off again reddens
     // this (a TOTP+passkey account was staged passkey-first with no way to
     // reach the six digits).
-    expect(source).toContain(':verify-show-factor-picker="verifyFactors.length > 1"');
+    expect(source).toContain('verifyShowFactorPicker={verifyFactors.value.length > 1}');
     // MUT:no-doomed-box — the login arm's `["totp"]` fallback drew a box
     // whose every code the server refuses for a passkey-only account on a
     // platform without WebAuthn; the honest exit replaced it.
