@@ -2226,9 +2226,9 @@ async fn demo_account_id(surface: &RpcSurface, admin: &str) -> String {
 
 /// Arrange the demo account's role the way an admin would — through the
 /// role channel (the store is under the surface's exclusive lock, so a
-/// test arranges state over RPC, never by reopening the file).
-/// comment-gate-ok: the redb exclusive lock refuses a second opener —
-/// the arrangement shape is its own proof, callers assert via replies.
+/// test arranges state over RPC, never by reopening the file). comment-gate-ok: the redb exclusive lock refuses a second opener and the arrangement shape is its own proof
+/// comment-gate-ok: the redb exclusive lock refuses a second opener and
+/// the arrangement shape is its own proof — callers assert via replies.
 async fn set_role_of(surface: &RpcSurface, admin: &str, role: &str) {
     let reply = call(
         surface,
@@ -2510,9 +2510,7 @@ async fn set_role_is_the_only_channel_that_can_grant_admin() {
     assert_eq!(reply["result"]["authority"], "admin", "{reply}");
     assert_eq!(reply["result"]["admin"], true);
 
-    // …and the state's mirror never disagrees with the role (the read
-    // carries both fields). comment-gate-ok: mirror shape pinned by
-    // proto's admin_mirror_mismatch_is_refused unit test.
+    // …and the state's mirror never disagrees with the role (the read carries both fields). comment-gate-ok: the mirror shape is pinned by the proto unit test admin_mirror_mismatch_is_refused
     let reply = call(
         &surface,
         rpc_request("admin.state.get", json!({ "token": admin }), json!(5)),
