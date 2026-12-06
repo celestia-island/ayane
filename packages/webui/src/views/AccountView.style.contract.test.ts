@@ -100,7 +100,11 @@ describe("every live class resolves against a declared rule", () => {
     const own = declaredClasses().filter((name) => !(name in OWNED_ELSEWHERE));
     expect(own.length).toBeGreaterThan(0);
     for (const name of own) {
-      expect(SHEET, `${name} is not namespaced`).toContain(`.ay-page .${name}`);
+      // AT ITS BRACE: a prefix substring test survives a one-sided rename
+      // (`.ay-account-band-renamed {` still contains the class token).
+      expect(SHEET, `${name} is not namespaced at its own brace`).toContain(
+        `.ay-page .${name} {`,
+      );
     }
   });
 
