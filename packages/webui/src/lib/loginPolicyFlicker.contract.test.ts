@@ -49,10 +49,34 @@ describe("the channel strip keeps the visitor's choice", () => {
     expect(watchAt).toBeGreaterThan(0);
     expect(guardAt).toBeGreaterThan(watchAt);
     expect(setAt).toBeGreaterThan(guardAt);
-    // And the choice marker is set on the sso click.
+    // And the choice marker is set on the sso click (searched FROM the
+    // handler: the tab-pick handler below also sets the marker).
     const clickAt = sfc.indexOf("function onSsoClick");
-    const touchAt = sfc.indexOf("channelTouched.value = true;");
+    const touchAt = sfc.indexOf("channelTouched.value = true;", clickAt);
     expect(clickAt).toBeGreaterThan(0);
     expect(touchAt).toBeGreaterThan(clickAt);
+  });
+
+  it("a tab pick routes through the choice marker, not a bare v-model", () => {
+    // 2026-12-06 user report: on a fresh (warm-cache) load the strip
+    // paints before the policy flight settles, and a Celestia TAB click
+    // written straight into `channel` by `v-model` bypassed the marker —
+    // the settling flight snapped the strip back to the mailbox card and
+    // the visitor had to click twice. The strip must bind one-way and
+    // route its update through the marking handler.
+    // MUT:tab-pick-bypasses-marker — dropping the marking line from
+    // `onChannelPick`, or restoring a bare `v-model="channel"`, reddens
+    // this test (both mutations measured 2026-12-06, one failed each).
+    expect(viewSource).not.toMatch(/v-model="channel"/);
+    expect(viewSource).toContain(':model-value="channel"');
+    expect(viewSource).toContain('@update:model-value="onChannelPick"');
+    // The handler marks the choice BEFORE assigning it, so a flight
+    // settling in the same window reads the marker.
+    const pickAt = sfc.indexOf("function onChannelPick");
+    const pickTouchAt = sfc.indexOf("channelTouched.value = true;", pickAt);
+    const pickSetAt = sfc.indexOf("channel.value = key;", pickAt);
+    expect(pickAt).toBeGreaterThan(0);
+    expect(pickTouchAt).toBeGreaterThan(pickAt);
+    expect(pickSetAt).toBeGreaterThan(pickTouchAt);
   });
 });

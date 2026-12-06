@@ -64,13 +64,27 @@ const returnTo = computed(() => {
 const router = useRouter();
 const route = useRoute();
 const channel = ref("credentials");
-/** The visitor's own choice (a tab click or a submit). The policy watch
- *  stops overriding the default once this is set: the policy flight
- *  settling right after a tab click used to SNAP the strip back to the
- *  mailbox card, undoing the choice the user had just made (2026-12-03
- *  user report: clicking Celestia flipped the strip to the mailbox card
- *  before the redirect). */
+/**
+ * The visitor's own choice, marked at BOTH strip entrances: a tab pick
+ * (`onChannelPick`) and an sso start (`onSsoClick`). The policy watch
+ * stops overriding the default once this is set. Both marks matter
+ * because on a warm reload the strip paints instantly from the
+ * sessionStorage cache while the probe is still in flight — a click
+ * lands before the flight settles, and the settling assignment used to
+ * snap the strip back to the mailbox card (2026-12-03 user report: the
+ * sso-button path; 2026-12-06 follow-up: the same snap on the TAB path,
+ * which the first fix missed because `v-model` wrote the pick straight
+ * into the ref, bypassing this marker — the visitor had to click
+ * Celestia twice after every fresh load).
+ */
 const channelTouched = ref(false);
+/** A strip tab was picked: record the choice BEFORE the write, so a
+ *  policy flight settling in the same window sees the marker and keeps
+ *  its default to itself. */
+function onChannelPick(key: string): void {
+  channelTouched.value = true;
+  channel.value = key;
+}
 /** The identifier collected in stage one — the ladder needs it again. */
 const account = ref("");
 /** Stage two is open once stage one has an account: the password is proven
@@ -704,7 +718,8 @@ function onHandoffBack(): void {
     </HkAuthCard>
     <HkLoginFlow
       v-else
-      v-model="channel"
+      :model-value="channel"
+      @update:model-value="onChannelPick"
       :channels="channels"
       :step="verifyOpen ? 'verify' : 'account'"
       :loading="pending"
