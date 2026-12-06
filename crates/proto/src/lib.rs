@@ -504,8 +504,122 @@ impl MailDomain {
     }
 }
 
-/// A regular mailbox.
+/// The three built-in roles an account can hold. The ROLE is the account's
+/// baseline authority; configured groups (see [`RbacGroup`]) can only LIFT a
+/// member up the ladder, never above `Admin` — `Admin` is deliberately not
+/// group-grantable so the break-glass path (the admin token) and the
+/// bootstrap question "who may administer" stay answerable from one field.
+///
+/// Wire values are lowercase snake_case (`"user"` / `"auditor"` / `"admin"`).
+/// States stored before the field existed carry the legacy `admin: bool`
+/// instead, which [`deserialize_account_role`] folds into this ladder
+/// (`true` → [`AccountRole::Admin`], `false` → [`AccountRole::User`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountRole {
+    /// A mailbox with no panel authority (the historical `admin: false`).
+    #[default]
+    User,
+    /// Read-only panel authority: the account may open the management
+    /// surfaces' READ channels (state, audit, traffic, cert, DNS check)
+    /// but every write channel still refuses it. The historical
+    /// `admin: true/false` pair had no middle tier; this one is new.
+    Auditor,
+    /// Full panel authority (the historical `admin: true`).
+    Admin,
+}
+
+/// The grant a configured group holds for its members. Deliberately a
+/// TWO-Step ladder without `Admin` — see [`AccountRole`] for why the top
+/// tier is not group-grantable.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupGrant {
+    /// Membership alone carries no panel authority (an organizational
+    /// label — distribution-like groupings stay expressible).
+    #[default]
+    User,
+    /// Members gain read-only panel authority, the same tier
+    /// [`AccountRole::Auditor`] names.
+    Auditor,
+}
+
+/// One admin-configured user group: an arbitrary named set of accounts
+/// (the user direction 2026-12-06 "基本角色之外，可以有任意配置的新用户组")
+/// whose grant LIFTS each member's effective authority up the ladder
+/// (`Account.role` ⊕ best group grant = the session's authority; the
+/// computation lives in `SessionStore::authority`). Membership rides
+/// INSIDE the group — the state is a snapshot, so there are no partial
+/// membership rows to tear.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RbacGroup {
+    /// Stable identifier the membership editor targets (a rename must not
+    /// re-key memberships).
+    pub id: Uuid,
+    /// The display name. Unique case-insensitively (`validate` refuses
+    /// duplicates) so the roster reads unambiguously.
+    pub name: String,
+    /// The authority this group grants its members.
+    #[serde(default)]
+    pub grant: GroupGrant,
+    /// The member accounts, by account id (an id survives address and
+    /// display-name edits).
+    #[serde(default)]
+    pub members: Vec<Uuid>,
+}
+
+impl RbacGroup {
+    /// The longest name a group may carry. Long enough to be descriptive,
+    /// short enough that the roster column never wraps into noise.
+    pub const NAME_MAX_CHARS: usize = 64;
+}
+
+/// The session's effective authority — what [`AccountRole`] and
+/// [`GroupGrant`] fold into (the wire shape `session.whoami`'s
+/// `authority` field answers with). The ladder is the admin gate's
+/// vocabulary: a read channel needs `Auditor`, a write channel needs
+/// `Admin`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Authority {
+    /// No panel authority.
+    #[default]
+    User,
+    /// Read-only panel authority.
+    Auditor,
+    /// Full panel authority.
+    Admin,
+}
+
+impl From<AccountRole> for Authority {
+    fn from(role: AccountRole) -> Self {
+        match role {
+            AccountRole::User => Self::User,
+            AccountRole::Auditor => Self::Auditor,
+            AccountRole::Admin => Self::Admin,
+        }
+    }
+}
+
+impl From<GroupGrant> for Authority {
+    fn from(grant: GroupGrant) -> Self {
+        match grant {
+            GroupGrant::User => Self::User,
+            GroupGrant::Auditor => Self::Auditor,
+        }
+    }
+}
+
+/// A regular mailbox.
+///
+/// Deserialization is hand-written (the derive cannot see ACROSS fields):
+/// states stored before the role field existed carry the legacy
+/// `admin: bool` under ITS name, and the role must fold that in
+/// (`true` → [`AccountRole::Admin`], `false` → [`AccountRole::User`]) —
+/// no stored administrator is ever re-read as a plain user. Serialization
+/// stays derived and writes BOTH the role and the legacy mirror, so an
+/// older binary reading a newer state keeps its administrators too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Account {
     /// Stable identifier referenced by shared mailboxes.
     pub id: Uuid,
@@ -515,8 +629,16 @@ pub struct Account {
     pub display_name: String,
     /// Mailbox quota in bytes; `0` means unlimited.
     pub quota_bytes: u64,
-    /// Whether this account may administer the service (admin sessions).
-    /// Defaults false for states stored before the field existed.
+    /// The account's role — the baseline of its panel authority. Absent
+    /// on old states (folded from the legacy `admin` bool there); the
+    /// mirror check in [`DesiredState::validate`] refuses a snapshot
+    /// where the two disagree.
+    #[serde(default)]
+    pub role: AccountRole,
+    /// The legacy admin mirror of [`Account::role`] (`role == Admin`).
+    /// Still WRITTEN so an older binary can read a newer state without
+    /// silently demoting its administrators; no current reader consults
+    /// it — the role is the one source of truth.
     #[serde(default)]
     pub admin: bool,
     /// The TOTP second factor this account signs in with, when enrolled.
@@ -533,6 +655,60 @@ pub struct Account {
     /// and the id is the key the state's identity graph hangs from.
     #[serde(default)]
     pub passkey_user_handle: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for Account {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        /// The stored wire shape, with both authority spellings optional.
+        #[derive(serde::Deserialize)]
+        struct Raw {
+            id: Uuid,
+            address: Address,
+            #[serde(default)]
+            display_name: String,
+            #[serde(default)]
+            quota_bytes: u64,
+            #[serde(default)]
+            role: Option<AccountRole>,
+            #[serde(default)]
+            admin: Option<bool>,
+            #[serde(default)]
+            totp: Option<TotpFactor>,
+            #[serde(default)]
+            passkeys: Vec<PasskeyCredential>,
+            #[serde(default)]
+            passkey_user_handle: Option<String>,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        // The role wins when it is present; otherwise the legacy bool
+        // names it; otherwise the account was always a plain user.
+        let role = raw
+            .role
+            .or_else(|| {
+                raw.admin.map(|admin| {
+                    if admin {
+                        AccountRole::Admin
+                    } else {
+                        AccountRole::User
+                    }
+                })
+            })
+            .unwrap_or_default();
+        Ok(Self {
+            id: raw.id,
+            address: raw.address,
+            display_name: raw.display_name,
+            quota_bytes: raw.quota_bytes,
+            role,
+            admin: raw.admin.unwrap_or_else(|| role == AccountRole::Admin),
+            totp: raw.totp,
+            passkeys: raw.passkeys,
+            passkey_user_handle: raw.passkey_user_handle,
+        })
+    }
 }
 
 /// One enrolled WebAuthn credential (a passkey) — the PUBLIC half only:
@@ -627,6 +803,16 @@ pub enum StateError {
     /// A hosted domain name is not a valid DNS name.
     #[error("hosted domain is malformed: {0}")]
     MalformedDomain(String),
+    /// A user group's shape is unusable (empty or oversized name, a
+    /// duplicate name, or a member that names no account).
+    #[error("user group `{0}` is malformed: {1}")]
+    MalformedGroup(String, String),
+    /// An account's legacy `admin` mirror disagrees with its `role`. The
+    /// role is the one source of truth; a snapshot where the two diverge is
+    /// corrupt (never produced by a current writer) and is refused rather
+    /// than silently re-interpreted.
+    #[error("account `{0}` admin mirror disagrees with its role")]
+    AdminRoleMismatch(String),
     /// A domain's DKIM signing selector is not a usable DNS label.
     ///
     /// The selector is half of the name a receiver queries
@@ -663,6 +849,10 @@ pub struct DesiredState {
     /// MCP tool-surface configuration.
     #[serde(default)]
     pub mcp: McpConfig,
+    /// Admin-configured user groups lifting members' panel authority.
+    /// Defaults empty for states stored before the field existed.
+    #[serde(default)]
+    pub groups: Vec<RbacGroup>,
 }
 
 impl DesiredState {
@@ -871,6 +1061,52 @@ impl DesiredState {
                 return Err(StateError::UnknownDomain(alias.source.domain().to_owned()));
             }
         }
+        // The role is the ONE source of truth for the admin mirror: a
+        // snapshot whose legacy bool disagrees with the role is corrupt
+        // (legacy loads derive the role FROM the bool, and current writers
+        // keep the two in step), so it is refused rather than silently
+        // re-interpreted.
+        for account in &self.accounts {
+            if account.admin != (account.role == AccountRole::Admin) {
+                return Err(StateError::AdminRoleMismatch(account.address.to_string()));
+            }
+        }
+        // Groups: names are roster identity (unique, bounded), and a
+        // membership naming no account would silently never lift anyone —
+        // refused instead of carried as dead weight.
+        let mut seen_groups = std::collections::HashSet::new();
+        for group in &self.groups {
+            let name = group.name.trim();
+            if name.is_empty() {
+                return Err(StateError::MalformedGroup(
+                    group.name.clone(),
+                    "the name must not be empty".to_owned(),
+                ));
+            }
+            if name.chars().count() > RbacGroup::NAME_MAX_CHARS {
+                return Err(StateError::MalformedGroup(
+                    name.to_owned(),
+                    format!(
+                        "the name must be at most {} characters",
+                        RbacGroup::NAME_MAX_CHARS
+                    ),
+                ));
+            }
+            if !seen_groups.insert(name.to_lowercase()) {
+                return Err(StateError::MalformedGroup(
+                    name.to_owned(),
+                    "the name is already taken (names are case-insensitively unique)".to_owned(),
+                ));
+            }
+            for member in &group.members {
+                if !self.accounts.iter().any(|account| &account.id == member) {
+                    return Err(StateError::MalformedGroup(
+                        name.to_owned(),
+                        "a member names no account on this instance".to_owned(),
+                    ));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -972,6 +1208,207 @@ mod tests {
         assert!(account.totp.is_none());
     }
 
+    /// States stored before the role field existed fold the legacy
+    /// `admin: bool` into the ladder — no stored administrator is ever
+    /// re-read as a plain user.
+    #[test]
+    fn roles_load_from_the_legacy_admin_bool() {
+        let admin: Account = serde_json::from_str(
+            r#"{"id":"5f0d5f0d-0000-4000-8000-000000000001",
+                "address":"ops@example.test","display_name":"Ops",
+                "quota_bytes":0,"admin":true}"#,
+        )
+        .expect("legacy admin loads");
+        assert_eq!(admin.role, AccountRole::Admin);
+        assert!(admin.admin);
+
+        let plain: Account = serde_json::from_str(
+            r#"{"id":"5f0d5f0d-0000-4000-8000-000000000002",
+                "address":"kim@example.test","display_name":"Kim",
+                "quota_bytes":0,"admin":false}"#,
+        )
+        .expect("legacy user loads");
+        assert_eq!(plain.role, AccountRole::User);
+        assert!(!plain.admin);
+
+        // No role and no bool at all: the default is a plain user.
+        let bare: Account = serde_json::from_str(
+            r#"{"id":"5f0d5f0d-0000-4000-8000-000000000003",
+                "address":"sam@example.test","display_name":"Sam",
+                "quota_bytes":0}"#,
+        )
+        .expect("bare account loads");
+        assert_eq!(bare.role, AccountRole::User);
+    }
+
+    /// The wire shape is the lowercase string with the legacy bool riding
+    /// alongside (an older binary reading a newer state must still see its
+    /// administrators), and the pair round-trips.
+    #[test]
+    fn role_serializes_with_the_legacy_mirror() {
+        let account = Account {
+            id: uuid::Uuid::nil(),
+            address: Address::parse("ops@example.test").expect("address"),
+            display_name: "Ops".to_owned(),
+            quota_bytes: 0,
+            role: AccountRole::Auditor,
+            admin: false,
+            totp: None,
+            passkeys: Vec::new(),
+            passkey_user_handle: None,
+        };
+        let json = serde_json::to_value(&account).expect("serializes");
+        assert_eq!(json["role"], "auditor");
+        assert_eq!(json["admin"], false);
+        let back: Account = serde_json::from_value(json).expect("roundtrips");
+        assert_eq!(back, account);
+    }
+
+    /// A state snapshot whose legacy `admin` bool disagrees with the role
+    /// is corrupt: refused, not re-interpreted.
+    #[test]
+    fn admin_mirror_mismatch_is_refused() {
+        let state = DesiredState {
+            domains: vec![MailDomain {
+                name: "example.test".to_owned(),
+                catch_all: None,
+                enabled: true,
+                dkim: None,
+            }],
+            accounts: vec![Account {
+                id: uuid::Uuid::nil(),
+                address: Address::parse("ops@example.test").expect("address"),
+                display_name: "Ops".to_owned(),
+                quota_bytes: 0,
+                role: AccountRole::User,
+                admin: true,
+                totp: None,
+                passkeys: Vec::new(),
+                passkey_user_handle: None,
+            }],
+            aliases: Vec::new(),
+            shared: Vec::new(),
+            policy: Policy::default(),
+            audit: Default::default(),
+            mcp: Default::default(),
+            groups: Vec::new(),
+        };
+        assert_eq!(
+            state.validate(),
+            Err(StateError::AdminRoleMismatch("ops@example.test".to_owned()))
+        );
+    }
+
+    /// Group validation: unique non-empty bounded names, members must name
+    /// real accounts; a well-formed group (and an old state with none) is
+    /// accepted.
+    #[test]
+    fn groups_validate_names_and_members() {
+        let base = DesiredState {
+            domains: Vec::new(),
+            accounts: Vec::new(),
+            aliases: Vec::new(),
+            shared: Vec::new(),
+            policy: Policy::default(),
+            audit: Default::default(),
+            mcp: Default::default(),
+            groups: Vec::new(),
+        };
+        let admin = Account {
+            id: uuid::Uuid::from_u128(0x4000),
+            address: Address::parse("ops@example.test").expect("address"),
+            display_name: "Ops".to_owned(),
+            quota_bytes: 0,
+            role: AccountRole::Admin,
+            admin: true,
+            totp: None,
+            passkeys: Vec::new(),
+            passkey_user_handle: None,
+        };
+        let domain = MailDomain {
+            name: "example.test".to_owned(),
+            catch_all: None,
+            enabled: true,
+            dkim: None,
+        };
+
+        let ok = DesiredState {
+            domains: vec![domain.clone()],
+            accounts: vec![admin.clone()],
+            groups: vec![RbacGroup {
+                id: uuid::Uuid::from_u128(0x1),
+                name: " Night shift ".to_owned(),
+                grant: GroupGrant::Auditor,
+                members: vec![admin.id],
+            }],
+            ..base.clone()
+        };
+        assert_eq!(ok.validate(), Ok(()));
+
+        let duplicate = DesiredState {
+            groups: vec![
+                RbacGroup {
+                    id: uuid::Uuid::from_u128(0x1),
+                    name: "noc".to_owned(),
+                    grant: GroupGrant::User,
+                    members: Vec::new(),
+                },
+                RbacGroup {
+                    id: uuid::Uuid::from_u128(0x2),
+                    name: "NOC".to_owned(),
+                    grant: GroupGrant::User,
+                    members: Vec::new(),
+                },
+            ],
+            ..base.clone()
+        };
+        assert!(matches!(
+            duplicate.validate(),
+            Err(StateError::MalformedGroup(_, _))
+        ));
+
+        let empty_name = DesiredState {
+            groups: vec![RbacGroup {
+                id: uuid::Uuid::from_u128(0x1),
+                name: "   ".to_owned(),
+                grant: GroupGrant::User,
+                members: Vec::new(),
+            }],
+            ..base.clone()
+        };
+        assert!(matches!(
+            empty_name.validate(),
+            Err(StateError::MalformedGroup(_, _))
+        ));
+
+        let orphan = DesiredState {
+            domains: vec![domain],
+            accounts: vec![admin],
+            groups: vec![RbacGroup {
+                id: uuid::Uuid::from_u128(0x1),
+                name: "noc".to_owned(),
+                grant: GroupGrant::Auditor,
+                members: vec![uuid::Uuid::from_u128(0xdead)],
+            }],
+            ..base
+        };
+        assert!(matches!(
+            orphan.validate(),
+            Err(StateError::MalformedGroup(_, _))
+        ));
+
+        // An old state carries no groups at all: serialize one and strip
+        // the key, the way a pre-groups snapshot is actually shaped.
+        let mut old = serde_json::to_value(&ok).expect("serializes");
+        old.as_object_mut()
+            .expect("object")
+            .remove("groups")
+            .expect("the key is present on a current snapshot");
+        let legacy: DesiredState = serde_json::from_value(old).expect("old state loads");
+        assert!(legacy.groups.is_empty());
+        assert_eq!(legacy.validate(), Ok(()));
+    }
+
     #[test]
     fn normalises_case() {
         let address = Address::parse("Ops.Team@Example.COM").expect("address");
@@ -1049,10 +1486,11 @@ mod tests {
                 address: address("inbox@example.com"),
                 display_name: "Inbox".to_owned(),
                 quota_bytes: 0,
+                role: AccountRole::User,
+                admin: false,
                 totp: None,
                 passkeys: Vec::new(),
                 passkey_user_handle: None,
-                admin: false,
             }],
             aliases: vec![Alias {
                 source: address("sales@example.com"),
@@ -1067,6 +1505,7 @@ mod tests {
 
             audit: Default::default(),
             mcp: Default::default(),
+            groups: Vec::new(),
         }
     }
 
@@ -1083,10 +1522,11 @@ mod tests {
             address: address("inbox@example.com"),
             display_name: "Dup".to_owned(),
             quota_bytes: 0,
+            role: AccountRole::User,
+            admin: false,
             totp: None,
             passkeys: Vec::new(),
             passkey_user_handle: None,
-            admin: false,
         });
         assert!(matches!(
             state.validate(),

@@ -2925,9 +2925,14 @@ mod tests {
                 address: Address::parse(raw).expect("address"),
                 display_name: format!("Owner {index}"),
                 quota_bytes: 0,
+                role: if index == 0 {
+                    ayane_proto::AccountRole::Admin
+                } else {
+                    ayane_proto::AccountRole::User
+                },
+                admin: index == 0,
                 totp: None,
                 passkeys: Vec::new(),
-                admin: index == 0,
                 passkey_user_handle: None,
             });
         }

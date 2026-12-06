@@ -9,12 +9,15 @@ import {
   HkBadge,
   HkButton,
   HkCardList,
+  HkCheckbox,
   HkInput,
   HkListRow,
+  HkPopupSelect,
   HkScrollContainer,
   HkSectionCard,
   HkSwitch,
   type BadgeVariant,
+  type HkPopupSelectOption,
   type HkTableSection,
 } from "@celestia-island/hikari";
 
@@ -22,6 +25,15 @@ import { rpc } from "../lib/rpc";
 import { localizeError, t } from "../lib/i18n";
 import { toastError, toastSuccess } from "../lib/toast";
 import { usePageCreateAction } from "../lib/pageChrome";
+import {
+  authorityOf,
+  isGroupUplifted,
+  roleOf,
+  groupsOf,
+  type AccountRole,
+  type GroupGrant,
+  type RbacGroupView,
+} from "../lib/rbac";
 
 /** The window-visible form of a rejection (the same extraction and
  *  localization the toast uses). */
@@ -54,7 +66,34 @@ interface AccountRow {
   address: string;
   display_name: string;
   quota_bytes: number;
+  role: AccountRole;
   admin: boolean;
+}
+
+interface GroupRow {
+  id: string;
+  name: string;
+  grant: GroupGrant;
+  members: string[];
+}
+
+/** The role dropdown's three tiers, in ladder order. The labels ride the
+ *  i18n table; the VALUES are the server's wire vocabulary verbatim. */
+const ROLE_OPTIONS = (): HkPopupSelectOption[] => [
+  { value: "user", label: t("users.roleUser") },
+  { value: "auditor", label: t("users.roleAuditor") },
+  { value: "admin", label: t("users.roleAdmin") },
+];
+
+const GRANT_OPTIONS = (): HkPopupSelectOption[] => [
+  { value: "user", label: t("users.grantUser") },
+  { value: "auditor", label: t("users.grantAuditor") },
+];
+
+/** The tier's display label — one source for the dropdown, the manage
+ *  window's subtitle and the uplift badge's title. */
+function roleLabel(role: AccountRole): string {
+  return t(role === "admin" ? "users.roleAdmin" : role === "auditor" ? "users.roleAuditor" : "users.roleUser");
 }
 
 interface DomainRow {
@@ -63,11 +102,12 @@ interface DomainRow {
   enabled: boolean;
 }
 
-/** The page's three modules — the footer switcher's pills and the route
- *  segment behind each one (`/admin/<module>`). The old fourth module (the
- *  raw desired-state JSON editor) is gone: every operation it carried now
- *  has a real surface, so the "edit the server by hand" door is closed. */
-const MODULES = ["accounts", "domains", "dns"] as const;
+/** The page's four modules — the footer switcher's pills and the route
+ *  segment behind each one (`/admin/<module>`). The old raw desired-state
+ *  JSON editor is gone (every operation it carried has a real surface),
+ *  and the 2026-12-06 RBAC wave adds the groups roster: the configured
+ *  user groups the role ladder lifts members with. */
+const MODULES = ["accounts", "domains", "dns", "groups"] as const;
 type Module = (typeof MODULES)[number];
 
 function isModule(value: unknown): value is Module {
@@ -77,6 +117,7 @@ function isModule(value: unknown): value is Module {
 const adminOk = ref<boolean | null>(null);
 const accounts = ref<AccountRow[]>([]);
 const domains = ref<DomainRow[]>([]);
+const groups = ref<GroupRow[]>([]);
 const loading = ref(true);
 const busy = ref(false);
 const dns = ref<DnsCheck[] | null>(null);
@@ -96,9 +137,14 @@ const activeModule = computed<Module>(() => {
 
 onMounted(async () => {
   try {
-    const who = await rpc.call<{ admin: boolean }>("session.whoami");
-    adminOk.value = who.admin;
-    if (who.admin) await loadAll();
+    const who = await rpc.call<{ admin: boolean; authority?: "user" | "auditor" | "admin" }>(
+      "session.whoami",
+    );
+    // The server answers the ladder directly; the boolean (an older
+    // contract) folds for it when absent.
+    authority.value = who.authority ?? (who.admin ? "admin" : "user");
+    adminOk.value = authority.value !== "user";
+    if (adminOk.value) await loadAll();
   } catch (e) {
     adminOk.value = false;
     toastError(e);
@@ -114,23 +160,30 @@ async function loadAll(): Promise<void> {
     const state = await rpc.call<{
       accounts: AccountRow[];
       domains: DomainRow[];
+      groups?: GroupRow[];
     }>("admin.state.get");
     accounts.value = state.accounts ?? [];
     domains.value = state.domains ?? [];
+    groups.value = state.groups ?? [];
   } catch (e) {
     toastError(e);
   }
 }
 
-/** Toggle an account's administrator grant. A role change is not a
- *  credential change, so it rides its own RPC (the whole-state PUT would
- *  demand every password); the grant is read live, so it applies to
- *  sessions already open. */
-async function setAdmin(row: AccountRow, next: boolean): Promise<void> {
+/** Set an account's role (the ladder: user / auditor / admin). A role
+ *  change is not a credential change, so it rides its own RPC (the
+ *  whole-state PUT would demand every password); the authority is read
+ *  live, so it applies to sessions already open. Admin-only: an auditor
+ *  sees the dropdown disabled (the server refuses the write anyway). */
+async function setRole(row: AccountRow, next: AccountRole): Promise<void> {
   busy.value = true;
   try {
-    await rpc.call("admin.accounts.setAdmin", { address: row.address, admin: next });
-    row.admin = next;
+    const reply = await rpc.call<{ saved: boolean; role: AccountRole }>(
+      "admin.accounts.setRole",
+      { address: row.address, role: next },
+    );
+    row.role = reply.role;
+    row.admin = next === "admin";
     toastSuccess(t("users.adminSaved"));
   } catch (e) {
     toastError(e);
@@ -138,6 +191,15 @@ async function setAdmin(row: AccountRow, next: boolean): Promise<void> {
     busy.value = false;
   }
 }
+
+/** Whether THIS caller may write anything: the session's own authority is
+ *  admin (the server grades every channel; the UI mirrors it). */
+const canAdmin = computed(() => authority.value === "admin");
+
+/** The session's own authority (`session.whoami` answers the ladder
+ *  directly now; `adminOk` keeps its name as the "may open this page"
+ *  gate — an auditor may open it, read-only). */
+const authority = ref<"user" | "auditor" | "admin" | null>(null);
 
 async function runDns(): Promise<void> {
   dnsLoading.value = true;
@@ -170,15 +232,24 @@ watch([activeModule, adminOk], ([mod, ok]) => {
 const createOpen = ref(false);
 const createBusy = ref(false);
 const createError = ref("");
-const accountDraft = ref({ address: "", display_name: "", password: "", confirm: "", quota_mib: "", admin: false });
+const accountDraft = ref({
+  address: "",
+  display_name: "",
+  password: "",
+  confirm: "",
+  quota_mib: "",
+  role: "user" as AccountRole,
+});
 const domainDraft = ref({ name: "", catch_all: "", enabled: true });
+const groupDraft = ref({ name: "", grant: "user" as GroupGrant });
 
 usePageCreateAction({
   label: () => (activeModule.value === "domains" ? t("users.addDomain") : t("users.addAccount")),
   onCreate: () => {
     createError.value = "";
-    accountDraft.value = { address: "", display_name: "", password: "", confirm: "", quota_mib: "", admin: false };
+    accountDraft.value = { address: "", display_name: "", password: "", confirm: "", quota_mib: "", role: "user" };
     domainDraft.value = { name: "", catch_all: "", enabled: true };
+    groupDraft.value = { name: "", grant: "user" };
     createOpen.value = true;
   },
   disabled: busy,
@@ -201,6 +272,15 @@ async function submitCreate(): Promise<void> {
         catch_all: domainDraft.value.catch_all.trim(),
         enabled: domainDraft.value.enabled,
       });
+    } else if (activeModule.value === "groups") {
+      if (!groupDraft.value.name.trim()) {
+        createError.value = t("users.groupNameRequired");
+        return;
+      }
+      result = await rpc.call("admin.groups.put", {
+        name: groupDraft.value.name.trim(),
+        grant: groupDraft.value.grant,
+      });
     } else {
       if (accountDraft.value.password !== accountDraft.value.confirm) {
         createError.value = t("account.passwordMismatch");
@@ -212,7 +292,7 @@ async function submitCreate(): Promise<void> {
         display_name: accountDraft.value.display_name.trim(),
         password: accountDraft.value.password,
         quota_bytes: Number.isFinite(mib) && mib > 0 ? Math.round(mib * 1024 * 1024) : 0,
-        admin: accountDraft.value.admin,
+        role: accountDraft.value.role,
       });
     }
     createOpen.value = false;
@@ -342,6 +422,150 @@ async function submitDomainDelete(): Promise<void> {
 const domainEditDraft = ref({ catch_all: "", enabled: true });
 const domainEditError = ref("");
 
+// ── the groups module's roster + manage window ─────────────────────────
+// One window per the row-action standard: facts and the member picker in
+// the body, the rename / re-grant / delete commands in the footer. The
+// member picker is the ACCOUNT roster as checkboxes; saving writes the
+// group's member set wholesale (`admin.groups.setMembers` is the ONE
+// membership channel — an account-centric editor diffs against it).
+const groupManage = useRowManage<GroupRow>();
+const groupEditDraft = ref({ name: "", grant: "user" as GroupGrant });
+const groupMembersDraft = ref<string[]>([]);
+const groupEditError = ref("");
+
+function openGroupManage(target: GroupRow, opener?: HTMLElement): void {
+  groupEditDraft.value = { name: target.name, grant: target.grant };
+  groupMembersDraft.value = [...target.members];
+  groupEditError.value = "";
+  groupManage.openForRow(target, opener);
+}
+
+function toggleGroupMember(id: string): void {
+  const list = groupMembersDraft.value;
+  const at = list.indexOf(id);
+  if (at >= 0) list.splice(at, 1);
+  else list.push(id);
+}
+
+/** The per-account effective authority for the accounts table: the role
+ *  lifted by the CURRENT group roster (the same math the server runs at
+ *  gate time — here it only draws the badge). */
+function effectiveOf(row: AccountRow) {
+  return authorityOf(row, groups.value as RbacGroupView[]);
+}
+
+function upliftedOf(row: AccountRow): boolean {
+  return isGroupUplifted(row, groups.value as RbacGroupView[]);
+}
+
+/** The groups the account belongs to (labels for the manage window). */
+function groupsLabelOf(row: AccountRow): string {
+  const names = groupsOf(row.id, groups.value as RbacGroupView[]).map((group) => group.name);
+  return names.length ? names.join(", ") : "—";
+}
+
+async function saveGroupEdit(): Promise<void> {
+  const target = groupManage.row.value;
+  if (!target || busy.value) return;
+  const name = groupEditDraft.value.name.trim();
+  if (!name) {
+    groupEditError.value = t("users.groupNameRequired");
+    return;
+  }
+  busy.value = true;
+  groupEditError.value = "";
+  try {
+    const changedName = name !== target.name;
+    const changedGrant = groupEditDraft.value.grant !== target.grant;
+    if (changedName || changedGrant) {
+      await rpc.call("admin.groups.put", { id: target.id, name, grant: groupEditDraft.value.grant });
+    }
+    const sameSet =
+      groupMembersDraft.value.length === target.members.length &&
+      groupMembersDraft.value.every((id) => target.members.includes(id));
+    if (!sameSet) {
+      await rpc.call("admin.groups.setMembers", { id: target.id, members: [...groupMembersDraft.value] });
+    }
+    groupManage.close();
+    toastApplied({ applied: { reloaded: [{ ok: true }] } });
+    await loadAll();
+  } catch (e) {
+    if (isSessionDeath(e)) {
+      groupManage.close();
+    } else {
+      groupEditError.value = errText(e);
+    }
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function deleteGroup(): Promise<void> {
+  const target = groupManage.row.value;
+  if (!target || busy.value) return;
+  busy.value = true;
+  try {
+    await rpc.call("admin.groups.delete", { id: target.id });
+    groupManage.close();
+    toastSuccess(t("users.groupDeleted"));
+    await loadAll();
+  } catch (e) {
+    if (isSessionDeath(e)) {
+      groupManage.close();
+    } else {
+      groupEditError.value = errText(e);
+      groupManage.open.value = true;
+    }
+  } finally {
+    busy.value = false;
+  }
+}
+
+/** The account manage window's membership editor: the group checkboxes
+ *  the picker starts with, saved as a diff of setMembers calls (one per
+ *  changed group — the channel is group-centric by design). */
+const accountGroupsDraft = ref<string[]>([]);
+
+function openAccountManage(target: AccountRow, opener?: HTMLElement): void {
+  accountGroupsDraft.value = groupsOf(target.id, groups.value as RbacGroupView[]).map((g) => g.id);
+  accountManage.openForRow(target, opener);
+}
+
+function toggleAccountGroup(groupId: string): void {
+  const list = accountGroupsDraft.value;
+  const at = list.indexOf(groupId);
+  if (at >= 0) list.splice(at, 1);
+  else list.push(groupId);
+}
+
+async function saveAccountGroups(): Promise<void> {
+  const target = accountManage.row.value;
+  if (!target || busy.value) return;
+  busy.value = true;
+  try {
+    for (const group of groups.value as RbacGroupView[]) {
+      const had = group.members.includes(target.id);
+      const want = accountGroupsDraft.value.includes(group.id);
+      if (had === want) continue;
+      const members = want
+        ? [...group.members, target.id]
+        : group.members.filter((id) => id !== target.id);
+      await rpc.call("admin.groups.setMembers", { id: group.id, members });
+    }
+    accountManage.close();
+    toastApplied({ applied: { reloaded: [{ ok: true }] } });
+    await loadAll();
+  } catch (e) {
+    if (isSessionDeath(e)) {
+      accountManage.close();
+    } else {
+      toastError(e);
+    }
+  } finally {
+    busy.value = false;
+  }
+}
+
 function openDomainManage(target: DomainRow, opener?: HTMLElement): void {
   domainEditDraft.value = { catch_all: target.catch_all ?? "", enabled: target.enabled };
   domainEditError.value = "";
@@ -352,7 +576,7 @@ const accountColumns = computed(() => [
   { key: "address", title: t("users.col.address") },
   { key: "display_name", title: t("users.col.name") },
   { key: "quota_bytes", title: t("users.col.quota"), width: "120px", align: "right" as const, copyable: false },
-  { key: "admin", title: t("users.col.role"), width: "120px", copyable: false },
+  { key: "role", title: t("users.col.role"), width: "150px", copyable: false },
 ]);
 
 const domainColumns = computed(() => [
@@ -363,6 +587,12 @@ const domainColumns = computed(() => [
 
 const domainSections = computed<HkTableSection[]>(() => [
   { key: "domains", rows: domains.value },
+]);
+
+const groupColumns = computed(() => [
+  { key: "name", title: t("users.groupName") },
+  { key: "grant", title: t("users.col.grant"), width: "160px" },
+  { key: "members", title: t("users.col.members"), width: "120px", align: "right" as const, copyable: false },
 ]);
 
 const dnsColumns = computed(() => [
@@ -404,15 +634,26 @@ function quotaLabel(bytes: number): string {
           :loading="loading"
           :empty-title="t('users.noAccounts')"
           manageable
-          @manage="(row, opener) => accountManage.openForRow(row as unknown as AccountRow, opener as HTMLElement)"
+          @manage="(row, opener) => openAccountManage(row as unknown as AccountRow, opener as HTMLElement)"
         >
-          <template #cell-admin="{ row }">
-            <HkSwitch
-              :model-value="row.admin"
-              :label="row.admin ? t('users.roleAdmin') : t('users.roleUser')"
-              :disabled="busy"
-              @update:model-value="(v: boolean) => setAdmin(row, v)"
-            />
+          <template #cell-role="{ row }">
+            <div class="ay-role-cell">
+              <HkPopupSelect
+                :model-value="roleOf(row)"
+                :options="ROLE_OPTIONS()"
+                :label="t('users.col.role')"
+                hide-label
+                :disabled="busy || !canAdmin"
+                @update:model-value="(v: string) => setRole(row, v as AccountRole)"
+              />
+              <span
+                v-if="upliftedOf(row)"
+                class="ay-role-uplift"
+                :title="t('users.groupBadge', { role: roleLabel(effectiveOf(row)) })"
+              >
+                ↑ {{ t("users.groupBadgeShort") }}
+              </span>
+            </div>
           </template>
           <template #cell-quota_bytes="{ row }">
             {{ quotaLabel(Number(row.quota_bytes)) }}
@@ -471,9 +712,30 @@ function quotaLabel(bytes: number): string {
           </template>
         </HkAdminTablePage>
 
+        <HkAdminTablePage
+          v-else-if="activeModule === 'groups'"
+          :title="t('users.groups')"
+          :icon="Users"
+          icon-tone="muted"
+          :rows="groups"
+          :columns="groupColumns"
+          row-key="id"
+          :loading="loading"
+          :empty-title="t('users.noGroups')"
+          manageable
+          @manage="(row, opener) => openGroupManage(row as unknown as GroupRow, opener as HTMLElement)"
+        >
+          <template #cell-grant="{ row }">
+            {{ row.grant === "auditor" ? t("users.grantAuditor") : t("users.grantUser") }}
+          </template>
+          <template #cell-members="{ row }">
+            {{ row.members.length }}
+          </template>
+        </HkAdminTablePage>
+
         <!-- The create window: the header "+" opens it; the form lives here,
          never in the page body. -->
-    <HkAdaptiveDialog v-model="createOpen" :title="activeModule === 'domains' ? t('users.addDomain') : t('users.addAccount')" width="30rem">
+    <HkAdaptiveDialog v-model="createOpen" :title="activeModule === 'domains' ? t('users.addDomain') : activeModule === 'groups' ? t('users.addGroup') : t('users.addAccount')" width="30rem">
       <div v-if="activeModule === 'domains'" class="ay-dialog-form">
         <HkInput v-model="domainDraft.name" :label="t('users.col.domain')" placeholder="example.com" />
         <HkInput
@@ -487,6 +749,19 @@ function quotaLabel(bytes: number): string {
         </div>
         <p v-if="createError" class="ay-dialog-error">{{ createError }}</p>
       </div>
+      <div v-else-if="activeModule === 'groups'" class="ay-dialog-form">
+        <HkInput v-model="groupDraft.name" :label="t('users.groupName')" :maxlength="64" />
+        <div class="ay-dialog-row">
+          <span>{{ t("users.groupGrant") }}</span>
+          <HkPopupSelect
+            v-model="groupDraft.grant"
+            :options="GRANT_OPTIONS()"
+            :label="t('users.groupGrant')"
+            hide-label
+          />
+        </div>
+        <p v-if="createError" class="ay-dialog-error">{{ createError }}</p>
+      </div>
       <div v-else class="ay-dialog-form">
         <HkInput v-model="accountDraft.address" :label="t('users.col.address')" placeholder="you@example.com" />
         <HkInput v-model="accountDraft.display_name" :label="t('users.col.name')" />
@@ -495,7 +770,12 @@ function quotaLabel(bytes: number): string {
         <HkInput v-model="accountDraft.quota_mib" type="number" :label="t('users.quotaMib')" :hint="t('users.quotaHint')" />
         <div class="ay-dialog-row">
           <span>{{ t("users.col.role") }}</span>
-          <HkSwitch v-model="accountDraft.admin" :aria-label="t('users.col.role')" />
+          <HkPopupSelect
+            v-model="accountDraft.role"
+            :options="ROLE_OPTIONS()"
+            :label="t('users.col.role')"
+            hide-label
+          />
         </div>
         <p v-if="createError" class="ay-dialog-error">{{ createError }}</p>
       </div>
@@ -504,7 +784,7 @@ function quotaLabel(bytes: number): string {
           {{ t("admin.cancel") }}
         </HkButton>
         <HkButton variant="primary" :loading="createBusy" @click="submitCreate">
-          {{ activeModule === "domains" ? t("users.addDomain") : t("users.addAccount") }}
+          {{ activeModule === "domains" ? t("users.addDomain") : activeModule === "groups" ? t("users.addGroup") : t("users.addAccount") }}
         </HkButton>
       </template>
     </HkAdaptiveDialog>
@@ -520,9 +800,31 @@ function quotaLabel(bytes: number): string {
       <HkCardList>
         <HkListRow :title="t('users.col.name')" :subtitle="accountManage.row.value?.display_name || '—'" />
         <HkListRow :title="t('users.col.quota')" :subtitle="quotaLabel(Number(accountManage.row.value?.quota_bytes ?? 0))" />
-        <HkListRow :title="t('users.col.role')" :subtitle="accountManage.row.value?.admin ? t('users.roleAdmin') : t('users.roleUser')" />
+        <HkListRow
+          :title="t('users.col.role')"
+          :subtitle="roleLabel((accountManage.row.value?.role ?? 'user') as AccountRole)"
+        />
+        <HkListRow :title="t('users.memberOf')" :subtitle="groupsLabelOf(accountManage.row.value as AccountRow)" />
       </HkCardList>
+      <!-- The membership editor: the account's groups, checkbox-per group.
+           An admin saves the diff through the group channel; an auditor
+           sees it disabled (every write the server refuses). -->
+      <div class="ay-dialog-form" :class="{ 'ay-dialog-disabled': !canAdmin }">
+        <p class="ay-dialog-entity">{{ t("users.memberOf") }}</p>
+        <label v-for="group in (groups as GroupRow[])" :key="group.id" class="ay-dialog-row">
+          <span>{{ group.name }}</span>
+          <HkCheckbox
+            :model-value="accountGroupsDraft.includes(group.id)"
+            :disabled="!canAdmin"
+            :aria-label="group.name"
+            @update:model-value="() => toggleAccountGroup(group.id)"
+          />
+        </label>
+      </div>
       <template #footer>
+        <HkButton variant="primary" :disabled="busy || !canAdmin" @click="saveAccountGroups">
+          {{ t("users.saveMembership") }}
+        </HkButton>
         <HkButton variant="primary" :disabled="busy" @click="openReset">
           {{ t("users.resetPassword") }}
         </HkButton>
@@ -550,6 +852,50 @@ function quotaLabel(bytes: number): string {
         </HkButton>
         <HkButton variant="primary" :loading="busy" @click="submitReset">
           {{ t("users.resetPassword") }}
+        </HkButton>
+      </template>
+    </HkAdaptiveDialog>
+
+    <!-- The group's manage window: rename + re-grant + the member picker
+         in the body; delete, cancel and save in the footer. -->
+    <HkAdaptiveDialog
+      :model-value="groupManage.open.value"
+      :title="t('users.manageGroup')"
+      width="28rem"
+      @update:model-value="(v: boolean) => { if (!v) groupManage.close(); }"
+    >
+      <div class="ay-dialog-form">
+        <p class="ay-dialog-entity">{{ groupManage.row.value?.name }}</p>
+        <HkInput v-model="groupEditDraft.name" :label="t('users.groupName')" :maxlength="64" />
+        <div class="ay-dialog-row">
+          <span>{{ t("users.groupGrant") }}</span>
+          <HkPopupSelect
+            v-model="groupEditDraft.grant"
+            :options="GRANT_OPTIONS()"
+            :label="t('users.groupGrant')"
+            hide-label
+          />
+        </div>
+        <p class="ay-dialog-entity">{{ t("users.col.members") }}</p>
+        <label v-for="account in accounts" :key="account.id" class="ay-dialog-row">
+          <span>{{ account.display_name || account.address }} <span class="muted">{{ account.address }}</span></span>
+          <HkCheckbox
+            :model-value="groupMembersDraft.includes(account.id)"
+            :aria-label="account.address"
+            @update:model-value="() => toggleGroupMember(account.id)"
+          />
+        </label>
+        <p v-if="groupEditError" class="ay-dialog-error">{{ groupEditError }}</p>
+      </div>
+      <template #footer>
+        <HkButton variant="danger" :disabled="busy" @click="deleteGroup">
+          {{ t("users.deleteGroup") }}
+        </HkButton>
+        <HkButton variant="ghost" :disabled="busy" @click="groupManage.close()">
+          {{ t("admin.cancel") }}
+        </HkButton>
+        <HkButton variant="primary" :loading="busy" @click="saveGroupEdit">
+          {{ t("admin.edit") }}
         </HkButton>
       </template>
     </HkAdaptiveDialog>
@@ -616,5 +962,20 @@ function quotaLabel(bytes: number): string {
   margin: 0;
   color: rgb(var(--color-error));
   font-size: var(--text-xs, 0.75rem);
+}
+.ay-role-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+}
+.ay-role-uplift {
+  font-size: var(--text-xs, 0.75rem);
+  color: rgb(var(--color-muted));
+  white-space: nowrap;
+}
+.ay-dialog-disabled {
+  opacity: 0.55;
+  pointer-events: none;
 }
 </style>

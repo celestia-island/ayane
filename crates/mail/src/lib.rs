@@ -187,6 +187,7 @@ mod tests {
                     totp: None,
                     passkeys: Vec::new(),
                     passkey_user_handle: None,
+                    role: ayane_proto::AccountRole::User,
                     admin: false,
                 },
                 Account {
@@ -197,6 +198,7 @@ mod tests {
                     totp: None,
                     passkeys: Vec::new(),
                     passkey_user_handle: None,
+                    role: ayane_proto::AccountRole::User,
                     admin: false,
                 },
             ],
@@ -217,6 +219,8 @@ mod tests {
             },
             audit: Default::default(),
             mcp: Default::default(),
+
+            groups: Vec::new(),
         }
     }
 

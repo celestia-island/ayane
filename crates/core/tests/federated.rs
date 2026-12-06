@@ -185,6 +185,11 @@ fn fixture_with(tag: &str, google: bool) -> Fixture {
         address: ayane_proto::Address::parse(raw).expect("address"),
         display_name: raw.split('@').next().unwrap_or(raw).to_owned(),
         quota_bytes: 0,
+        role: if admin {
+            ayane_proto::AccountRole::Admin
+        } else {
+            ayane_proto::AccountRole::User
+        },
         totp: None,
         passkeys: Vec::new(),
         passkey_user_handle: None,
@@ -1219,8 +1224,8 @@ async fn a_locked_provider_session_administers_nothing_until_the_mailbox_passwor
             json!({ "allowlist": [], "denylist": ["spam@example.org"] }),
         ),
         (
-            "admin.accounts.setAdmin",
-            json!({ "address": "bob@example.test", "admin": true }),
+            "admin.accounts.setRole",
+            json!({ "address": "bob@example.test", "role": "admin" }),
         ),
         ("admin.mcp.put", json!({ "tools": ["state.get"] })),
     ];
@@ -1307,13 +1312,20 @@ fn account_id(fx: &Fixture, address: &str) -> uuid::Uuid {
 /// Whether `address` is an administrator in the store, set and saved.
 fn set_admin(fx: &Fixture, address: &str, admin: bool) {
     let mut stored = fx.store.load().expect("load");
-    stored
+    let account = stored
         .desired
         .accounts
         .iter_mut()
         .find(|account| account.address.as_str() == address)
-        .expect("account")
-        .admin = admin;
+        .expect("account");
+    // The ROLE carries the grant (the bool is its mirror); flipping the
+    // mirror alone would not lift anyone.
+    account.role = if admin {
+        ayane_proto::AccountRole::Admin
+    } else {
+        ayane_proto::AccountRole::User
+    };
+    account.admin = admin;
     fx.store.save(&stored).expect("save");
 }
 
@@ -1665,7 +1677,7 @@ impl StateStore for Interleaving {
 
 #[tokio::test]
 async fn admin_slice_writes_do_not_drop_a_link_committed_meanwhile() {
-    // MUT:locked-admin-write — `admin.accounts.setAdmin`, `admin.policy.put`
+    // MUT:locked-admin-write — `admin.accounts.setRole`, `admin.policy.put`
     // and `admin.mcp.put` edit the snapshot through the store's locked
     // read-modify-write. Each one below runs while a link commits: the
     // handler's own change AND the link must both come out of it. An
@@ -1698,28 +1710,28 @@ async fn admin_slice_writes_do_not_drop_a_link_committed_meanwhile() {
         last_login_at: None,
     };
     type Edit = (&'static str, Value, fn(&StoredState) -> bool);
-    let edits: [Edit; 3] =
-        [
-            (
-                "admin.accounts.setAdmin",
-                json!({ "address": "bob@example.test", "admin": true }),
-                |stored| {
-                    stored.desired.accounts.iter().any(|account| {
-                        account.address.as_str() == "bob@example.test" && account.admin
-                    })
-                },
-            ),
-            (
-                "admin.policy.put",
-                json!({ "allowlist": [], "denylist": ["spam@example.org"] }),
-                |stored| !stored.desired.policy.denylist.is_empty(),
-            ),
-            (
-                "admin.mcp.put",
-                json!({ "tools": ["state.get"] }),
-                |stored| stored.desired.mcp.tools == ["state.get"],
-            ),
-        ];
+    let edits: [Edit; 3] = [
+        (
+            "admin.accounts.setRole",
+            json!({ "address": "bob@example.test", "role": "admin" }),
+            |stored| {
+                stored.desired.accounts.iter().any(|account| {
+                    account.address.as_str() == "bob@example.test"
+                        && account.role == ayane_proto::AccountRole::Admin
+                })
+            },
+        ),
+        (
+            "admin.policy.put",
+            json!({ "allowlist": [], "denylist": ["spam@example.org"] }),
+            |stored| !stored.desired.policy.denylist.is_empty(),
+        ),
+        (
+            "admin.mcp.put",
+            json!({ "tools": ["state.get"] }),
+            |stored| stored.desired.mcp.tools == ["state.get"],
+        ),
+    ];
     for (index, (method, mut params, took)) in edits.into_iter().enumerate() {
         interleave
             .incoming
@@ -1748,8 +1760,8 @@ async fn admin_slice_writes_do_not_drop_a_link_committed_meanwhile() {
     interleave.incoming.lock().expect("incoming").push(link(9));
     let refused = call(
         &fx.surface,
-        "admin.accounts.setAdmin",
-        json!({ "token": token, "address": "nobody@example.test", "admin": true }),
+        "admin.accounts.setRole",
+        json!({ "token": token, "address": "nobody@example.test", "role": "admin" }),
     )
     .await;
     assert_eq!(
@@ -2827,6 +2839,7 @@ fn seed_precreated(
         totp: None,
         passkeys: Vec::new(),
         passkey_user_handle: None,
+        role: ayane_proto::AccountRole::User,
         admin: false,
     });
     if !passwordless {

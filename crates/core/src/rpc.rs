@@ -24,7 +24,7 @@
 
 use serde_json::{json, Value};
 
-use ayane_proto::Address;
+use ayane_proto::{Address, Authority};
 use ayane_store::{password, totp, StoredState};
 
 use kirino::auth::identity::external::ExternalIdentityStore;
@@ -180,7 +180,7 @@ pub async fn dispatch(
                 // session holds right now (none while the mailbox is
                 // locked, the live account table afterwards), never the
                 // flag as it stood at mint time.
-                let admin = sessions.is_admin(app.store.as_ref(), &session);
+                let authority = sessions.authority(app.store.as_ref(), &session);
                 // The account page's security card reads this once per
                 // load: the factor row renders Manage or Set up from the
                 // live account table, not from the session's mint-time
@@ -194,7 +194,8 @@ pub async fn dispatch(
                 RpcOutcome::Result(json!({
                     "address": session.address.as_str(),
                     "display_name": session.display_name,
-                    "admin": admin,
+                    "authority": authority,
+                    "admin": authority == ayane_proto::Authority::Admin,
                     "needs_mailbox_password": session.needs_mailbox_password,
                     "totp_enabled": totp_enabled,
                 }))
@@ -224,70 +225,111 @@ pub async fn dispatch(
         "mail.templates.delete" => {
             mail_route(app, sessions, ctx, &params, mail_templates_delete).await
         }
-        "admin.state.get" => match require_admin(app, sessions, ctx, &params) {
-            Ok(()) => RpcOutcome::Result(load_state(app)),
-            Err(e) => RpcOutcome::App(e),
-        },
-        "admin.state.put" => match require_admin(app, sessions, ctx, &params) {
+        "admin.state.get" => {
+            match require_authority(app, sessions, ctx, &params, Authority::Auditor) {
+                Ok(()) => RpcOutcome::Result(load_state(app)),
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
+        "admin.state.put" => match require_authority(app, sessions, ctx, &params, Authority::Admin)
+        {
             Ok(()) => wrap_result(put_state(app, &params).await),
             Err(e) => RpcOutcome::App(e),
         },
-        "dns.check" => match require_admin(app, sessions, ctx, &params) {
+        "dns.check" => match require_authority(app, sessions, ctx, &params, Authority::Auditor) {
             Ok(()) => wrap_result(dns_check(app, &params).await),
             Err(e) => RpcOutcome::App(e),
         },
-        "admin.apply" => match require_admin(app, sessions, ctx, &params) {
+        "admin.apply" => match require_authority(app, sessions, ctx, &params, Authority::Admin) {
             Ok(()) => wrap_result(do_apply(app).await),
             Err(e) => RpcOutcome::App(e),
         },
-        "admin.net.cert" => match require_admin(app, sessions, ctx, &params) {
-            Ok(()) => wrap_result(net_cert(app).await),
-            Err(e) => RpcOutcome::App(e),
-        },
-        "admin.net.traffic" => match require_admin(app, sessions, ctx, &params) {
-            Ok(()) => wrap_result(net_traffic(app, params.clone()).await),
-            Err(e) => RpcOutcome::App(e),
-        },
-        "admin.audit.run" => match require_admin(app, sessions, ctx, &params) {
-            Ok(()) => wrap_result(audit_run(app, sessions, ctx, params.clone()).await),
-            Err(e) => RpcOutcome::App(e),
-        },
-        "admin.mcp.get" => match require_admin(app, sessions, ctx, &params) {
+        "admin.net.cert" => {
+            match require_authority(app, sessions, ctx, &params, Authority::Auditor) {
+                Ok(()) => wrap_result(net_cert(app).await),
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
+        "admin.net.traffic" => {
+            match require_authority(app, sessions, ctx, &params, Authority::Auditor) {
+                Ok(()) => wrap_result(net_traffic(app, params.clone()).await),
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
+        "admin.audit.run" => {
+            match require_authority(app, sessions, ctx, &params, Authority::Auditor) {
+                Ok(()) => wrap_result(audit_run(app, sessions, ctx, params.clone()).await),
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
+        "admin.mcp.get" => match require_authority(app, sessions, ctx, &params, Authority::Auditor)
+        {
             Ok(()) => wrap_result(mcp_get(app)),
             Err(e) => RpcOutcome::App(e),
         },
-        "admin.mcp.put" => match require_admin(app, sessions, ctx, &params) {
+        "admin.mcp.put" => match require_authority(app, sessions, ctx, &params, Authority::Admin) {
             Ok(()) => wrap_result(mcp_put(app, params.clone())),
             Err(e) => RpcOutcome::App(e),
         },
-        "admin.audit.get" => match require_admin(app, sessions, ctx, &params) {
-            Ok(()) => wrap_result(audit_get(app)),
-            Err(e) => RpcOutcome::App(e),
-        },
-        "admin.audit.put" => match require_admin(app, sessions, ctx, &params) {
+        "admin.audit.get" => {
+            match require_authority(app, sessions, ctx, &params, Authority::Auditor) {
+                Ok(()) => wrap_result(audit_get(app)),
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
+        "admin.audit.put" => match require_authority(app, sessions, ctx, &params, Authority::Admin)
+        {
             Ok(()) => wrap_result(audit_put(app, params.clone())),
             Err(e) => RpcOutcome::App(e),
         },
-        "admin.accounts.setAdmin" => match require_admin(app, sessions, ctx, &params) {
-            Ok(()) => wrap_result(set_account_admin(app, &params)),
-            Err(e) => RpcOutcome::App(e),
-        },
-        "admin.accounts.create" => match require_admin(app, sessions, ctx, &params) {
-            Ok(()) => wrap_result(account_create(app, &params).await),
-            Err(e) => RpcOutcome::App(e),
-        },
-        "admin.accounts.setPassword" => match require_admin(app, sessions, ctx, &params) {
-            Ok(()) => wrap_result(account_set_password(app, &params).await),
-            Err(e) => RpcOutcome::App(e),
-        },
-        "admin.domains.put" => match require_admin(app, sessions, ctx, &params) {
-            Ok(()) => wrap_result(domain_put(app, &params).await),
-            Err(e) => RpcOutcome::App(e),
-        },
-        "admin.domains.delete" => match require_admin(app, sessions, ctx, &params) {
-            Ok(()) => wrap_result(domain_delete(app, &params).await),
-            Err(e) => RpcOutcome::App(e),
-        },
+        "admin.accounts.setRole" => {
+            match require_authority(app, sessions, ctx, &params, Authority::Admin) {
+                Ok(()) => wrap_result(set_account_role(app, &params)),
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
+        "admin.groups.put" => {
+            match require_authority(app, sessions, ctx, &params, Authority::Admin) {
+                Ok(()) => wrap_result(groups_put(app, &params)),
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
+        "admin.groups.delete" => {
+            match require_authority(app, sessions, ctx, &params, Authority::Admin) {
+                Ok(()) => wrap_result(groups_delete(app, &params)),
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
+        "admin.groups.setMembers" => {
+            match require_authority(app, sessions, ctx, &params, Authority::Admin) {
+                Ok(()) => wrap_result(groups_set_members(app, &params)),
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
+        "admin.accounts.create" => {
+            match require_authority(app, sessions, ctx, &params, Authority::Admin) {
+                Ok(()) => wrap_result(account_create(app, &params).await),
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
+        "admin.accounts.setPassword" => {
+            match require_authority(app, sessions, ctx, &params, Authority::Admin) {
+                Ok(()) => wrap_result(account_set_password(app, &params).await),
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
+        "admin.domains.put" => {
+            match require_authority(app, sessions, ctx, &params, Authority::Admin) {
+                Ok(()) => wrap_result(domain_put(app, &params).await),
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
+        "admin.domains.delete" => {
+            match require_authority(app, sessions, ctx, &params, Authority::Admin) {
+                Ok(()) => wrap_result(domain_delete(app, &params).await),
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
         // The signed-in account's own security surfaces. All four are
         // gated on the mailbox being unlocked (a provider-minted session
         // owes its password before it can change any way in) — the same
@@ -363,22 +405,28 @@ pub async fn dispatch(
         "session.passkeyLogin" => {
             wrap_result(crate::passkey::session_assert(app, sessions, ctx, &params).await)
         }
-        "admin.policy.get" => match require_admin(app, sessions, ctx, &params) {
-            Ok(()) => wrap_result(policy_get(app)),
-            Err(e) => RpcOutcome::App(e),
-        },
-        "admin.policy.put" => match require_admin(app, sessions, ctx, &params) {
-            Ok(()) => wrap_result(policy_put(app, params.clone())),
-            Err(e) => RpcOutcome::App(e),
-        },
+        "admin.policy.get" => {
+            match require_authority(app, sessions, ctx, &params, Authority::Auditor) {
+                Ok(()) => wrap_result(policy_get(app)),
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
+        "admin.policy.put" => {
+            match require_authority(app, sessions, ctx, &params, Authority::Admin) {
+                Ok(()) => wrap_result(policy_put(app, params.clone())),
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
         // The one domain field nothing else could write: `signers_from_env`
         // signs a domain whose state carries `dkim.selector`, and until this
         // method existed the only way to put one there was to hand-edit the
         // state JSON — which is not a channel a deployment's operator has.
-        "admin.domain.dkim.put" => match require_admin(app, sessions, ctx, &params) {
-            Ok(()) => wrap_result(domain_dkim_put(app, &params)),
-            Err(e) => RpcOutcome::App(e),
-        },
+        "admin.domain.dkim.put" => {
+            match require_authority(app, sessions, ctx, &params, Authority::Admin) {
+                Ok(()) => wrap_result(domain_dkim_put(app, &params)),
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
         other => RpcOutcome::Protocol(ProtocolError {
             code: -32601,
             message: format!("method not found: {other}"),
@@ -599,12 +647,13 @@ fn claim_handoff(
     // MUT:whoami-authority-held — the authority the session holds, as
     // `session.whoami` answers it: none while the mailbox password is
     // still owed, whatever the account's flag says.
-    let admin = sessions.is_admin(app.store.as_ref(), &session);
+    let authority = sessions.authority(app.store.as_ref(), &session);
     Ok(json!({
         "token": token,
         "address": session.address.as_str(),
         "display_name": session.display_name,
-        "admin": admin,
+        "authority": authority,
+        "admin": authority == ayane_proto::Authority::Admin,
         "needs_mailbox_password": session.needs_mailbox_password,
         "return_to": handoff.return_to,
     }))
@@ -765,6 +814,7 @@ async fn claim_mailbox(
                     totp: None,
                     passkeys: Vec::new(),
                     passkey_user_handle: None,
+                    role: ayane_proto::AccountRole::User,
                     admin: false,
                 });
                 Ok(())
@@ -1082,11 +1132,18 @@ fn require_mailbox_unlocked(session: Session) -> Result<Session, AppError> {
     Ok(session)
 }
 
-fn require_admin(
+/// The admin gate, graded: the READ channels of the management surface
+/// open to an `Auditor` (a read-only tier — see
+/// [`ayane_proto::AccountRole`]); every WRITE channel still needs an
+/// `Admin`. The session's authority is computed LIVE from the account's
+/// role and its group memberships, so a role flip or a group edit bites
+/// sessions that are already open.
+fn require_authority(
     app: &AppState,
     sessions: &SessionStore,
     ctx: &mut WsContext,
     params: &Value,
+    need: Authority,
 ) -> Result<(), AppError> {
     let session = session_of(sessions, ctx, params)?;
     // MUT:locked-no-admin — the mailbox password is the account's second
@@ -1097,12 +1154,18 @@ fn require_admin(
     if session.mailbox_locked() {
         return Err(mailbox_locked());
     }
-    // Live account lookup: an admin grant (or its withdrawal) applies to
+    // Live account lookup: a grant (or its withdrawal) applies to
     // sessions already open.
-    if sessions.is_admin(app.store.as_ref(), &session) {
+    if sessions.authority(app.store.as_ref(), &session) >= need {
         Ok(())
     } else {
-        Err(AppError::new("Admin.Forbidden", "admin account required"))
+        Err(AppError::new(
+            "Admin.Forbidden",
+            match need {
+                Authority::Admin => "admin account required",
+                _ => "auditor authority required",
+            },
+        ))
     }
 }
 
@@ -2186,14 +2249,22 @@ pub(crate) fn update_state(
     }
 }
 
-/// Flip one account's administrator grant WITHOUT touching its password
-/// (the whole-state PUT would demand every password; a role change is not
-/// a credential change).
-fn set_account_admin(app: &AppState, params: &Value) -> Result<Value, AppError> {
+/// Set one account's role WITHOUT touching its password (the whole-state
+/// PUT would demand every password; a role change is not a credential
+/// change). The role is the account's baseline authority; groups lift it
+/// further, and this is the only channel that can carry `Admin` — see
+/// [`ayane_proto::AccountRole`] for why the top tier is not
+/// group-grantable.
+fn set_account_role(app: &AppState, params: &Value) -> Result<Value, AppError> {
     let address = required(params, "address")?;
     let address = ayane_proto::Address::parse(&address)
         .map_err(|e| AppError::new("Admin.MalformedState", e.to_string()))?;
-    let admin = params.get("admin").and_then(Value::as_bool) == Some(true);
+    let role = parse_role(params).ok_or_else(|| {
+        AppError::new(
+            "Admin.MalformedParams",
+            "role must be one of \"user\" | \"auditor\" | \"admin\"",
+        )
+    })?;
     // MUT:locked-admin-write — the flip reads and writes under the store's
     // lock; an unlocked load → save here wrote back a snapshot from before
     // a link committed meanwhile and dropped it.
@@ -2201,7 +2272,8 @@ fn set_account_admin(app: &AppState, params: &Value) -> Result<Value, AppError> 
         let mut found = false;
         for account in &mut stored.desired.accounts {
             if account.address == address {
-                account.admin = admin;
+                account.role = role;
+                account.admin = role == ayane_proto::AccountRole::Admin;
                 found = true;
             }
         }
@@ -2212,7 +2284,154 @@ fn set_account_admin(app: &AppState, params: &Value) -> Result<Value, AppError> 
             .desired
             .validate()
             .map_err(|e| AppError::new("Admin.StateRejected", e.to_string()))?;
-        Ok(json!({ "saved": true, "address": address.as_str(), "admin": admin }))
+        Ok(json!({
+            "saved": true,
+            "address": address.as_str(),
+            "role": role,
+            "admin": role == ayane_proto::AccountRole::Admin,
+        }))
+    })
+}
+
+/// Read a `"user" | "auditor" | "admin"` role string off the params.
+/// `None` when the param is absent (callers decide their own fallback);
+/// malformed values are the CALLER's error to name, so `set_role` can
+/// refuse and `create` can fall back to the legacy bool.
+fn parse_role(params: &Value) -> Option<ayane_proto::AccountRole> {
+    match params.get("role") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => match s.as_str() {
+            "user" => Some(ayane_proto::AccountRole::User),
+            "auditor" => Some(ayane_proto::AccountRole::Auditor),
+            "admin" => Some(ayane_proto::AccountRole::Admin),
+            _ => None,
+        },
+        Some(_) => None,
+    }
+}
+
+// ── the groups slice: the 用户组 module's three channels ────────────────
+//
+// The same narrow shape as the accounts/domains windows: one entity per
+// call, written and applied in the same round trip. Membership rides
+// INSIDE the group (the snapshot state has no partial rows), and the
+// effective authority is computed live at gate time, so a group edit
+// bites every open session immediately.
+
+/// `admin.groups.put {id?, name, grant}` — create a group, or rename /
+/// re-grant the group `id` names. The id is minted here; a rename never
+/// re-keys memberships.
+fn groups_put(app: &AppState, params: &Value) -> Result<Value, AppError> {
+    let name = required(params, "name")?.trim().to_owned();
+    let grant = match params.get("grant") {
+        None | Some(Value::Null) => ayane_proto::GroupGrant::User,
+        Some(Value::String(s)) => match s.as_str() {
+            "user" => ayane_proto::GroupGrant::User,
+            "auditor" => ayane_proto::GroupGrant::Auditor,
+            other => {
+                return Err(AppError::new(
+                    "Admin.MalformedParams",
+                    format!("grant must be \"user\" | \"auditor\", got {other:?}"),
+                ))
+            }
+        },
+        Some(_) => {
+            return Err(AppError::new(
+                "Admin.MalformedParams",
+                "grant must be a string",
+            ))
+        }
+    };
+    let id = match params.get("id").and_then(Value::as_str) {
+        Some(raw) => Some(
+            uuid::Uuid::parse_str(raw)
+                .map_err(|_| AppError::new("Admin.MalformedParams", "id must be a uuid"))?,
+        ),
+        None => None,
+    };
+    // MUT:locked-admin-write — same lock discipline as every narrow write.
+    update_state(app, &mut |stored| {
+        let groups = &mut stored.desired.groups;
+        match id {
+            Some(id) => {
+                let group = groups
+                    .iter_mut()
+                    .find(|group| group.id == id)
+                    .ok_or_else(|| AppError::new("Admin.MalformedState", "no such group"))?;
+                group.name = name.clone();
+                group.grant = grant;
+            }
+            None => groups.push(ayane_proto::RbacGroup {
+                id: uuid::Uuid::new_v4(),
+                name: name.clone(),
+                grant,
+                members: Vec::new(),
+            }),
+        }
+        stored
+            .desired
+            .validate()
+            .map_err(|e| AppError::new("Admin.StateRejected", e.to_string()))?;
+        Ok(json!({ "saved": true, "name": name, "grant": grant }))
+    })
+}
+
+/// `admin.groups.delete {id}` — drop the group. Its memberships go with
+/// it (they live inside it), so every member's effective authority falls
+/// back to its own role immediately.
+fn groups_delete(app: &AppState, params: &Value) -> Result<Value, AppError> {
+    let id = required(params, "id")?;
+    let id = uuid::Uuid::parse_str(&id)
+        .map_err(|_| AppError::new("Admin.MalformedParams", "id must be a uuid"))?;
+    update_state(app, &mut |stored| {
+        let before = stored.desired.groups.len();
+        stored.desired.groups.retain(|group| group.id != id);
+        if stored.desired.groups.len() == before {
+            return Err(AppError::new("Admin.MalformedState", "no such group"));
+        }
+        stored
+            .desired
+            .validate()
+            .map_err(|e| AppError::new("Admin.StateRejected", e.to_string()))?;
+        Ok(json!({ "deleted": true }))
+    })
+}
+
+/// `admin.groups.setMembers {id, members}` — the group's member roster,
+/// wholesale (the editor holds the full set; a diff-based pair of
+/// add/remove channels would be two ways to write one fact). Member ids
+/// must name real accounts (`validate` refuses orphans too).
+fn groups_set_members(app: &AppState, params: &Value) -> Result<Value, AppError> {
+    let id = required(params, "id")?;
+    let id = uuid::Uuid::parse_str(&id)
+        .map_err(|_| AppError::new("Admin.MalformedParams", "id must be a uuid"))?;
+    let members = params
+        .get("members")
+        .and_then(Value::as_array)
+        .ok_or_else(|| AppError::new("Admin.MalformedParams", "members must be an array of uuids"))?
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .and_then(|raw| uuid::Uuid::parse_str(raw).ok())
+                .ok_or_else(|| {
+                    AppError::new("Admin.MalformedParams", "members must be an array of uuids")
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    update_state(app, &mut |stored| {
+        let group = stored
+            .desired
+            .groups
+            .iter_mut()
+            .find(|group| group.id == id)
+            .ok_or_else(|| AppError::new("Admin.MalformedState", "no such group"))?;
+        group.members = members.clone();
+        stored
+            .desired
+            .validate()
+            .map_err(|e| AppError::new("Admin.StateRejected", e.to_string()))?;
+        Ok(json!({ "saved": true, "members": members.len() }))
     })
 }
 
@@ -2270,7 +2489,16 @@ async fn account_create(app: &AppState, params: &Value) -> Result<Value, AppErro
         .get("quota_bytes")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let admin = params.get("admin").and_then(Value::as_bool) == Some(true);
+    // The role param names the ladder tier ("user" | "auditor" | "admin");
+    // the legacy `admin` bool keeps its meaning when `role` is absent, the
+    // way every stored snapshot folds it.
+    let role = parse_role(params).unwrap_or_else(|| {
+        if params.get("admin").and_then(Value::as_bool) == Some(true) {
+            ayane_proto::AccountRole::Admin
+        } else {
+            ayane_proto::AccountRole::User
+        }
+    });
     update_state(app, &mut |stored| {
         let display_name = display_name.clone();
         let hash = hash.clone();
@@ -2299,7 +2527,8 @@ async fn account_create(app: &AppState, params: &Value) -> Result<Value, AppErro
             address: address.clone(),
             display_name,
             quota_bytes,
-            admin,
+            role,
+            admin: role == ayane_proto::AccountRole::Admin,
             totp: None,
             passkeys: Vec::new(),
             passkey_user_handle: None,
@@ -2765,7 +2994,7 @@ fn policy_put(app: &AppState, params: Value) -> Result<Value, AppError> {
         })
         .transpose()?;
     // MUT:locked-admin-write — one locked read-modify-write, like every
-    // other slice edit (see `set_account_admin`).
+    // other slice edit (see `set_account_role`).
     update_state(app, &mut |stored| {
         stored.desired.policy.allowlist = allowlist.clone();
         stored.desired.policy.denylist = denylist.clone();
@@ -3032,7 +3261,7 @@ fn mcp_put(app: &AppState, params: Value) -> Result<Value, AppError> {
         .unwrap_or_default();
     let rotate = params.get("rotateToken").and_then(Value::as_bool) == Some(true);
     // MUT:locked-admin-write — one locked read-modify-write, like every
-    // other slice edit (see `set_account_admin`).
+    // other slice edit (see `set_account_role`).
     update_state(app, &mut |stored| {
         stored.desired.mcp.tools = tools.clone();
         let minted = if rotate {
@@ -3317,6 +3546,7 @@ mod tests {
                 totp: None,
                 passkeys: Vec::new(),
                 passkey_user_handle: None,
+                role: ayane_proto::AccountRole::User,
                 admin: false,
             }],
             shared: vec![ayane_proto::SharedMailbox {
@@ -3502,6 +3732,7 @@ mod tests {
             quota_bytes: 0,
             totp: None,
             passkeys: Vec::new(),
+            role: ayane_proto::AccountRole::User,
             admin: false,
             passkey_user_handle: None,
         });

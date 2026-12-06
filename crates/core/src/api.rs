@@ -55,7 +55,14 @@ pub struct PutAccount {
     /// Quota in bytes; 0 = unlimited.
     #[serde(default)]
     pub quota_bytes: u64,
-    /// Whether this account administers the service.
+    /// The account's role. Optional: absent folds the legacy `admin`
+    /// bool the same way the stored state does (`true` → admin, else a
+    /// plain user), so existing provisioning bodies keep their meaning.
+    #[serde(default)]
+    pub role: Option<ayane_proto::AccountRole>,
+    /// The legacy admin mirror of `role` (read only when `role` is
+    /// absent). Kept accepted so existing provisioning bodies keep
+    /// working unchanged.
     #[serde(default)]
     pub admin: bool,
     /// The plaintext password to set (hashed, never stored in the clear);
@@ -334,6 +341,7 @@ pub async fn put_state_impl(app: &AppState, body: PutState) -> Result<PutStateAc
         policy: body.policy,
         audit,
         mcp,
+        groups: keep.groups,
     };
     let mut password_hashes = HashMap::with_capacity(body.accounts.len());
 
@@ -372,7 +380,15 @@ pub async fn put_state_impl(app: &AppState, body: PutState) -> Result<PutStateAc
             address: account.address.clone(),
             display_name: account.display_name.clone(),
             quota_bytes: account.quota_bytes,
-            admin: account.admin,
+            role: account.role.unwrap_or(if account.admin {
+                ayane_proto::AccountRole::Admin
+            } else {
+                ayane_proto::AccountRole::User
+            }),
+            admin: account
+                .role
+                .is_some_and(|role| role == ayane_proto::AccountRole::Admin)
+                || (account.role.is_none() && account.admin),
             totp,
             passkeys: existing_passkeys
                 .get(account.address.as_str())

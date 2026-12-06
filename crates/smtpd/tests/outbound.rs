@@ -67,6 +67,7 @@ fn listener_state() -> DesiredState {
         quota_bytes: 0,
         totp: None,
         passkeys: Vec::new(),
+        role: ayane_proto::AccountRole::User,
         admin: false,
         passkey_user_handle: None,
     });
@@ -237,6 +238,7 @@ async fn a_message_for_a_remote_domain_lands_in_that_hosts_maildir() {
             quota_bytes: 0,
             totp: None,
             passkeys: Vec::new(),
+            role: ayane_proto::AccountRole::User,
             admin: false,
             passkey_user_handle: None,
         }];
