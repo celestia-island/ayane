@@ -56,9 +56,13 @@ function declaredClasses(): string[] {
  * here, which would silently become the only definition once the owner is
  * converted and its scoped rule changes with it.
  */
+// The teleport lanes (card-loading, dialog-form) are NOT listed here:
+// this sheet declares them GLOBALLY on purpose — the account page's
+// dialogs teleport to the document body, outside the page wrapper, and
+// the old owners are lazy chunks a direct visit to this route never
+// loads (the round-1 finding). Their brace pins live with the other
+// declarations below.
 const OWNED_ELSEWHERE: Record<string, string> = {
-  "ay-card-loading": "NetListsView.vue / NetMcpView.vue scoped blocks (identical rule)",
-  "ay-dialog-form": "NetListsView.vue / UsersView.vue scoped blocks (identical rule)",
   // app.css is the app-wide layer every view resolves against (the same
   // sheets App.tsx imports); the SFC's scoped block never declared these,
   // so they were already global before the conversion.
@@ -106,6 +110,11 @@ describe("every live class resolves against a declared rule", () => {
         `.ay-page .${name} {`,
       );
     }
+    // The teleport lanes at their braces too — the round-1 S1: a direct
+    // visit to this route loads no other view's sheet, so these two MUST
+    // be declared here.
+    expect(SHEET).toContain(".ay-card-loading {");
+    expect(SHEET).toContain(".ay-dialog-form {");
   });
 
   it("the sheet keeps no scoped-only or :deep() syntax", () => {

@@ -40,6 +40,8 @@ describe("the linked sign-ins roster's empty slot", () => {
     expect(body).toContain('t("account.linked.none")');
     // MUT:linked-none-is-panel — the negative pin catches the bare-line
     // swap outright.
-    expect(body).not.toContain("<p ");
+    // `<p` without a trailing space: a BARE `<p>text</p>` is exactly the
+    // "bare text line" form the MUT names.
+    expect(body).not.toMatch(/<p[\s>]/);
   });
 });

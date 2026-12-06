@@ -275,3 +275,58 @@ describe("the claim form's locked-mailbox lane", () => {
     }
   });
 });
+
+describe("the handoff lane's locked-mailbox bridge", () => {
+  it("a handoff that needs the mailbox password opens the unlock card with the address", async () => {
+    // claim()'s `needs_mailbox_password` arm arms the SAME unlock context
+    // the registration submit's arm does (slice A's residual: the source
+    // pins alone missed a conversion that dropped both assignments there,
+    // 142 green). This drives the ?handoff= lane — the claim() function —
+    // and pins the unlock card, the route the password proof takes, and
+    // the absence of the login fallback.
+    // MUT:claim-handoff-unlock-context — deleting EITHER assignment from
+    // claim()'s needs_mailbox_password branch reddens this (the unlock
+    // title falls back and the route flips to session.login).
+    const calls: string[] = [];
+    const restore = stubRpc({
+      "session.claimHandoff": {
+        token: "tok",
+        address: "hm@example.test",
+        display_name: "hm",
+        needs_mailbox_password: true,
+        return_to: null,
+      },
+      "session.unlockMailbox": { totp_required: false },
+    });
+    const spied = rpc as unknown as { call: typeof rpc.call };
+    const inner = spied.call;
+    spied.call = (async (method: string) => {
+      calls.push(method);
+      return await (inner as (m: string) => Promise<unknown>)(method);
+    }) as typeof rpc.call;
+    try {
+      const view = await mountAt(LoginView, "/login?handoff=tok");
+      await settle();
+      // The handoff skips the claim card entirely: the unlock card is up.
+      expect(text(view)).toContain(t("login.unlock.title"));
+      expect(text(view)).toContain("hm@example.test");
+      // The password factor submits to the UNLOCK lane.
+      const password = view.querySelector('input[name="mfa-verify-password"]') as HTMLInputElement | null;
+      expect(password, "the unlock card asks for the mailbox password").not.toBeNull();
+      password!.value = "pw";
+      password!.dispatchEvent(new Event("input"));
+      await settle();
+      const verifyButton = [...view.querySelectorAll("button")].find((button) =>
+        (button.textContent ?? "").includes("Verify"),
+      ) as HTMLButtonElement | null;
+      expect(verifyButton, "the verify card renders its submit").not.toBeNull();
+      verifyButton!.click();
+      await settle();
+      expect(calls, "the proof took the unlock lane").toContain("session.unlockMailbox");
+      expect(calls, "no login fallback").not.toContain("session.login");
+    } finally {
+      spied.call = inner;
+      restore();
+    }
+  });
+});

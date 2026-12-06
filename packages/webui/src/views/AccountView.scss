@@ -8,22 +8,28 @@
 
    The vue scoped compiler used to give every rule a per-component data
    attribute, which kept even a GENERIC name private to the component.
-   This sheet is global, so a shared name would leak across views. Two
-   names here are lived-in vocabulary that OTHER views style in their own
-   scoped sheets: the card-loading lane and the dialog-form stack. For
-   those two this sheet deliberately declares NOTHING — their owning
-   sheets (still vue SFCs at this time) serve them, and a global copy
-   here would become the only definition once those owners convert and
-   their scoped rules disappear with the compiler that added them.
+   This sheet is global, so shared names are handled explicitly:
 
-   Every other live class is namespaced under the page wrapper class (the
-   HkScrollContainer viewport class, which also contains the secondary
-   windows' teleported DOM), written at its own brace below.
+   - the card-loading lane and the dialog-form stack are declared HERE,
+     GLOBALLY (no wrapper): the account page's dialogs teleport to the
+   document body — OUTSIDE the page wrapper — so a wrapper-prefixed rule
+   would never reach them, and a wrapper-less global copy is the only
+   rule a direct visit to this route can load (the rule's old owners are
+   lazy route chunks this route never fetches — the round-1 finding).
+     Their values are byte-identical to the owning sheets', so wherever
+     those owners' scoped rules ALSO apply, the double application is
+     invisible. When those owners convert and their scoped copies
+     disappear, these global rules become the only definitions — the
+     intended end state.
+   - every other live class is namespaced under the page wrapper class
+     (the HkScrollContainer viewport class), pinned at its own brace by
+     the style contract test.
 
-   The style contract test fails if any class the render writes goes
-   undeclared AND unowned — so a later slice cannot quietly drop a lane
-   this page renders, and a one-sided rename (changing the sheet but not
-   the render, or the reverse) strands the class into that same failure. */
+   The style contract fails if any class the render writes goes
+   undeclared AND unowned, and requires the two teleport-lane rules at
+   their braces — so neither a dropped rule nor a one-sided rename
+   strands a live class. */
+
 
 
 /* The two page-level notices sit in the same centred column as the
@@ -113,4 +119,19 @@
   border-radius: 8px;
   background: rgb(var(--color-surface));
   border: 1px solid rgb(var(--color-border) / 60%);
+}
+
+/* The card-loading lane and the dialog-form stack: declared GLOBALLY
+   (see the disposition above — the account page's dialogs teleport to
+   the document body, outside the page wrapper, and the old owners are
+   lazy chunks a direct visit never loads). Values byte-identical to the
+   owning sheets'. */
+.ay-card-loading {
+  padding: var(--space-12, 0.75rem) var(--space-16, 1rem);
+}
+
+.ay-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12, 0.75rem);
 }
