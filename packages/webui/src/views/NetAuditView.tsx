@@ -250,15 +250,38 @@ export default defineComponent({
                                   disabled={busy.value || !canAdmin.value}
                                   label={t("net.audit.enabledRow")}
                                 />
-                                canAdmin.value ? (
+                                {canAdmin.value ? (
                                   <HkRowActions
                                     size={28}
                                     items={[{ key: "edit", label: t("admin.edit") }]}
                                     onSelect={() => openKeywords()}
                                   />
-                                ) : null
+                                ) : null}
                               </>
                             ),
+                          }}
+                        </HkListRow>
+                        <HkListRow
+                          icon={Sparkles} iconTone="muted"
+                          title={t("net.audit.ai")}
+                          subtitle={aiSubtitle.value}
+                        >
+                          {{
+                            // The AI leg had a window and a subtitle but no
+                            // row to open it from: `openAi()` had zero
+                            // callers and `aiSubtitle` zero readers, so the
+                            // AI settings surface was unreachable for every
+                            // session (found while pinning NetAudit's gates).
+                            // The row's ⋯ is the page's own idiom for "the
+                            // form lives in a secondary window".
+                            trailing: () =>
+                              canAdmin.value ? (
+                                <HkRowActions
+                                  size={28}
+                                  items={[{ key: "edit", label: t("admin.edit") }]}
+                                  onSelect={() => openAi()}
+                                />
+                              ) : null,
                           }}
                         </HkListRow>
                         <HkListRow

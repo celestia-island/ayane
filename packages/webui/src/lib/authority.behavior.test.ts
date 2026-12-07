@@ -6,6 +6,10 @@ import { rpc } from "./rpc";
 import { useAuthority } from "./authority";
 
 const mounted: Array<{ app: App; container: HTMLElement }> = [];
+/** Hand-assigned `rpc.call` patches to undo — `vi.restoreAllMocks()` does NOT
+ *  restore a hand-assigned property, so a red assertion before cleanup()
+ *  used to leak the stub into the rest of the file (round-11 S3). */
+const patched: Array<() => void> = [];
 
 /** A `useAuthority()` needs a component context for `onMounted`: mount a
  *  minimal host and hand back the composable's result. */
@@ -17,6 +21,11 @@ function withAuthority(authorityAnswer: unknown): { authority: unknown; canAdmin
     if (authorityAnswer instanceof Error) throw authorityAnswer;
     return authorityAnswer;
   }) as typeof rpc.call;
+  // Registered AFTER the assignment so even a throwing assertion before
+  // cleanup() cannot leave the patch behind.
+  patched.push(() => {
+    spied.call = original;
+  });
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: "/:rest(.*)*", component: { render: () => null } }],
@@ -55,6 +64,7 @@ function withAuthority(authorityAnswer: unknown): { authority: unknown; canAdmin
 }
 
 afterEach(() => {
+  for (const restore of patched.splice(0)) restore();
   for (const entry of mounted.splice(0)) {
     entry.app.unmount();
     entry.container.remove();

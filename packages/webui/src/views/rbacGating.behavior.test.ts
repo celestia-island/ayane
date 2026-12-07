@@ -35,7 +35,14 @@ async function settle(rounds = 6): Promise<void> {
 async function mountAt(component: unknown, path: string): Promise<HTMLElement> {
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: "/:rest(.*)*", component: { render: () => null } }],
+    // The REAL route shape UsersView reads: `admin/:module` is what fills
+    // `route.params.module` (its `activeModule`). A bare catch-all leaves
+    // that param undefined, so every mount silently fell back to the
+    // accounts module — a domains/groups-only regression was invisible.
+    routes: [
+      { path: "/admin/:module", component: { render: () => null } },
+      { path: "/:rest(.*)*", component: { render: () => null } },
+    ],
   });
   await router.push(path);
   await router.isReady();
@@ -126,7 +133,7 @@ describe("UsersView's write controls follow the session authority", () => {
       },
     });
     try {
-      const view = await mountAt(UsersView, "/account/users");
+      const view = await mountAt(UsersView, "/admin/accounts");
       const button = roleTrigger(view);
       expect(button, "the role selector's trigger renders").not.toBeNull();
       expect(button!.disabled, "the auditor's role trigger is disabled").toBe(true);
@@ -145,7 +152,7 @@ describe("UsersView's write controls follow the session authority", () => {
       },
     });
     try {
-      const view = await mountAt(UsersView, "/account/users");
+      const view = await mountAt(UsersView, "/admin/accounts");
       const button = roleTrigger(view);
       expect(button, "the role selector's trigger renders for an admin too").not.toBeNull();
       expect(button!.disabled, "the admin's role trigger is enabled").toBe(false);
@@ -214,9 +221,17 @@ describe("UsersView's write controls follow the session authority", () => {
       },
     });
     try {
-      const view = await mountAt(UsersView, "/account/users");
-      const triggers = await rowActionTriggers(view);
-      expect(triggers, "an auditor sees no row-action trigger on any table").toEqual([]);
+      // ALL THREE TABLES, not just accounts: `activeModule` is
+      // route-derived and the three tables are mutually exclusive, so a
+      // single mount can only ever exercise one of them (round-11's S3 —
+      // a domains/groups-only regression was invisible).
+      // MUT:users-manageable-gate — any table reverting to the bare prop
+      // reddens its own route here.
+      for (const route of ["/admin/accounts", "/admin/domains", "/admin/groups"]) {
+        const view = await mountAt(UsersView, route);
+        const triggers = await rowActionTriggers(view);
+        expect(triggers, `an auditor sees no row-action trigger on ${route}`).toEqual([]);
+      }
     } finally {
       stub.restore();
     }
@@ -234,6 +249,26 @@ describe("UsersView's write controls follow the session authority", () => {
     expect(gateLine(users, "visible: () =>")).toBe(
       'visible: () => activeModule.value !== "dns" && canAdmin.value',
     );
+    // The 14 dialog/footer write gates UsersView carries inside its
+    // windows: three homogeneous shapes, pinned by EXACT COUNT. A count
+    // pin is spelling-independent for this population — removing a gate,
+    // appending `|| true`, or replacing the expression with `false` all
+    // change the count (round-11's open ledger; the 9 + 5 + 1 breakdown
+    // is the honest census).
+    // MUT:users-dialog-gate-count — deleting or re-wording any of these
+    // gates reddens here.
+    expect(
+      users.match(/disabled=\{!canAdmin\.value\}/g)?.length,
+      "nine plain dialog gates carry !canAdmin",
+    ).toBe(9);
+    expect(
+      users.match(/disabled=\{busy\.value \|\| !canAdmin\.value\}/g)?.length,
+      "five busy-composite gates carry !canAdmin",
+    ).toBe(5);
+    expect(
+      users.match(/!canAdmin\.value \? "ay-dialog-disabled" : ""/g)?.length,
+      "the read-only window class is bound under canAdmin",
+    ).toBe(1);
   });
 
   it("flipping canAdmin to a constant OPENS the auditor's action (the round-2 survivor, now covered)", async () => {
