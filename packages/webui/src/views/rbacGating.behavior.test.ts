@@ -59,16 +59,28 @@ const labelOf = (sw: Element) => sw.getAttribute("aria-label") ?? "";
 
 /** Poll for a DOM predicate with a deadline — settle-sleeps race the
  *  table's async render (the row-action trigger appears well after the
- *  first paints), and a fixed sleep made the manageable pin pass
- *  vacuously on BOTH sessions (round-9's finding). */
-async function pollUntil<T>(probe: () => T, deadlineMs = 800): Promise<T> {
+ *  first paints; a fixed sleep made the manageable pin pass vacuously on
+ *  BOTH sessions — round-9's finding). Returns the LAST observed value
+ *  (the steady state, not an early sample). */
+async function pollUntil<T>(probe: () => T, deadlineMs = 1500): Promise<T> {
   const start = Date.now();
   let latest = probe();
   while (Date.now() - start < deadlineMs) {
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await new Promise((resolve) => setTimeout(resolve, 40));
     latest = probe();
   }
   return latest;
+}
+
+/** The three admin tables' live row-action triggers under a mounted
+ *  session — the BEHAVIORAL face of the `manageable` function gate
+ *  (hikari's rowManageMode() renders no trigger when gate(row) is falsy). */
+async function rowActionTriggers(view: HTMLElement): Promise<HTMLButtonElement[]> {
+  return pollUntil(() =>
+    [...view.querySelectorAll("button")].filter(
+      (b) => (b.getAttribute("aria-label") ?? "") === "Row actions",
+    ),
+  );
 }
 
 /** The NORMALIZED text of the line carrying `needle`: whitespace collapsed,
@@ -179,6 +191,35 @@ describe("UsersView's write controls follow the session authority", () => {
       users.match(/manageable=\{\(row: unknown\) => canAdmin\.value\}/g)?.length,
       "all three tables gate manageability by the session authority",
     ).toBe(3);
+    // BEHAVIORAL half (round-10 S3-c: the source count alone cannot see a
+    // shape-preserving regression): an auditor mount renders NO live
+    // row-action trigger on any of the three tables (accounts carries the
+    // one seeded row; domains/groups render headers with no seed). The
+    // poll rides the table's async render to its steady state.
+    const stub = stubRecordingRpc({
+      "session.whoami": AUDITOR_WHO,
+      "admin.state.get": {
+        accounts: [
+          {
+            id: "acc-1",
+            address: "staff@example.test",
+            display_name: "Staff",
+            quota_bytes: 1073741824,
+            role: "user",
+            admin: false,
+          },
+        ],
+        groups: [{ id: "g1", name: "ops", grant: "auditor", members: [] }],
+        domains: [{ name: "example.test", catch_all: null, enabled: true }],
+      },
+    });
+    try {
+      const view = await mountAt(UsersView, "/account/users");
+      const triggers = await rowActionTriggers(view);
+      expect(triggers, "an auditor sees no row-action trigger on any table").toEqual([]);
+    } finally {
+      stub.restore();
+    }
     // the create/edit draft's role, and its disabled gate must sit in the
     // same element block. A bare substring would bind to ANY of the nine
     // `disabled={!canAdmin.value}` gates in this file — the dialog gate
