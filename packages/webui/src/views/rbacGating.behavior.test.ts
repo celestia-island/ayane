@@ -14,16 +14,11 @@ type RpcAnswer = Record<string, unknown>;
 
 /** The stub transport: records every method for route assertions, answers
  *  from the map. */
-function stubRecordingRpc(answers: Record<string, unknown>): { restore: () => void; calls: string[] } {
+function stubRecordingRpc(answers: Record<string, unknown>): { restore: () => void } {
   const original = rpc.call;
-  const calls: string[] = [];
   const spied = rpc as unknown as { call: typeof original };
-  spied.call = (async (method: string) => {
-    calls.push(method);
-    return answers[method] ?? null;
-  }) as typeof rpc.call;
+  spied.call = (async (method: string) => answers[method] ?? null) as typeof rpc.call;
   return {
-    calls,
     restore: () => {
       spied.call = original;
     },
@@ -54,21 +49,15 @@ async function mountAt(component: unknown, path: string): Promise<HTMLElement> {
   return container;
 }
 
-function text(node: HTMLElement): string {
-  return (node.textContent ?? "").replace(/\s+/g, " ").trim();
-}
-
-/** A disabled count across the mounted view: the write controls an
- *  auditor must see CLOSED. */
-function disabledCount(node: HTMLElement): number {
-  return node.querySelectorAll("button:disabled, [aria-disabled='true']").length;
-}
-
 /** The account page's whoami: an AUDITOR — every admin write gate closed. */
 const AUDITOR_WHO = { address: "a@example.test", display_name: "Aud", admin: false, needs_mailbox_password: false, totp_enabled: false, authority: "auditor" };
 /** The account page's whoami: an ADMIN — every gate open. */
 const ADMIN_WHO = { address: "a@example.test", display_name: "Adm", admin: true, needs_mailbox_password: false, totp_enabled: false, authority: "admin" };
 const EMPTY_STATE: RpcAnswer = { identities: [], domains: [] };
+
+/** HkSwitch's aria-label — the TRANSLATED t(row.label) / the RPC method
+ *  name, which is what the checked/disabled assertions anchor on. */
+const labelOf = (sw: Element) => sw.getAttribute("aria-label") ?? "";
 
 afterEach(() => {
   for (const entry of mounted.splice(0)) {
@@ -170,16 +159,25 @@ describe("NetListsView's write controls follow the session authority", () => {
           "an auditor cannot operate the variant switches",
         ).toBe(true);
       }
-      // Each switch's LABEL binds it to its server key: HkSwitch's
-      // aria-label renders the TRANSLATED label (t(row.label)), and the
-      // four en tails are dots/plus/dots/plus — a stub/reducer mismatch
-      // would shuffle these.
-      for (const tail of ["dots", "plus"]) {
-        expect(
-          switches.filter((sw) => (sw.getAttribute("aria-label") ?? "").includes(tail)).length,
-          `two switches carry the ${tail} label`,
-        ).toBe(2);
-      }
+      // Each switch's LABEL binds it to its server key: the aria-label is
+      // the TRANSLATED t(row.label) ("Inbound · dots" et al), so a stub
+      // with invented keys shuffles BOTH the labels and the checked set.
+      expect(switches.map(labelOf).sort()).toEqual([
+        "Inbound · dots",
+        "Inbound · plus",
+        "Outbound · dots",
+        "Outbound · plus",
+      ]);
+      // The CHECKED state is the payload-to-UI binding (round-3's S2-a:
+      // invented keys left this unasserted — a payload that never applies
+      // passed 7/7 while every switch silently rendered false). The stub's
+      // true keys are inbound_dots + outbound_plus, and the DOM must say
+      // exactly those two.
+      const checked = switches.filter((sw) => (sw as HTMLInputElement).checked).map(labelOf).sort();
+      expect(checked, "checked switches mirror the stub's true keys").toEqual([
+        "Inbound · dots",
+        "Outbound · plus",
+      ]);
     } finally {
       stub.restore();
     }
@@ -202,12 +200,12 @@ describe("NetListsView's write controls follow the session authority", () => {
         switches.every((sw) => !(sw as HTMLInputElement).disabled),
         "every switch is enabled for an admin",
       ).toBe(true);
-      for (const tail of ["dots", "plus"]) {
-        expect(
-          switches.filter((sw) => (sw.getAttribute("aria-label") ?? "").includes(tail)).length,
-          `two switches carry the ${tail} label`,
-        ).toBe(2);
-      }
+      expect(switches.map(labelOf).sort()).toEqual([
+        "Inbound · dots",
+        "Inbound · plus",
+        "Outbound · dots",
+        "Outbound · plus",
+      ]);
     } finally {
       stub.restore();
     }
@@ -243,8 +241,12 @@ describe("NetMcpView's write controls follow the session authority", () => {
       // enables render CHECKED, so a payload change is visible in the DOM
       // (round-3's S0: `tools: 42` crashed the render path instead of
       // showing a wrong checked state — a crash that proves nothing).
-      const checked = toggles.filter((sw) => (sw as HTMLInputElement).checked);
-      expect(checked.length, "enabled tools render checked").toBe(2);
+      const checked = toggles.filter((sw) => (sw as HTMLInputElement).checked)
+        .map((sw) => sw.getAttribute("aria-label") ?? "").sort();
+      expect(checked, "exactly the stub's tools render checked").toEqual([
+        "state.get",
+        "state.put",
+      ]);
     } finally {
       stub.restore();
     }
@@ -260,11 +262,14 @@ describe("NetMcpView's write controls follow the session authority", () => {
       await settle();
       const toggles = [...view.querySelectorAll("input[type='checkbox'], [role='switch']")];
       const enabled = toggles.filter((sw) => !(sw as HTMLInputElement).disabled);
-      expect(enabled.length, "an admin can operate the toggles").toBeGreaterThan(0);
+      // The whole CATALOG renders (four tool rows) and an admin operates
+      // every one of them.
+      expect(enabled.length, "an admin can operate every toggle").toBe(4);
       // The checked state rides the TOOLS (the server's answer), not the
-      // session authority: both sessions see the same two checked.
-      const checked = toggles.filter((sw) => (sw as HTMLInputElement).checked);
-      expect(checked.length).toBe(2);
+      // session authority: both sessions see exactly the same two checked.
+      const checked = toggles.filter((sw) => (sw as HTMLInputElement).checked)
+        .map((sw) => sw.getAttribute("aria-label") ?? "").sort();
+      expect(checked).toEqual(["state.get", "state.put"]);
     } finally {
       stub.restore();
     }
