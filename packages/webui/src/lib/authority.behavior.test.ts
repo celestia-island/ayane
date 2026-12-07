@@ -6,6 +6,13 @@ import { rpc } from "./rpc";
 import { useAuthority } from "./authority";
 
 const mounted: Array<{ app: App; container: HTMLElement }> = [];
+/** Hand-assigned `rpc.call` patches to undo — `vi.restoreAllMocks()` does NOT
+ *  restore a hand-assigned property, so a red assertion before cleanup()
+ *  used to leak the stub into the rest of the file (round-11 S3). */
+const patched: Array<() => void> = [];
+/** Set by the leak-guard test: whether the stub was still installed when
+ *  the test body ended (the drain runs in afterEach, before the NEXT test). */
+let leakedGuard = false;
 
 /** A `useAuthority()` needs a component context for `onMounted`: mount a
  *  minimal host and hand back the composable's result. */
@@ -17,6 +24,11 @@ function withAuthority(authorityAnswer: unknown): { authority: unknown; canAdmin
     if (authorityAnswer instanceof Error) throw authorityAnswer;
     return authorityAnswer;
   }) as typeof rpc.call;
+  // Registered AFTER the assignment so even a throwing assertion before
+  // cleanup() cannot leave the patch behind.
+  patched.push(() => {
+    spied.call = original;
+  });
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: "/:rest(.*)*", component: { render: () => null } }],
@@ -55,11 +67,37 @@ function withAuthority(authorityAnswer: unknown): { authority: unknown; canAdmin
 }
 
 afterEach(() => {
+  for (const restore of patched.splice(0)) restore();
   for (const entry of mounted.splice(0)) {
     entry.app.unmount();
     entry.container.remove();
   }
   vi.restoreAllMocks();
+});
+
+describe("the authority harness cannot leak its stub", () => {
+  it("a throwing assertion before cleanup() still restores rpc.call", async () => {
+    // The withAuthority() helper patches `rpc.call` by hand, and
+    // `vi.restoreAllMocks()` cannot undo a hand assignment — so the
+    // module-level `patched` queue + afterEach drain is the only thing
+    // keeping a red assertion from poisoning the rest of this file
+    // (round-1 S3 on the residuals slice: the fix was real but unpinned).
+    // MUT:authority-leak-guard — removing the `patched.push` registration
+    // or the afterEach drain reddens the NEXT test in this file, and this
+    // one documents the contract directly.
+    const realCall = rpc.call;
+    const session = withAuthority({ admin: true, authority: "admin" });
+    expect(rpc.call, "the stub is installed").not.toBe(realCall);
+    // Deliberately do NOT call cleanup(): mimic an assertion that threw
+    // before reaching it. The afterEach drain must restore the real call.
+    expect(session).toBeDefined();
+    leakedGuard = rpc.call !== realCall;
+  });
+
+  it("the next test sees the REAL transport again", () => {
+    expect(leakedGuard, "the previous test left the stub installed").toBe(true);
+    expect(rpc.call.name, "the real call is back").toBe("call");
+  });
 });
 
 describe("useAuthority derives the panel's write gate from the whoami ladder", () => {
