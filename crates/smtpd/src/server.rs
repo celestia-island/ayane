@@ -1810,6 +1810,9 @@ impl Connection {
             if let Some(guard) = &self.config.auth_guard {
                 guard.record_failure(self.peer.ip(), Instant::now());
             }
+            // The value is not echoed here or in the log: `log_verdict` names
+            // an identity only when it is a bare mailbox.
+            authn::log_verdict(&self.peer, identity, false);
             return Outcome::AuthenticationFailed;
         }
         // An address that spent its budget is refused **before the credential
@@ -1830,7 +1833,12 @@ impl Connection {
         }
         let passwords = Arc::clone(&self.config.passwords);
         let identity = self.login_identity(identity);
-        if passwords.verify(&identity, password).await {
+        let accepted = passwords.verify(&identity, password).await;
+        // Both verdicts are logged: a refused login used to leave no trace.
+        // The identity is the one the client attempted and is named only once
+        // it is a bare mailbox (checked above); the password never is.
+        authn::log_verdict(&self.peer, &identity, accepted);
+        if accepted {
             if let Some(guard) = &self.config.auth_guard {
                 guard.record_success(self.peer.ip());
             }
