@@ -57,6 +57,33 @@ const ADMIN_WHO = { address: "a@example.test", display_name: "Adm", admin: true,
  *  name, which is what the checked/disabled assertions anchor on. */
 const labelOf = (sw: Element) => sw.getAttribute("aria-label") ?? "";
 
+/** Poll for a DOM predicate with a deadline — settle-sleeps race the
+ *  table's async render (the row-action trigger appears well after the
+ *  first paints), and a fixed sleep made the manageable pin pass
+ *  vacuously on BOTH sessions (round-9's finding). */
+async function pollUntil<T>(probe: () => T, deadlineMs = 800): Promise<T> {
+  const start = Date.now();
+  let latest = probe();
+  while (Date.now() - start < deadlineMs) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    latest = probe();
+  }
+  return latest;
+}
+
+/** The NORMALIZED text of the line carrying `needle`: whitespace collapsed,
+ *  no trailing comma/comment noise. Whole-line EQUALITY is the structural
+ *  gate pin — unlike a containment substring, ANY change to the expression
+ *  (an `|| true` append, a ternary re-gate, a gate-drop, parenthesising,
+ *  a `!== false` flip) alters the normalized line and reddens. Nine rounds
+ *  of per-spelling rejection regexes kept losing to the next spelling;
+ *  this is the spelling-independent form. */
+function gateLine(source: string, needle: string): string {
+  const line = source.split("\n").find((candidate) => candidate.includes(needle));
+  expect(line, `a line carrying ${JSON.stringify(needle)} exists`).not.toBeUndefined();
+  return line!.replace(/,\s*$/, "").replace(/\s+/g, " ").trim();
+}
+
 afterEach(() => {
   for (const entry of mounted.splice(0)) {
     entry.app.unmount();
@@ -127,25 +154,31 @@ describe("UsersView's write controls follow the session authority", () => {
     // (round-6 S2: `canAdmin.value || true` preserves the needle's shape
     // and silently opens the gate for auditors — containment alone can't
     // see it).
-    expect(netlists).toContain("visible: () => canAdmin.value");
-    expect(netlists).not.toMatch(/visible: \(\) => canAdmin\.value \|\|/);
+    expect(gateLine(netlists, "visible: () =>")).toBe("visible: () => canAdmin.value");
     // The create dialog's submit gate has no literal of its own to lean
     // on — pin its full exact shape (round-6 S2: dropping the canAdmin
     // conjunct passed the whole suite).
-    expect(netlists).toContain("disabled={!createDraft.value.trim() || !canAdmin.value}");
-    expect(netlists).not.toContain("disabled={!createDraft.value.trim() }");
+    expect(gateLine(netlists, "disabled={!createDraft.value.trim()")).toBe(
+      "disabled={!createDraft.value.trim() || !canAdmin.value}",
+    );
     const netmcp = (await import("./NetMcpView.tsx?raw")).default;
-    expect(netmcp).toContain("!loadFailed.value && !loading.value && canAdmin.value");
-    // The same two-directional treatment the NetLists header got: a
-    // truthiness-append preserves the needle's shape and silently opens
-    // the gate (round-7 S1 — the NetLists fix's sibling gates).
-    expect(netmcp).not.toMatch(/canAdmin\.value \|\|/);
-    // The PARENTHESISED form `(canAdmin.value) || true` slips the
-    // adjacency regex (round-8 probe): reject any `||` following the
-    // gate however it is wrapped.
-    expect(netmcp).not.toMatch(/\(\s*canAdmin\.value\s*\)\s*\|\|/);
+    // Whole-line equality covers every spelling an append/ternary/
+    // paren/gate-drop can produce — the per-spelling rejections this
+    // replaces (rounds 6-8) each lost to the next spelling.
+    expect(gateLine(netmcp, "visible: () =>")).toBe(
+      "visible: () => !loadFailed.value && !loading.value && canAdmin.value",
+    );
     const users = (await import("./UsersView.tsx?raw")).default;
-    // The ACCOUNT DIALOG's role selector specifically: its modelValue is
+    // The three admin tables' manageability gate: a FUNCTION per row (an
+    // auditor's rows render no row-action trigger) — never the bare prop,
+    // which hikari's rowManageMode() reads as "on" for EVERY session
+    // (round-9's F1: a bare prop posed a live trigger to auditors).
+    // MUT:users-manageable-gate — reverting any table to the bare prop
+    // reddens here.
+    expect(
+      users.match(/manageable=\{\(row: unknown\) => canAdmin\.value\}/g)?.length,
+      "all three tables gate manageability by the session authority",
+    ).toBe(3);
     // the create/edit draft's role, and its disabled gate must sit in the
     // same element block. A bare substring would bind to ANY of the nine
     // `disabled={!canAdmin.value}` gates in this file — the dialog gate
@@ -157,8 +190,9 @@ describe("UsersView's write controls follow the session authority", () => {
     );
     // UsersView's header create gate gets the same append rejection
     // (round-7 S1: the sibling of the NetLists header fix).
-    expect(users).not.toMatch(/visible: \(\) => [^\n]*canAdmin\.value \|\|/);
-    expect(users).not.toMatch(/\(\s*canAdmin\.value\s*\)\s*\|\|/);
+    expect(gateLine(users, "visible: () =>")).toBe(
+      'visible: () => activeModule.value !== "dns" && canAdmin.value',
+    );
   });
 
   it("flipping canAdmin to a constant OPENS the auditor's action (the round-2 survivor, now covered)", async () => {
