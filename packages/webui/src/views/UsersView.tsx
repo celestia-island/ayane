@@ -737,7 +737,7 @@ export default defineComponent({
                     rowKey="address"
                     loading={loading.value}
                     emptyTitle={t("users.noAccounts")}
-                    manageable
+                    manageable={(row: unknown) => canAdmin.value}
                     onManage={(row: Record<string, unknown>, opener: HTMLElement) =>
                       openAccountManage(row as unknown as AccountRow, opener)
                     }
@@ -786,7 +786,7 @@ export default defineComponent({
                     rowKey="name"
                     loading={loading.value}
                     emptyTitle={t("users.noDomains")}
-                    manageable
+                    manageable={(row: unknown) => canAdmin.value}
                     onManage={(row: Record<string, unknown>, opener: HTMLElement) =>
                       openDomainManage(row as unknown as DomainRow, opener)
                     }
@@ -842,7 +842,7 @@ export default defineComponent({
                     rowKey="id"
                     loading={loading.value}
                     emptyTitle={t("users.noGroups")}
-                    manageable
+                    manageable={(row: unknown) => canAdmin.value}
                     {...({ iconTone: "muted" } satisfies TablePageWithIconTone)}
                     onManage={(row: Record<string, unknown>, opener: HTMLElement) =>
                       openGroupManage(row as unknown as GroupRow, opener)
