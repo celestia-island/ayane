@@ -1,6 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 
 /** The MCP rotate-vs-mint label rides `hasToken` — the server's answer to
  *  whether a token exists. Behaviour-level mounting of the header window
@@ -10,10 +8,10 @@ import path from "node:path";
  *  confirmLabel. Both must stay ternary on `hasToken.value`, and the
  *  flag must be fed from `result.hasToken` (not the invented `token` key
  *  round 2 shipped). */
-const SOURCE = readFileSync(
-  path.join(process.cwd(), "src/views/NetMcpView.tsx"),
-  "utf8",
-);
+// `?raw` rather than a cwd-relative read: the vitest root is not always
+// the package dir (a `--root` or a different cwd would silently read the
+// WRONG file and pass vacuously — round-1 F2 on the residuals slice).
+import SOURCE from "./NetMcpView.tsx?raw";
 const blankComments = (text: string): string => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 const CODE = blankComments(SOURCE);
 

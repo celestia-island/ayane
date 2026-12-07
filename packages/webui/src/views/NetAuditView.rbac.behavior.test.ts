@@ -112,6 +112,18 @@ describe("NetAuditView's write gates follow the session authority", () => {
         ),
       );
       expect(rowActions, "an auditor gets no row-action trigger").toEqual([]);
+      // PER-ROW: an auditor's rows must be trigger-free individually, not
+      // merely in aggregate.
+      for (const title of ["Keywords", "AI review"]) {
+        const row = [...view.querySelectorAll(".hk-list-row")].find((el) =>
+          (el.textContent ?? "").includes(title),
+        );
+        expect(row, `the ${title} row renders for an auditor`).not.toBeUndefined();
+        const triggersInRow = [...row!.querySelectorAll("button")].filter(
+          (b) => (b.getAttribute("aria-label") ?? "") === "Row actions",
+        );
+        expect(triggersInRow, `the ${title} row gives an auditor no trigger`).toEqual([]);
+      }
       // REGRESSION GUARD (the real defect this pin was born from): the
       // keywords conditional used to be written WITHOUT its JSX braces,
       // so `canAdmin.value ? (` and `) : null` rendered as literal text
