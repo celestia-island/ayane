@@ -78,16 +78,19 @@ afterEach(() => {
 });
 
 describe("UsersView's write controls follow the session authority", () => {
-  /** The auditor read-only strip's own button: its label carries the
-   *  session posture. In an auditor mount it renders DISABLED (the page
-   *  writes `disabled` on it when the session cannot administer). */
+  /** The ROLE SELECTOR's trigger in the roster's cell-role column — the
+   *  clearest canAdmin consumer on the page (bound to
+   *  `busy.value || !canAdmin.value`). Its label shows the row's effective
+   *  authority, which for a pure-auditor roster reads as
+   *  "Auditor (read-only)". There is no separate posture strip widget;
+   *  this dropdown IS the write gate's visible face. */
   function postureButton(node: HTMLElement): HTMLButtonElement | undefined {
     return [...node.querySelectorAll("button")].find((b) =>
       (b.textContent ?? "").includes("Auditor (read-only)"),
     );
   }
 
-  it("an auditor mount renders the posture strip's action disabled", async () => {
+  it("an auditor mount renders the role selector's trigger disabled", async () => {
     const stub = stubRecordingRpc({
       "session.whoami": AUDITOR_WHO,
       "admin.state.get": {
@@ -100,13 +103,13 @@ describe("UsersView's write controls follow the session authority", () => {
       const view = await mountAt(UsersView, "/account/users");
       const button = postureButton(view);
       expect(button, "the posture strip renders its action").not.toBeNull();
-      expect(button!.disabled, "the auditor's own action is disabled").toBe(true);
+      expect(button!.disabled, "the auditor's role trigger is disabled").toBe(true);
     } finally {
       stub.restore();
     }
   });
 
-  it("an admin mount opens the same action", async () => {
+  it("an admin mount renders the role selector's trigger enabled", async () => {
     const stub = stubRecordingRpc({
       "session.whoami": ADMIN_WHO,
       "admin.state.get": {
@@ -119,7 +122,7 @@ describe("UsersView's write controls follow the session authority", () => {
       const view = await mountAt(UsersView, "/account/users");
       const button = postureButton(view);
       expect(button, "the posture strip renders for an admin too").not.toBeNull();
-      expect(button!.disabled, "an admin's own action is enabled").toBe(false);
+      expect(button!.disabled, "the admin's role trigger is enabled").toBe(false);
     } finally {
       stub.restore();
     }
@@ -176,8 +179,13 @@ describe("NetListsView's write controls follow the session authority", () => {
       await settle();
       const switches = [...view.querySelectorAll("input[type='checkbox'], [role='switch']")];
       expect(switches.length).toBeGreaterThan(0);
-      const enabled = switches.filter((sw) => !(sw as HTMLInputElement).disabled);
-      expect(enabled.length, "an admin can operate the switches").toBeGreaterThan(0);
+      // STRICT: an admin session must render EVERY switch enabled — a
+      // gate that stopped depending on authority would still pass an
+      // enabled-count check (the round-3 S1 shape).
+      expect(
+        switches.every((sw) => !(sw as HTMLInputElement).disabled),
+        "every switch is enabled for an admin",
+      ).toBe(true);
     } finally {
       stub.restore();
     }
@@ -186,11 +194,13 @@ describe("NetListsView's write controls follow the session authority", () => {
 
 describe("NetMcpView's write controls follow the session authority", () => {
   /** The REAL MCP tool document the view reads. */
+  // The REAL payload shape NetMcpView reads (tools is a STRING[]; the
+  // token flag is hasToken). Round-3's stub answered objects with a
+  // `token` key — the view tolerated that silently and every switch
+  // rendered from a hardcoded CATALOG, so the mount was vacuous: it
+  // passed even though the load path never ran (round-3 S0).
   const MCP_GET: RpcAnswer = {
-    "admin.mcp.get": {
-      token: null,
-      tools: [{ name: "search_mail", description: "search", enabled: true }],
-    },
+    "admin.mcp.get": { tools: ["search_mail", "fetch_page"], hasToken: true },
     "session.whoami": AUDITOR_WHO,
   };
 
