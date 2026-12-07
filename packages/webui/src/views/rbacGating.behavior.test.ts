@@ -69,7 +69,7 @@ describe("UsersView's write controls follow the session authority", () => {
    *  clearest canAdmin consumer on the page (bound to
    *  `busy.value || !canAdmin.value`). Its label shows the row's effective
    *  authority, which for a pure-auditor roster reads as
-   *  "Auditor (read-only)". There is no separate posture strip widget;
+   *  "Auditor (read-only)". There is no separate status widget;
    *  this dropdown IS the write gate's visible face. */
   function roleTrigger(node: HTMLElement): HTMLButtonElement | undefined {
     return [...node.querySelectorAll("button")].find((b) =>
@@ -136,6 +136,10 @@ describe("UsersView's write controls follow the session authority", () => {
     expect(netlists).not.toContain("disabled={!createDraft.value.trim() }");
     const netmcp = (await import("./NetMcpView.tsx?raw")).default;
     expect(netmcp).toContain("!loadFailed.value && !loading.value && canAdmin.value");
+    // The same two-directional treatment the NetLists header got: a
+    // truthiness-append preserves the needle's shape and silently opens
+    // the gate (round-7 S1 — the NetLists fix's sibling gates).
+    expect(netmcp).not.toMatch(/canAdmin\.value \|\|/);
     const users = (await import("./UsersView.tsx?raw")).default;
     // The ACCOUNT DIALOG's role selector specifically: its modelValue is
     // the create/edit draft's role, and its disabled gate must sit in the
@@ -147,6 +151,9 @@ describe("UsersView's write controls follow the session authority", () => {
     expect(users).toMatch(
       /modelValue=\{accountDraft\.value\.role\}[\s\S]{0,240}disabled=\{!canAdmin\.value\}/,
     );
+    // UsersView's header create gate gets the same append rejection
+    // (round-7 S1: the sibling of the NetLists header fix).
+    expect(users).not.toMatch(/visible: \(\) => [^\n]*canAdmin\.value \|\|/);
   });
 
   it("flipping canAdmin to a constant OPENS the auditor's action (the round-2 survivor, now covered)", async () => {
