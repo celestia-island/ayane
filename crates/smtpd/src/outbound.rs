@@ -1774,8 +1774,8 @@ pub fn signers_from_env(
         // the domain is spelled in the variable the way an operator can write
         // it. See [`dkim_env_name`].
         let variable = dkim_env_name(template, &domain);
-        match std::env::var(&variable) {
-            Ok(pem) if !pem.trim().is_empty() => {
+        match key_material(&variable) {
+            Some(pem) => {
                 // The key is the domain's, and the domain is the one the
                 // message will claim. A second format check here is depth, not
                 // belief: `state.validate()` already refused a malformed
@@ -1795,7 +1795,7 @@ pub fn signers_from_env(
                     Signer::rsa(&domain, &config.selector, &pem)?,
                 );
             }
-            _ => {
+            None => {
                 // Name the spelling the lookup used *and* the dotted one an
                 // earlier release read: the most likely reader of this line is
                 // an operator whose deployment still has the old name.
@@ -1812,6 +1812,87 @@ pub fn signers_from_env(
     Ok(signers)
 }
 
+/// The PEM a variable names, inline or through its `_FILE` companion.
+///
+/// # Why `_FILE` is read here
+///
+/// A signing key is a secret, and the deployments that carry one usually keep
+/// it in a file (`docker secrets`, a systemd `EnvironmentFile`, a mounted
+/// volume) rather than in the unit text. Docker's environment convention —
+/// `NAME_FILE=/path/to/secret` beside `NAME` — is what an operator reaches for,
+/// and a lookup that ignores it fails in the *quiet* direction: the variable is
+/// absent, the warning says "no key in the environment", and mail leaves
+/// unsigned while the key sits right there on disk.
+///
+/// `NAME` wins when both are present: an explicit inline value is the narrower
+/// statement of intent. A `_FILE` that names a path which cannot be read, or
+/// names an empty file, is a warning that quotes the path and leaves that
+/// domain unsigned — the same posture as a selector with no key at all. It is
+/// deliberately not a hard error: a key file that is unreadable at this moment
+/// (a mount that has not appeared yet, a rotated secret mid-deploy) must not
+/// turn a signing problem into a mail outage.
+fn key_material(variable: &str) -> Option<String> {
+    let inline = std::env::var(variable).ok();
+    let path_variable = format!("{variable}_FILE");
+    let path = std::env::var(&path_variable).ok();
+    match resolve_key_material(inline.as_deref(), path.as_deref()) {
+        KeyMaterial::Pem(pem) => Some(pem),
+        KeyMaterial::Empty => None,
+        KeyMaterial::FileEmpty(path) => {
+            tracing::warn!(
+                variable = %variable,
+                path = %path,
+                "the DKIM key file is empty: mail from this domain leaves unsigned"
+            );
+            None
+        }
+        KeyMaterial::FileUnreadable { path, error } => {
+            tracing::warn!(
+                variable = %variable,
+                path = %path,
+                error = %error,
+                "the DKIM key file named by the environment cannot be read: \
+                 mail from this domain leaves unsigned"
+            );
+            None
+        }
+    }
+}
+
+/// What [`key_material`] found, kept separate from the environment so the
+/// precedence and the empty/unreadable/file cases are unit-testable without a
+/// process-global `set_var` (the crate's other tests run in parallel).
+#[derive(Debug, PartialEq, Eq)]
+enum KeyMaterial {
+    /// A usable PEM, inline or read from the file.
+    Pem(String),
+    /// Neither variable answered with anything usable, and no file was named.
+    Empty,
+    /// `_FILE` named a path that exists but holds nothing but blanks.
+    FileEmpty(String),
+    /// `_FILE` named a path that could not be read at all.
+    FileUnreadable { path: String, error: String },
+}
+
+/// Resolves the inline/`_FILE` pair: `inline` wins when non-blank, then the
+/// file `path` names.
+fn resolve_key_material(inline: Option<&str>, path: Option<&str>) -> KeyMaterial {
+    if let Some(pem) = inline.filter(|pem| !pem.trim().is_empty()) {
+        return KeyMaterial::Pem(pem.to_owned());
+    }
+    let Some(path) = path.map(str::trim).filter(|path| !path.is_empty()) else {
+        return KeyMaterial::Empty;
+    };
+    match std::fs::read_to_string(path) {
+        Ok(pem) if !pem.trim().is_empty() => KeyMaterial::Pem(pem),
+        Ok(_) => KeyMaterial::FileEmpty(path.to_owned()),
+        Err(err) => KeyMaterial::FileUnreadable {
+            path: path.to_owned(),
+            error: err.to_string(),
+        },
+    }
+}
+
 /// The environment variable holding `domain`'s DKIM key, from a template.
 ///
 /// `{domain}` is replaced by the domain with every octet outside
@@ -1823,6 +1904,10 @@ pub fn signers_from_env(
 /// written (no double substitution), so an operator who wrote
 /// `AYANE_DKIM_KEY_example_com` by hand and an operator who wrote the template
 /// get the same variable.
+///
+/// The value may be the PEM itself, or the path to a file holding it via the
+/// `_FILE` companion this name also names (`AYANE_DKIM_KEY_example_com_FILE`) —
+/// see [`key_material`].
 ///
 /// # What is *not* compatible
 ///
@@ -3081,5 +3166,84 @@ mod tests {
         let text = String::from_utf8_lossy(&signed);
         assert!(text.starts_with("DKIM-Signature: "), "{text}");
         assert!(text.contains("d=example.test"), "{text}");
+    }
+
+    // ── the key's inline/_FILE pair ──────────────────────────────────────
+
+    /// An inline PEM wins over a file, so an explicit value is never
+    /// overridden by a leftover path in the environment.
+    #[test]
+    fn an_inline_key_wins_over_a_file() {
+        assert_eq!(
+            resolve_key_material(Some("inline-pem"), Some("/does/not/matter")),
+            KeyMaterial::Pem("inline-pem".to_owned())
+        );
+    }
+
+    /// The `_FILE` companion is read when no inline value is set: the shape a
+    /// docker secret or a mounted key volume has.
+    #[test]
+    fn a_file_supplies_the_key_when_no_inline_one_is_set() {
+        let dir = std::env::temp_dir().join(format!("ayane-dkim-file-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("example.com.key");
+        std::fs::write(&path, FIXTURE_KEY).expect("write key");
+        let found = resolve_key_material(None, Some(path.to_str().expect("utf8")));
+        assert_eq!(found, KeyMaterial::Pem(FIXTURE_KEY.to_owned()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A blank inline value does not shadow the file: `NAME=` is what an
+    /// unset variable looks like after a shell sourced an empty .env entry,
+    /// and treating it as "inline wins" would skip a perfectly good key.
+    #[test]
+    fn a_blank_inline_value_falls_through_to_the_file() {
+        let dir = std::env::temp_dir().join(format!("ayane-dkim-blank-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("key.pem");
+        std::fs::write(&path, FIXTURE_KEY).expect("write key");
+        let found = resolve_key_material(Some("   \n"), Some(path.to_str().expect("utf8")));
+        assert_eq!(found, KeyMaterial::Pem(FIXTURE_KEY.to_owned()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Neither variable set is the ordinary "this domain does not sign"
+    /// shape, and must not read as an error.
+    #[test]
+    fn no_key_anywhere_is_not_an_error() {
+        assert_eq!(resolve_key_material(None, None), KeyMaterial::Empty);
+        assert_eq!(
+            resolve_key_material(Some("  "), Some("   ")),
+            KeyMaterial::Empty,
+            "blank values mean unset on both legs"
+        );
+    }
+
+    /// A path that cannot be read is reported with the path, so the operator
+    /// sees which file the deployment meant to supply.
+    #[test]
+    fn an_unreadable_file_names_the_path() {
+        let missing = "/nonexistent/ayane-dkim/key.pem";
+        match resolve_key_material(None, Some(missing)) {
+            KeyMaterial::FileUnreadable { path, .. } => assert_eq!(path, missing),
+            other => panic!("expected an unreadable file, got {other:?}"),
+        }
+    }
+
+    /// An empty file is its own case: the path is right, the content is not,
+    /// and the warning says so rather than looking like a missing mount.
+    #[test]
+    fn an_empty_file_is_reported_as_empty_rather_than_missing() {
+        let dir = std::env::temp_dir().join(format!("ayane-dkim-empty-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("empty.pem");
+        std::fs::write(&path, "\n  \n").expect("write");
+        match resolve_key_material(None, Some(path.to_str().expect("utf8"))) {
+            KeyMaterial::FileEmpty(reported) => {
+                assert_eq!(reported, path.to_str().expect("utf8"))
+            }
+            other => panic!("expected an empty file, got {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
