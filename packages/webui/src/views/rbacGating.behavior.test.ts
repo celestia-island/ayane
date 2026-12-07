@@ -249,7 +249,7 @@ describe("UsersView's write controls follow the session authority", () => {
     expect(gateLine(users, "visible: () =>")).toBe(
       'visible: () => activeModule.value !== "dns" && canAdmin.value',
     );
-    // The 14 dialog/footer write gates UsersView carries inside its
+    // The 15 dialog/footer write gates UsersView carries inside its
     // windows: three homogeneous shapes, pinned by EXACT COUNT. A count
     // pin is spelling-independent for this population — removing a gate,
     // appending `|| true`, or replacing the expression with `false` all

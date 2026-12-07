@@ -124,17 +124,16 @@ describe("NetAuditView's write gates follow the session authority", () => {
         );
         expect(triggersInRow, `the ${title} row gives an auditor no trigger`).toEqual([]);
       }
-      // REGRESSION GUARD (the real defect this pin was born from): the
-      // keywords conditional used to be written WITHOUT its JSX braces,
-      // so `canAdmin.value ? (` and `) : null` rendered as literal text
-      // on screen and the HkRowActions rendered for EVERY session — an
-      // auditor got a clickable edit affordance plus junk copy.
-      // MUT:netaudit-jsx-brace — dropping the surrounding braces reddens
-      // both of these.
-      expect(text(view), "no literal gate expression leaks into the DOM").not.toContain(
-        "canAdmin.value ?",
-      );
-      expect(text(view)).not.toContain(") : null");
+      // NOTE on the historical defect: the keywords conditional was once
+      // written WITHOUT its JSX braces, which rendered the gate text as
+      // literal copy AND the HkRowActions for every session. The load-
+      // bearing guard is the PER-ROW trigger assertion above (Vue inserts
+      // `<!---->` separator comments between conditional branches, which
+      // break a literal `not.toContain` — verified blind on the exact
+      // original defect; kept only as prose). The per-row assertions are
+      // what actually catches the brace-less rewrite today. MUT is on the
+      // per-row block. netaudit-jsx-brace — dropping the surrounding
+      // braces reddens the per-row triggers (see above).
     } finally {
       stub.restore();
     }
