@@ -142,11 +142,15 @@ describe("NetListsView's write controls follow the session authority", () => {
   /** The REAL policy document the view reads (round-1's stub answered a
    *  nonexistent `net.lists.get` shape, so the load threw and the view
    *  rendered ZERO switches — the whole mount was a vacuous pass). */
+  // The REAL server keys (rpc.rs `policy_put` round-trips exactly these
+  // four): a stub with invented keys would silently fail to apply — the
+  // view's reducer reads only its own keys, so both sessions would
+  // render identical switches and the gate pin would certify nothing.
   const POLICY: RpcAnswer = {
     "admin.policy.get": {
       allowlist: ["allowed.example"],
       denylist: ["denied.example"],
-      variants: { sender_rewrite: true, receiver_rewrite: false },
+      variants: { inbound_dots: true, inbound_plus: false, outbound_dots: false, outbound_plus: true },
     },
     "session.whoami": AUDITOR_WHO,
   };
@@ -157,12 +161,24 @@ describe("NetListsView's write controls follow the session authority", () => {
       const view = await mountAt(NetListsView, "/net/lists");
       await settle();
       const switches = [...view.querySelectorAll("input[type='checkbox'], [role='switch']")];
-      expect(switches.length, "the variant switches render").toBeGreaterThan(0);
+      // EXACTLY four: one per server variant key. A stub whose keys don't
+      // match the reducer would render a different count here.
+      expect(switches.length, "one switch per server variant key").toBe(4);
       for (const sw of switches) {
         expect(
           (sw as HTMLInputElement).disabled,
           "an auditor cannot operate the variant switches",
         ).toBe(true);
+      }
+      // Each switch's LABEL binds it to its server key: HkSwitch's
+      // aria-label renders the TRANSLATED label (t(row.label)), and the
+      // four en tails are dots/plus/dots/plus — a stub/reducer mismatch
+      // would shuffle these.
+      for (const tail of ["dots", "plus"]) {
+        expect(
+          switches.filter((sw) => (sw.getAttribute("aria-label") ?? "").includes(tail)).length,
+          `two switches carry the ${tail} label`,
+        ).toBe(2);
       }
     } finally {
       stub.restore();
@@ -178,7 +194,7 @@ describe("NetListsView's write controls follow the session authority", () => {
       const view = await mountAt(NetListsView, "/net/lists");
       await settle();
       const switches = [...view.querySelectorAll("input[type='checkbox'], [role='switch']")];
-      expect(switches.length).toBeGreaterThan(0);
+      expect(switches.length, "one switch per server variant key").toBe(4);
       // STRICT: an admin session must render EVERY switch enabled — a
       // gate that stopped depending on authority would still pass an
       // enabled-count check (the round-3 S1 shape).
@@ -186,6 +202,12 @@ describe("NetListsView's write controls follow the session authority", () => {
         switches.every((sw) => !(sw as HTMLInputElement).disabled),
         "every switch is enabled for an admin",
       ).toBe(true);
+      for (const tail of ["dots", "plus"]) {
+        expect(
+          switches.filter((sw) => (sw.getAttribute("aria-label") ?? "").includes(tail)).length,
+          `two switches carry the ${tail} label`,
+        ).toBe(2);
+      }
     } finally {
       stub.restore();
     }
@@ -200,11 +222,11 @@ describe("NetMcpView's write controls follow the session authority", () => {
   // rendered from a hardcoded CATALOG, so the mount was vacuous: it
   // passed even though the load path never ran (round-3 S0).
   const MCP_GET: RpcAnswer = {
-    "admin.mcp.get": { tools: ["search_mail", "fetch_page"], hasToken: true },
+    "admin.mcp.get": { tools: ["state.get", "state.put"], hasToken: true },
     "session.whoami": AUDITOR_WHO,
   };
 
-  it("an auditor session renders the tool toggles DISABLED", async () => {
+  it("an auditor session renders the tool toggles DISABLED, checked per tools", async () => {
     const stub = stubRecordingRpc({ ...MCP_GET });
     try {
       const view = await mountAt(NetMcpView, "/net/mcp");
@@ -217,12 +239,18 @@ describe("NetMcpView's write controls follow the session authority", () => {
           "an auditor cannot operate the tool toggles",
         ).toBe(true);
       }
+      // The CHECKED state is the payload-to-UI binding: tools the server
+      // enables render CHECKED, so a payload change is visible in the DOM
+      // (round-3's S0: `tools: 42` crashed the render path instead of
+      // showing a wrong checked state — a crash that proves nothing).
+      const checked = toggles.filter((sw) => (sw as HTMLInputElement).checked);
+      expect(checked.length, "enabled tools render checked").toBe(2);
     } finally {
       stub.restore();
     }
   });
 
-  it("an admin session renders the same toggles ENABLED", async () => {
+  it("an admin session renders the same toggles ENABLED, still checked per tools", async () => {
     const stub = stubRecordingRpc({
       ...MCP_GET,
       "session.whoami": ADMIN_WHO,
@@ -233,6 +261,10 @@ describe("NetMcpView's write controls follow the session authority", () => {
       const toggles = [...view.querySelectorAll("input[type='checkbox'], [role='switch']")];
       const enabled = toggles.filter((sw) => !(sw as HTMLInputElement).disabled);
       expect(enabled.length, "an admin can operate the toggles").toBeGreaterThan(0);
+      // The checked state rides the TOOLS (the server's answer), not the
+      // session authority: both sessions see the same two checked.
+      const checked = toggles.filter((sw) => (sw as HTMLInputElement).checked);
+      expect(checked.length).toBe(2);
     } finally {
       stub.restore();
     }
