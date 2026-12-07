@@ -6,6 +6,7 @@ import { rpc } from "../lib/rpc";
 
 import UsersView from "./UsersView.tsx";
 import NetListsView from "./NetListsView.tsx";
+import NetMcpView from "./NetMcpView.tsx";
 
 const mounted: Array<{ app: App; container: HTMLElement }> = [];
 
@@ -135,25 +136,93 @@ describe("UsersView's write controls follow the session authority", () => {
 });
 
 describe("NetListsView's write controls follow the session authority", () => {
-  it("the rule editor stays closed for an auditor session", async () => {
-    const answers: Record<string, unknown> = { "net.lists.get": { rules: [], variants: {} } };
-    const stub = stubRecordingRpc(answers);
+  /** The REAL policy document the view reads (round-1's stub answered a
+   *  nonexistent `net.lists.get` shape, so the load threw and the view
+   *  rendered ZERO switches — the whole mount was a vacuous pass). */
+  const POLICY: RpcAnswer = {
+    "admin.policy.get": {
+      allowlist: ["allowed.example"],
+      denylist: ["denied.example"],
+      variants: { sender_rewrite: true, receiver_rewrite: false },
+    },
+    "session.whoami": AUDITOR_WHO,
+  };
+
+  it("an auditor session renders the variant switches DISABLED", async () => {
+    const stub = stubRecordingRpc({ ...POLICY });
     try {
       const view = await mountAt(NetListsView, "/net/lists");
       await settle();
-      const createButton = [...view.querySelectorAll("button")].find((b) =>
-        (b.textContent ?? "").includes("Add"),
-      );
-      if (createButton) {
-        // MUT:netlists-canadmin-true — flipping NetLists' canAdmin reddens
-        // this (the create lane opens for an auditor).
-        expect(createButton.hasAttribute("disabled"), "an auditor cannot use the create lane").toBe(true);
-      } else {
-        // The create lane may be action-bar furniture that a bare mount
-        // does not render: then the row switches must at least exist and
-        // be usable ONLY for an admin. Record what rendered.
-        console.log("NetLists auditor mount: buttons", view.querySelectorAll("button").length);
+      const switches = [...view.querySelectorAll("input[type='checkbox'], [role='switch']")];
+      expect(switches.length, "the variant switches render").toBeGreaterThan(0);
+      for (const sw of switches) {
+        expect(
+          (sw as HTMLInputElement).disabled,
+          "an auditor cannot operate the variant switches",
+        ).toBe(true);
       }
+    } finally {
+      stub.restore();
+    }
+  });
+
+  it("an admin session renders the same switches ENABLED", async () => {
+    const stub = stubRecordingRpc({
+      ...POLICY,
+      "session.whoami": ADMIN_WHO,
+    });
+    try {
+      const view = await mountAt(NetListsView, "/net/lists");
+      await settle();
+      const switches = [...view.querySelectorAll("input[type='checkbox'], [role='switch']")];
+      expect(switches.length).toBeGreaterThan(0);
+      const enabled = switches.filter((sw) => !(sw as HTMLInputElement).disabled);
+      expect(enabled.length, "an admin can operate the switches").toBeGreaterThan(0);
+    } finally {
+      stub.restore();
+    }
+  });
+});
+
+describe("NetMcpView's write controls follow the session authority", () => {
+  /** The REAL MCP tool document the view reads. */
+  const MCP_GET: RpcAnswer = {
+    "admin.mcp.get": {
+      token: null,
+      tools: [{ name: "search_mail", description: "search", enabled: true }],
+    },
+    "session.whoami": AUDITOR_WHO,
+  };
+
+  it("an auditor session renders the tool toggles DISABLED", async () => {
+    const stub = stubRecordingRpc({ ...MCP_GET });
+    try {
+      const view = await mountAt(NetMcpView, "/net/mcp");
+      await settle();
+      const toggles = [...view.querySelectorAll("input[type='checkbox'], [role='switch']")];
+      expect(toggles.length, "the tool toggles render").toBeGreaterThan(0);
+      for (const sw of toggles) {
+        expect(
+          (sw as HTMLInputElement).disabled,
+          "an auditor cannot operate the tool toggles",
+        ).toBe(true);
+      }
+    } finally {
+      stub.restore();
+    }
+  });
+
+  it("an admin session renders the same toggles ENABLED", async () => {
+    const stub = stubRecordingRpc({
+      ...MCP_GET,
+      "session.whoami": ADMIN_WHO,
+    });
+    try {
+      const view = await mountAt(NetMcpView, "/net/mcp");
+      await settle();
+      const toggles = [...view.querySelectorAll("input[type='checkbox'], [role='switch']")];
+      const enabled = toggles.filter((sw) => !(sw as HTMLInputElement).disabled);
+      expect(enabled.length, "an admin can operate the toggles").toBeGreaterThan(0);
     } finally {
       stub.restore();
     }
