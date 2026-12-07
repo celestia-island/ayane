@@ -53,8 +53,6 @@ async function mountAt(component: unknown, path: string): Promise<HTMLElement> {
 const AUDITOR_WHO = { address: "a@example.test", display_name: "Aud", admin: false, needs_mailbox_password: false, totp_enabled: false, authority: "auditor" };
 /** The account page's whoami: an ADMIN — every gate open. */
 const ADMIN_WHO = { address: "a@example.test", display_name: "Adm", admin: true, needs_mailbox_password: false, totp_enabled: false, authority: "admin" };
-const EMPTY_STATE: RpcAnswer = { identities: [], domains: [] };
-
 /** HkSwitch's aria-label — the TRANSLATED t(row.label) / the RPC method
  *  name, which is what the checked/disabled assertions anchor on. */
 const labelOf = (sw: Element) => sw.getAttribute("aria-label") ?? "";
@@ -115,6 +113,20 @@ describe("UsersView's write controls follow the session authority", () => {
     } finally {
       stub.restore();
     }
+  });
+
+  it("the remaining canAdmin gates keep their exact source shape", async () => {
+    // MUT:netmcp-window-visibility / MUT:users-dialog-role-gate — the
+    // rotate/mint window action and the account dialog's role selector
+    // are action-bar/dialog furniture a bare mount cannot render; their
+    // gates are pinned at source level instead (same lane as the
+    // canAdmin definition pin below).
+    const netlists = (await import("./NetListsView.tsx?raw")).default;
+    expect(netlists).toContain("visible: () => canAdmin.value");
+    const netmcp = (await import("./NetMcpView.tsx?raw")).default;
+    expect(netmcp).toContain("!loadFailed.value && !loading.value && canAdmin.value");
+    const users = (await import("./UsersView.tsx?raw")).default;
+    expect(users).toContain('disabled={!canAdmin.value}');
   });
 
   it("flipping canAdmin to a constant OPENS the auditor's action (the round-2 survivor, now covered)", async () => {
@@ -178,6 +190,18 @@ describe("NetListsView's write controls follow the session authority", () => {
         "Inbound · dots",
         "Outbound · plus",
       ]);
+      // The rule rows RENDER (allowlist/denylist each carry a rule), and
+      // the row's remove action is a canAdmin-conditional render — an
+      // auditor sees NO row action anywhere (round-4 S1: forcing the gate
+      // true left the whole suite green while the delete affordance
+      // appeared for read-only sessions).
+      // MUT:netlists-rowactions-gate — forcing that gate true reddens.
+      // HkRowActions renders its trigger with the generic "Row actions"
+      // label (the "Remove rule" item only exists once the menu opens).
+      const rowActionTriggers = [...view.querySelectorAll("button")].filter((b) =>
+        (b.getAttribute("aria-label") ?? b.title ?? "") === "Row actions",
+      );
+      expect(rowActionTriggers, "an auditor sees no row-action trigger").toEqual([]);
     } finally {
       stub.restore();
     }
@@ -206,6 +230,13 @@ describe("NetListsView's write controls follow the session authority", () => {
         "Outbound · dots",
         "Outbound · plus",
       ]);
+      // The admin session DOES see the rule rows' remove actions (the
+      // canAdmin-conditional render opens for the writer).
+      const rowActionTriggers = [...view.querySelectorAll("button")].filter((b) =>
+        (b.getAttribute("aria-label") ?? b.title ?? "") === "Row actions",
+      );
+      // One per rule row: the stub seeds allowlist + denylist, so 2.
+      expect(rowActionTriggers.length, "an admin sees both rows' action triggers").toBe(2);
     } finally {
       stub.restore();
     }
