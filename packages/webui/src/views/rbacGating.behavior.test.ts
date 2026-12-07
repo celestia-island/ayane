@@ -71,7 +71,7 @@ describe("UsersView's write controls follow the session authority", () => {
    *  authority, which for a pure-auditor roster reads as
    *  "Auditor (read-only)". There is no separate posture strip widget;
    *  this dropdown IS the write gate's visible face. */
-  function postureButton(node: HTMLElement): HTMLButtonElement | undefined {
+  function roleTrigger(node: HTMLElement): HTMLButtonElement | undefined {
     return [...node.querySelectorAll("button")].find((b) =>
       (b.textContent ?? "").includes("Auditor (read-only)"),
     );
@@ -88,8 +88,8 @@ describe("UsersView's write controls follow the session authority", () => {
     });
     try {
       const view = await mountAt(UsersView, "/account/users");
-      const button = postureButton(view);
-      expect(button, "the posture strip renders its action").not.toBeNull();
+      const button = roleTrigger(view);
+      expect(button, "the role selector's trigger renders").not.toBeNull();
       expect(button!.disabled, "the auditor's role trigger is disabled").toBe(true);
     } finally {
       stub.restore();
@@ -107,8 +107,8 @@ describe("UsersView's write controls follow the session authority", () => {
     });
     try {
       const view = await mountAt(UsersView, "/account/users");
-      const button = postureButton(view);
-      expect(button, "the posture strip renders for an admin too").not.toBeNull();
+      const button = roleTrigger(view);
+      expect(button, "the role selector's trigger renders for an admin too").not.toBeNull();
       expect(button!.disabled, "the admin's role trigger is enabled").toBe(false);
     } finally {
       stub.restore();
@@ -126,7 +126,16 @@ describe("UsersView's write controls follow the session authority", () => {
     const netmcp = (await import("./NetMcpView.tsx?raw")).default;
     expect(netmcp).toContain("!loadFailed.value && !loading.value && canAdmin.value");
     const users = (await import("./UsersView.tsx?raw")).default;
-    expect(users).toContain('disabled={!canAdmin.value}');
+    // The ACCOUNT DIALOG's role selector specifically: its modelValue is
+    // the create/edit draft's role, and its disabled gate must sit in the
+    // same element block. A bare substring would bind to ANY of the nine
+    // `disabled={!canAdmin.value}` gates in this file — the dialog gate
+    // could open wide while the pin stayed green (round-5 S1, reproduced).
+    // MUT:users-dialog-role-gate — dropping THIS gate (or moving it off
+    // the draft role selector) reddens here.
+    expect(users).toMatch(
+      /modelValue=\{accountDraft\.value\.role\}[\s\S]{0,240}disabled=\{!canAdmin\.value\}/,
+    );
   });
 
   it("flipping canAdmin to a constant OPENS the auditor's action (the round-2 survivor, now covered)", async () => {
