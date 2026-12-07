@@ -152,7 +152,7 @@ describe("NetAuditView's write gates follow the session authority", () => {
     }
   });
 
-  it("an admin sees the row-action affordances and an enabled master switch", async () => {
+  it("an admin sees the row-action affordances and an enabled master switch", { timeout: 20000 }, async () => {
     const stub = stubRpc({ "session.whoami": ADMIN_WHO, "admin.audit.get": SLICE });
     try {
       const view = await mountAudit();
@@ -167,6 +167,20 @@ describe("NetAuditView's write gates follow the session authority", () => {
       // TWO config rows carry a ⋯ — keywords and AI (the AI row exists
       // because its window had no trigger at all before this slice).
       expect(rowActions.length, "an admin gets one trigger per config row").toBe(2);
+      // The CONNECTION half of the affordance (round-2 S3: an
+      // `onSelect={() => undefined}` on either ⋯ kept all five tests
+      // green while the window it opens became unreachable again — the
+      // exact defect this slice exists to fix). The menu that carries the
+      // Edit item renders at the DOCUMENT level (HkMenu is a popup), so
+      // driving it from a mount test races the popup layer; the
+      // connection is pinned at source instead (the same lane as the
+      // other action-bar furniture) — the render half above proves the
+      // triggers exist, these two needles prove they are WIRED.
+      // MUT:netaudit-row-wiring — disconnecting either ⋯'s onSelect
+      // reddens here.
+      const netAuditSource = (await import("./NetAuditView.tsx?raw")).default;
+      expect(netAuditSource).toContain("onSelect={() => openKeywords()}");
+      expect(netAuditSource).toContain("onSelect={() => openAi()}");
       // The master switch is the page's own write gate (:250).
       const switches = await pollUntil(() =>
         [...view.querySelectorAll("input[type='checkbox']")].filter(

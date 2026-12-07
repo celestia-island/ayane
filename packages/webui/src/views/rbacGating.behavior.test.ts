@@ -249,12 +249,14 @@ describe("UsersView's write controls follow the session authority", () => {
     expect(gateLine(users, "visible: () =>")).toBe(
       'visible: () => activeModule.value !== "dns" && canAdmin.value',
     );
-    // The 15 dialog/footer write gates UsersView carries inside its
-    // windows: three homogeneous shapes, pinned by EXACT COUNT. A count
-    // pin is spelling-independent for this population — removing a gate,
+    // The 15 write gates UsersView carries — 14 inside its dialogs plus
+    // the inline table role selector (:753, page chrome) — pinned by
+    // EXACT COUNT, in three homogeneous shapes. A count pin is
+    // spelling-independent for this population: removing a gate,
     // appending `|| true`, or replacing the expression with `false` all
-    // change the count (round-11's open ledger; the 9 + 5 + 1 breakdown
-    // is the honest census).
+    // change the count (an append reddens via the line-shape assertion,
+    // not the count — noted for precision). The 9 + 5 + 1 breakdown is
+    // the honest census.
     // MUT:users-dialog-gate-count — deleting or re-wording any of these
     // gates reddens here.
     expect(
