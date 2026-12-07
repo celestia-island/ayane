@@ -140,6 +140,10 @@ describe("UsersView's write controls follow the session authority", () => {
     // truthiness-append preserves the needle's shape and silently opens
     // the gate (round-7 S1 — the NetLists fix's sibling gates).
     expect(netmcp).not.toMatch(/canAdmin\.value \|\|/);
+    // The PARENTHESISED form `(canAdmin.value) || true` slips the
+    // adjacency regex (round-8 probe): reject any `||` following the
+    // gate however it is wrapped.
+    expect(netmcp).not.toMatch(/\(\s*canAdmin\.value\s*\)\s*\|\|/);
     const users = (await import("./UsersView.tsx?raw")).default;
     // The ACCOUNT DIALOG's role selector specifically: its modelValue is
     // the create/edit draft's role, and its disabled gate must sit in the
@@ -154,6 +158,7 @@ describe("UsersView's write controls follow the session authority", () => {
     // UsersView's header create gate gets the same append rejection
     // (round-7 S1: the sibling of the NetLists header fix).
     expect(users).not.toMatch(/visible: \(\) => [^\n]*canAdmin\.value \|\|/);
+    expect(users).not.toMatch(/\(\s*canAdmin\.value\s*\)\s*\|\|/);
   });
 
   it("flipping canAdmin to a constant OPENS the auditor's action (the round-2 survivor, now covered)", async () => {
