@@ -122,7 +122,18 @@ describe("UsersView's write controls follow the session authority", () => {
     // gates are pinned at source level instead (same lane as the
     // canAdmin definition pin below).
     const netlists = (await import("./NetListsView.tsx?raw")).default;
+    // The header create action's gate, pinned in BOTH directions: the
+    // exact shape must be present AND a truthiness-.append must be absent
+    // (round-6 S2: `canAdmin.value || true` preserves the needle's shape
+    // and silently opens the gate for auditors — containment alone can't
+    // see it).
     expect(netlists).toContain("visible: () => canAdmin.value");
+    expect(netlists).not.toMatch(/visible: \(\) => canAdmin\.value \|\|/);
+    // The create dialog's submit gate has no literal of its own to lean
+    // on — pin its full exact shape (round-6 S2: dropping the canAdmin
+    // conjunct passed the whole suite).
+    expect(netlists).toContain("disabled={!createDraft.value.trim() || !canAdmin.value}");
+    expect(netlists).not.toContain("disabled={!createDraft.value.trim() }");
     const netmcp = (await import("./NetMcpView.tsx?raw")).default;
     expect(netmcp).toContain("!loadFailed.value && !loading.value && canAdmin.value");
     const users = (await import("./UsersView.tsx?raw")).default;
