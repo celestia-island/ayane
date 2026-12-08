@@ -240,6 +240,12 @@ pub async fn dispatch(
             Ok(()) => wrap_result(dns_check(app, &params).await),
             Err(e) => RpcOutcome::App(e),
         },
+        "admin.health.config" => {
+            match require_authority(app, sessions, ctx, &params, Authority::Auditor) {
+                Ok(()) => wrap_result(health_config(app).await),
+                Err(e) => RpcOutcome::App(e),
+            }
+        }
         "admin.apply" => match require_authority(app, sessions, ctx, &params, Authority::Admin) {
             Ok(()) => wrap_result(do_apply(app).await),
             Err(e) => RpcOutcome::App(e),
@@ -3477,6 +3483,14 @@ async fn do_apply(app: &AppState) -> Result<Value, AppError> {
 
 /// `dns.check {domain?}` — live DNS wizard for one hosted domain (or the
 /// first one when omitted).
+///
+/// The selector graded is the domain's OWN — the same field the signers
+/// load — not a constant: a wizard that queries `<hardcoded>._domainkey`
+/// while the engine signs under the configured selector fails every
+/// deployment whose selector is not the hardcoded one, and fails it as a
+/// `fail` row that looks like a DNS problem. A domain with no selector has
+/// no key to look for, so its report simply carries no `dkim` row (and
+/// `selector` comes back `null`).
 async fn dns_check(app: &AppState, params: &Value) -> Result<Value, AppError> {
     let stored = app
         .store
@@ -3489,11 +3503,19 @@ async fn dns_check(app: &AppState, params: &Value) -> Result<Value, AppError> {
         .or_else(|| stored.desired.domains.first().map(|d| d.name.clone()))
         .ok_or_else(|| AppError::new("Dns.NoDomain", "no hosted domain to check"))?;
     let mail_host = format!("mail.{domain}");
-    let selector = "ayane";
-    let snapshot = crate::dns::snapshot(&domain, &mail_host, selector)
+    let selector = domain_selector(&stored.desired, &domain);
+    let snapshot = crate::dns::snapshot(&domain, &mail_host, selector.as_deref().unwrap_or(""))
         .await
         .map_err(|e| AppError::new("Dns.ResolverFailed", e))?;
-    let checks = crate::dns::verdicts(&snapshot, &domain, &mail_host, selector);
+    let mut checks = crate::dns::verdicts(
+        &snapshot,
+        &domain,
+        &mail_host,
+        selector.as_deref().unwrap_or(""),
+    );
+    if selector.is_none() {
+        checks.retain(|check| check.check != "dkim");
+    }
     serde_json::to_value(serde_json::json!({
         "domain": domain,
         "mail_host": mail_host,
@@ -3501,6 +3523,57 @@ async fn dns_check(app: &AppState, params: &Value) -> Result<Value, AppError> {
         "checks": checks,
     }))
     .map_err(|e| AppError::new("Dns.ResolverFailed", e.to_string()))
+}
+
+/// The DKIM selector a domain signs with, from the live store — the one
+/// lookup both the DNS wizard and the health audit must agree with the
+/// engine on.
+fn domain_selector(desired: &ayane_proto::DesiredState, domain: &str) -> Option<String> {
+    desired
+        .domains
+        .iter()
+        .find(|candidate| candidate.name.eq_ignore_ascii_case(domain))
+        .and_then(|d| d.dkim.as_ref())
+        .map(|dkim| dkim.selector.clone())
+}
+
+/// `admin.health.config` — the configuration audit the sidebar badge counts
+/// and the domains page's health module renders.
+///
+/// Every fact is gathered here and graded in [`crate::confighealth`]: the
+/// live store, the applied snapshot (absent before the first apply — not an
+/// error, the engine starts fine without one), the listener TLS pairs
+/// loaded through the engine's own loader, the certificate file when the
+/// deployment names one, and the DKIM key resolution the engine itself
+/// performs. No DNS is queried: the badge polls this, and a resolver
+/// timeout must never flicker a warning on.
+async fn health_config(app: &AppState) -> Result<Value, AppError> {
+    let stored = app
+        .store
+        .load()
+        .map_err(|e| AppError::new("Admin.StoreFailed", e.to_string()))?;
+    let snapshot = std::fs::read(&app.config.mail.state_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<ayane_proto::DesiredState>(&bytes).ok());
+    let cert = app
+        .config
+        .cert_file
+        .as_ref()
+        .map(|path| crate::net::cert_status(path).map_err(|e| e.to_string()));
+    let items = crate::confighealth::audit(
+        &stored,
+        snapshot.as_ref(),
+        crate::confighealth::MailFacts {
+            enabled: app.config.mail.enabled,
+            outbound: app.config.mail.outbound,
+            dkim_template: app.config.mail.dkim_key_env.as_deref(),
+            listeners: &app.config.mail.listeners,
+        },
+        cert,
+        &mut |variable| ayane_smtpd::outbound::key_material(variable),
+    );
+    serde_json::to_value(serde_json::json!({ "items": items }))
+        .map_err(|e| AppError::new("Admin.StoreFailed", e.to_string()))
 }
 
 #[cfg(test)]

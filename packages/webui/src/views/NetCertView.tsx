@@ -1,6 +1,6 @@
 import { computed, defineComponent, ref, watch } from "vue";
 import { useRoute } from "vue-router";
-import { CalendarDays, Globe, ShieldCheck } from "lucide-vue-next";
+import { CalendarDays, Globe, HeartPulse, ShieldCheck } from "lucide-vue-next";
 
 import {
   HkAdminTablePage,
@@ -18,6 +18,7 @@ import {
 import { rpc } from "../lib/rpc";
 import { locale, t } from "../lib/i18n";
 import { toastError } from "../lib/toast";
+import { issueLabelKey, type ConfigIssue } from "../lib/configHealth";
 
 interface DnsCheck {
   check: string;
@@ -33,7 +34,7 @@ interface CertStatus {
 }
 
 /** The page's modules — the URL segment (`/net-cert/<module>`) staging one. */
-type NetCertModule = "tls" | "dns";
+type NetCertModule = "tls" | "dns" | "health";
 
 /** The certificate details are a LIST, not a table: capped and centred. */
 const CERT_LIST_STYLE = { maxWidth: "960px", marginLeft: "auto", marginRight: "auto" };
@@ -51,11 +52,13 @@ export default defineComponent({
     const route = useRoute();
 
     // ── Module: the route is the single source of truth ──
-    // No local module state: anything but "dns" reads as TLS (the legacy
+    // No local module state: an unknown segment reads as TLS (the legacy
     // `/net-cert` link included), and a toggle only rewrites the URL.
-    const currentModule = computed<NetCertModule>(() =>
-      route.params.module === "dns" ? "dns" : "tls",
-    );
+    const currentModule = computed<NetCertModule>(() => {
+      if (route.params.module === "dns") return "dns";
+      if (route.params.module === "health") return "health";
+      return "tls";
+    });
 
     // ── TLS certificate (admin.net.cert) ──
     const cert = ref<CertStatus | null>(null);
@@ -118,6 +121,27 @@ export default defineComponent({
       }
     }
 
+    // ── Config health (admin.health.config) ──
+    const health = ref<ConfigIssue[]>([]);
+    const healthLoading = ref(true);
+    const healthError = ref<string | undefined>(undefined);
+
+    async function loadHealth(ticket = fetches): Promise<void> {
+      healthLoading.value = true;
+      healthError.value = undefined;
+      try {
+        const report = await rpc.call<{ items: ConfigIssue[] }>("admin.health.config");
+        if (ticket !== fetches) return;
+        health.value = report.items;
+      } catch (e) {
+        if (ticket !== fetches) return;
+        toastError(e);
+        healthError.value = t("err.adminFailed");
+      } finally {
+        healthLoading.value = false;
+      }
+    }
+
     // One RPC per module: only the module on stage is fetched, and every
     // switch re-pulls it (immediate = the entry into the page).
     // A fast back-and-forth across the pills can outrun the RPCs: the
@@ -130,6 +154,7 @@ export default defineComponent({
       (stage) => {
         const ticket = ++fetches;
         if (stage === "dns") void loadDns(ticket);
+        else if (stage === "health") void loadHealth(ticket);
         else void loadCert(ticket);
       },
       { immediate: true },
@@ -219,12 +244,68 @@ export default defineComponent({
       );
     }
 
+    function renderHealth() {
+      // The id is stable but NOT unique (the same check can fire per
+      // domain), so the row key is the id scoped by its domain and index.
+      const rows = health.value.map((row, index) => ({
+        ...row,
+        rowId: `${row.id}:${row.domain ?? "global"}:${index}`,
+      }));
+      return (
+        <HkAdminTablePage
+          title={t("net.health")}
+          icon={HeartPulse}
+          rows={rows}
+          columns={[
+            { key: "severity", title: t("health.col.severity"), width: "110px" },
+            { key: "issue", title: t("health.col.issue") },
+            { key: "scope", title: t("health.col.scope"), width: "160px" },
+            { key: "summary", title: t("health.col.detail") },
+          ]}
+          rowKey="rowId"
+          loading={healthLoading.value}
+          error={healthError.value}
+          emptyTitle={t("health.empty")}
+        >
+          {{
+            actions: () => (
+              <HkButton
+                variant="ghost"
+                size="sm"
+                loading={healthLoading.value}
+                onClick={() => void loadHealth()}
+              >
+                {t("admin.rerun")}
+              </HkButton>
+            ),
+            "cell-severity": ({ row }: { row: ConfigIssue }) => (
+              <HkBadge variant={row.severity === "error" ? "error" : "warning"}>
+                {t(row.severity === "error" ? "health.sev.error" : "health.sev.warn")}
+              </HkBadge>
+            ),
+            "cell-issue": ({ row }: { row: ConfigIssue }) => t(issueLabelKey(row.id)),
+            "cell-scope": ({ row }: { row: ConfigIssue }) => (
+              <span class="muted">{row.domain ?? t("health.scope.global")}</span>
+            ),
+            "cell-summary": ({ row }: { row: ConfigIssue }) => (
+              <span class="muted">{row.summary}</span>
+            ),
+          }}
+        </HkAdminTablePage>
+      );
+    }
+
     // The module switcher lives in the shell footer's centre zone
     // (2026-12-01 user ruling) — this page only renders its module.
     return () => (
       <HkScrollContainer class="ay-page" dockMode="pin">
         {{
-          default: () => (currentModule.value === "dns" ? renderDns() : renderTls()),
+          default: () =>
+            currentModule.value === "dns"
+              ? renderDns()
+              : currentModule.value === "health"
+                ? renderHealth()
+                : renderTls(),
         }}
       </HkScrollContainer>
     );

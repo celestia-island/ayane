@@ -1814,6 +1814,11 @@ pub fn signers_from_env(
 
 /// The PEM a variable names, inline or through its `_FILE` companion.
 ///
+/// Public because it is the one resolution the engine performs, and the
+/// panel's configuration audit asks the same question about the same
+/// variables (`admin.health.config`): a diagnostic that re-implements the
+/// lookup answers a slightly different deployment than the one running.
+///
 /// # Why `_FILE` is read here
 ///
 /// A signing key is a secret, and the deployments that carry one usually keep
@@ -1831,7 +1836,7 @@ pub fn signers_from_env(
 /// deliberately not a hard error: a key file that is unreadable at this moment
 /// (a mount that has not appeared yet, a rotated secret mid-deploy) must not
 /// turn a signing problem into a mail outage.
-fn key_material(variable: &str) -> Option<String> {
+pub fn key_material(variable: &str) -> Option<String> {
     let inline = std::env::var(variable).ok();
     let path_variable = format!("{variable}_FILE");
     let path = std::env::var(&path_variable).ok();
