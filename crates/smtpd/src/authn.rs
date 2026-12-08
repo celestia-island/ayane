@@ -156,6 +156,50 @@ pub fn decode_login_field(response: &str) -> Result<String, SaslError> {
     Ok(text)
 }
 
+/// Logs one AUTH verdict, the same way on every listener that checks one.
+///
+/// Both outcomes are logged, because the question an operator brings to the
+/// log has two answers and neither implies the other: a client that cannot
+/// send is usually holding a stale credential, and the line that proves it is
+/// `AUTH failed` naming that client — while `AUTH succeeded` from the same
+/// address moments earlier is what rules the credential out. A refused login
+/// that leaves no trace cannot be told from a password-guessing probe.
+///
+/// `identity` is text the client sent, so it is named only when it is a bare
+/// mailbox by [`valid_identity`] — the rule that keeps a control octet out of a
+/// header is what keeps one out of a log line. Any other value is described,
+/// never echoed. The password is deliberately not a parameter.
+pub fn log_verdict(peer: &std::net::SocketAddr, identity: &str, accepted: bool) {
+    let named = valid_identity(identity);
+    let (message, level) = verdict(accepted, named);
+    match (level, named) {
+        (tracing::Level::INFO, _) => tracing::info!(peer = %peer, identity, "{message}"),
+        (_, true) => tracing::warn!(peer = %peer, identity, "{message}"),
+        (_, false) => tracing::warn!(peer = %peer, "{message}"),
+    }
+}
+
+/// The line [`log_verdict`] writes, decided apart from the log so the three
+/// cases are asserted without a subscriber.
+///
+/// The last row is `accepted == true` with a value that is not a mailbox: a
+/// verifier may accept such an identity, and the listener then refuses the
+/// session anyway — so it is reported as the failure it is.
+#[must_use]
+fn verdict(accepted: bool, named: bool) -> (&'static str, tracing::Level) {
+    match (accepted, named) {
+        (true, true) => ("AUTH succeeded", tracing::Level::INFO),
+        (false, true) => (
+            "AUTH failed: the credential was rejected",
+            tracing::Level::WARN,
+        ),
+        _ => (
+            "AUTH failed: the identity is not a mailbox",
+            tracing::Level::WARN,
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,5 +277,65 @@ mod tests {
             Ok("ops@example.com".to_owned())
         );
         assert_eq!(decode_login_field("*"), Err(SaslError::Cancelled));
+    }
+
+    /// The three lines a verdict can take. The identity is named for a mailbox
+    /// and described for anything else, whatever the credential check said.
+    ///
+    /// MUT:silent-auth — making the refused row `INFO` (or returning the
+    /// success line for it) reds this.
+    #[test]
+    fn a_verdict_names_the_identity_only_when_it_is_a_mailbox() {
+        assert_eq!(
+            verdict(true, true),
+            ("AUTH succeeded", tracing::Level::INFO)
+        );
+        assert_eq!(
+            verdict(false, true),
+            (
+                "AUTH failed: the credential was rejected",
+                tracing::Level::WARN
+            )
+        );
+        let described = (
+            "AUTH failed: the identity is not a mailbox",
+            tracing::Level::WARN,
+        );
+        assert_eq!(verdict(false, false), described);
+        assert_eq!(
+            verdict(true, false),
+            described,
+            "an accepted non-mailbox is still a refused session"
+        );
+    }
+
+    #[test]
+    fn nothing_a_verdict_quotes_can_carry_a_control_octet() {
+        // The name is gated by the same predicate `AUTH` validates with, so
+        // every identity a log line can echo is one the predicate accepted —
+        // and the property is the implication, not an equivalence: the
+        // predicate is *stricter* than "no control octet" (a bare local part,
+        // a space, an empty field are all refused and all control-free), so
+        // only "quoted ⇒ clean" holds and only that is what keeps a log line
+        // safe to read.
+        for identity in [
+            "ops@example.com",
+            "用户@例子.测试",
+            "ops@example.com\r\nBcc: victim@example.net",
+            "ops example.com",
+            "plain",
+            "",
+        ] {
+            assert!(
+                !valid_identity(identity) || !identity.chars().any(char::is_control),
+                "{identity:?} would be quoted into a log line"
+            );
+        }
+        // The two rows the loop above is written for, pinned on their own so
+        // the test cannot pass by refusing to quote anything.
+        assert!(valid_identity("ops@example.com"));
+        assert!(!valid_identity(
+            "ops@example.com\r\nBcc: victim@example.net"
+        ));
     }
 }

@@ -27,6 +27,7 @@ import {
   HSidebar,
   HK_ENGINE_HEALTH,
   hkParseIdentity,
+  scheduleInterval,
   useActionBar,
   setLocale,
   useToast,
@@ -35,6 +36,7 @@ import {
   type HAboutLink,
   type HkMenuItem,
   type HkSettingsSection,
+  type IntervalHandle,
 } from "@celestia-island/hikari";
 
 import logoUrl from "../res/ayane.webp";
@@ -49,6 +51,7 @@ import {
 import { onSessionRequired, rpc, sessionToken, setSessionToken, type ConnectionState } from "../lib/rpc";
 import { MODULE_PAGES, modulePageOf, modulesOf, moduleOf } from "../lib/modules";
 import { inboxUnread } from "../lib/mailbox";
+import { configIssueCount, refreshConfigHealth } from "../lib/configHealth";
 import { unlockRedirect } from "../lib/loginRedirect";
 import { usePageChrome } from "../lib/pageChrome";
 import {
@@ -82,6 +85,11 @@ const LOCALE_LABELS: Record<Locale, string> = {
  *  Trunk stamps (master / main) carry no pill — the parse is hikari's
  *  hkParseIdentity, the same one the status bar consumes. */
 const TRUNK_BRANCHES = new Set(["master", "main"]);
+
+/** The config badge's poll cadence: the audit reads the store, a couple of
+ *  files and (per listener) reloads its TLS material — cheap, but not
+ *  every-second cheap. */
+const HEALTH_POLL_MS = 60_000;
 
 function isDevelopmentStamp(versionLine: string): boolean {
   const stamp = versionLine.trim().split(/\s+/).pop();
@@ -119,6 +127,9 @@ export default defineComponent({
     const router = useRouter();
     const toast = useToast();
     const connState = ref<ConnectionState>("connecting");
+    /** The config badge's poll handle, live only while an ADMIN session is
+     *  mounted (a plain user's panel never starts the loop). */
+    let healthTick: IntervalHandle | null = null;
     const settingsOpen = ref(false);
     const settingsSection = ref("language");
 
@@ -285,7 +296,17 @@ export default defineComponent({
         // (2026-12-01 user ruling — it used to sit under the account group,
         // next to the settings page).
         items: [
-          { key: "net-cert", label: t("sidebar.net.cert"), icon: Globe },
+          {
+            key: "net-cert",
+            label: t("sidebar.net.cert"),
+            icon: Globe,
+            // The audit's problem count rides the SAME badge form the
+            // inbox unread count uses — red pill when expanded, corner dot
+            // on the icon rail — but a different NATURE: it counts
+            // configuration problems, not mail, and nothing here clears it
+            // on a click. Only the audit changing itself does.
+            badge: configIssueCount() > 0 ? String(configIssueCount()) : undefined,
+          },
           { key: "net-traffic", label: t("sidebar.net.traffic"), icon: Send },
           { key: "net-lists", label: t("sidebar.net.lists"), icon: ShieldAlert },
           { key: "net-audit", label: t("sidebar.net.audit"), icon: ScanSearch },
@@ -480,10 +501,24 @@ export default defineComponent({
             return;
           }
           sessionKnown.value = true;
+          // The config badge polls ONLY for an admin: the audit is an
+          // auditor-tier read, and a plain user's panel would just collect
+          // rejections on a loop. 60s on the visibility-aware interval bus
+          // (a hidden tab parks instead of polling); the handle dies with
+          // the shell.
+          if (who.admin) {
+            void refreshConfigHealth();
+            healthTick = scheduleInterval(() => void refreshConfigHealth(), HEALTH_POLL_MS);
+          }
         })
         .catch(() => {
           sessionKnown.value = true;
         });
+    });
+
+    onBeforeUnmount(() => {
+      healthTick?.disconnect();
+      healthTick = null;
     });
 
     /** Pick a local image, cover-crop to 128px and store the data URL.

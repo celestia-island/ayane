@@ -10,6 +10,7 @@ export const MODULE_PAGES = {
     modules: [
       { value: "tls", labelKey: "net.cert" },
       { value: "dns", labelKey: "admin.dns" },
+      { value: "health", labelKey: "net.health" },
     ],
   },
   "/net-traffic/:module": {
