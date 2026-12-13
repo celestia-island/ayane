@@ -1,26 +1,21 @@
-<div align="center">
-  <img src="https://raw.githubusercontent.com/celestia-island/celestia-island.github.io/main/res/logos/ayane.webp" alt="ayane" width="180" />
-</div>
+<p align="center"><img src="https://raw.githubusercontent.com/celestia-island/celestia-island.github.io/main/res/logos/ayane.webp" alt="Ayane" width="180"/></p>
 
 <h1 align="center">Ayane</h1>
 
 <div align="center">
-  <strong>The mail service Celestia runs — its own SMTP engine, a maildir read path and a control plane</strong>
+<strong>Full-stack mail, self-hosted</strong>
 </div>
-
-<br />
 
 <div align="center">
 
-**English** ·
-[简体中文](docs/zh-Hans/README.md) ·
-[繁體中文](docs/zh-Hant/README.md) ·
-[日本語](docs/ja/README.md) ·
-[한국어](docs/ko/README.md) ·
-[Deutsch](docs/de/README.md) ·
-[Français](docs/fr/README.md) ·
-[Español](docs/es/README.md) ·
-[Русский](docs/ru/README.md)
+[![License: SySL 1.0](https://img.shields.io/badge/license-SySL%201.0-blue)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/celestia-island/ayane/ci.yml?label=CI)](https://github.com/celestia-island/ayane/actions/workflows/ci.yml)
+
+</div>
+
+<div align="center">
+
+**English** · [简体中文](docs/zh-Hans/README.md) · [繁體中文](docs/zh-Hant/README.md) · [日本語](docs/ja/README.md) · [한국어](docs/ko/README.md) · [Français](docs/fr/README.md) · [Español](docs/es/README.md) · [Русский](docs/ru/README.md) · [Deutsch](docs/de/README.md)
 
 </div>
 
@@ -40,19 +35,16 @@ quarantine, safe rendering, a DNS wizard an operator can actually follow, and an
 agent-facing surface. Ayane builds that layer, and speaks SMTP and the maildir
 format itself rather than configuring somebody else's daemon.
 
-## The name
+## Quick start
 
-Named after **Ayane Okusora** (奥空 アヤネ) of Blue Archive: secretary and
-communications officer of the Abydos Countermeasures Committee, a principled
-rule-keeper who maintains the committee's ledger. Secretary → mailbox
-administration, communications officer → routing, rule-keeper → policy and
-audit, ledger → the audit trail.
+```bash
+cargo run -p ayane
+curl -s http://127.0.0.1:3023/api/health
+```
 
-The emblem — a hand-drawn colored-pencil mark in the lacrymira house style,
-served from the org site — encodes the same reading: her reticle-shaped halo
-(the precise ledger-keeper), the headset with boom mic (the communications
-officer), the envelope (the mail), and one red accent for her red-framed
-glasses.
+The bind address is a candidate for local development only; the deployment
+ledger assigns the real port when the service is deployed, and `AYANE_LISTEN`
+overrides it.
 
 ## Architecture
 
@@ -113,17 +105,6 @@ ayane/
   docs/      user-facing documentation
 ```
 
-## Quickstart (development)
-
-```bash
-cargo run -p ayane
-curl -s http://127.0.0.1:3023/api/health
-```
-
-The bind address is a candidate for local development only; the deployment
-ledger assigns the real port when the service is deployed, and `AYANE_LISTEN`
-overrides it.
-
 ## Deployment parameters
 
 The full table lives in [`deploy/README.md`](deploy/README.md). In short, an
@@ -146,6 +127,20 @@ never commit real values.
 - **Stage 4** — MCP tools (read-mostly, human-in-the-loop sending) and agent
   deployment prompts.
 
-## Licence
+## The name
+
+Named after **Ayane Okusora** (奥空 アヤネ) of Blue Archive: secretary and
+communications officer of the Abydos Countermeasures Committee, a principled
+rule-keeper who maintains the committee's ledger. Secretary → mailbox
+administration, communications officer → routing, rule-keeper → policy and
+audit, ledger → the audit trail.
+
+The emblem — a hand-drawn colored-pencil mark in the lacrymira house style,
+served from the org site — encodes the same reading: her reticle-shaped halo
+(the precise ledger-keeper), the headset with boom mic (the communications
+officer), the envelope (the mail), and one red accent for her red-framed
+glasses.
+
+## License
 
 SySL 1.0 — see [LICENSE](LICENSE).
