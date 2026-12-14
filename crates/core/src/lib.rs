@@ -17,6 +17,7 @@ pub mod api;
 pub mod apply;
 pub mod auth;
 pub mod config;
+pub mod confighealth;
 pub mod deployment;
 pub mod dns;
 pub mod driver;

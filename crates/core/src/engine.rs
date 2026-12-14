@@ -844,7 +844,18 @@ pub fn deliverer(
         // does not exist yet yields no signers rather than no engine — see
         // [`signers`] for why that is the only ordering a first deployment has.
         if let Some(template) = &mail.dkim_key_env {
-            for (_, signer) in signers(mail, template)? {
+            let built = signers(mail, template)?;
+            // The start line's `dkim=` only says the template was set. A
+            // template with nothing behind it — no applied selector yet, or a
+            // key under a name nothing reads — is otherwise completely silent
+            // while every outbound message leaves unsigned, so it is said here.
+            if let Some(reason) = unsigned_reason(Some(template), built.len()) {
+                tracing::warn!(template = %template, "{reason}");
+            } else {
+                let domains: Vec<&str> = built.keys().map(String::as_str).collect();
+                tracing::info!(domains = ?domains, "DKIM signers loaded");
+            }
+            for (_, signer) in built {
                 outbound = outbound.with_signer(signer);
             }
         }
@@ -920,6 +931,32 @@ fn signers(
     };
     ayane_smtpd::outbound::signers_from_env(&state, template)
         .map_err(|err| MailError::Outbound(err.to_string()))
+}
+
+/// Why a configured DKIM template left no signer, in the operator's terms.
+///
+/// `None` when there is nothing to explain: the instance chose not to sign (no
+/// template), or the template produced at least one signer. `Some` is the
+/// whole answer rather than a prefix, so the start path logs it verbatim and a
+/// test reads it as one string.
+///
+/// The distinction matters because the two halves are written by different
+/// hands: the selector comes from the applied state, the key from the process
+/// environment. `signers_from_env` warns per domain that has a selector and no
+/// key, but a state with **no selector at all** gives it nothing to iterate,
+/// so without this line a deployment whose only mistake is a missing
+/// `admin.domain.dkim.put` starts green and signs nothing.
+#[must_use]
+fn unsigned_reason(template: Option<&str>, signers: usize) -> Option<&'static str> {
+    match (template, signers) {
+        (Some(_), 0) => Some(
+            "DKIM signing is configured but no domain can sign: an enabled domain needs a \
+             selector in the applied state and a key in the environment, and the key is \
+             loaded at start — outbound mail leaves unsigned until both are there and the \
+             process has been restarted",
+        ),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -1132,6 +1169,28 @@ mod tests {
                 left == right
             );
         }
+    }
+
+    /// The one state a start line cannot express: a DKIM template is set and
+    /// nothing can sign. Every other combination is silent on purpose.
+    ///
+    /// MUT:silent-unsigned — dropping the `warn!` in `deliverer` (or making this
+    /// answer `None` for the `(Some, 0)` row) reds this. The row it is written
+    /// for: a template set, no selector in the state, `dkim=true` on the start
+    /// line, and every outbound message unsigned.
+    #[test]
+    fn a_configured_template_with_no_signer_is_explained() {
+        let reason = unsigned_reason(Some("AYANE_DKIM_KEY_{domain}"), 0)
+            .expect("a template that signs nothing is explained");
+        assert!(
+            reason.contains("selector") && reason.contains("restarted"),
+            "the operator is told both halves: {reason}"
+        );
+        // A template that produced a signer has nothing to explain, and neither
+        // does an instance that never asked to sign.
+        assert_eq!(unsigned_reason(Some("AYANE_DKIM_KEY_{domain}"), 1), None);
+        assert_eq!(unsigned_reason(None, 0), None);
+        assert_eq!(unsigned_reason(None, 3), None);
     }
 
     // ── the DKIM selector source (the outbound half of a first deploy) ────

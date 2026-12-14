@@ -2653,3 +2653,187 @@ async fn whoami_names_the_authority_the_session_holds() {
     assert_eq!(reply["result"]["authority"], "user", "{reply}");
     assert_eq!(reply["result"]["admin"], false);
 }
+
+// ── admin.health.config — the audit the sidebar badge counts ─────────
+
+/// A surface with the mail section ON: outbound, a DKIM key template, one
+/// TLS listener on real fixture files, and a domain whose selector the
+/// store already carries. The template names a variable nothing else in
+/// this process sets, so the signing leg's answer cannot depend on another
+/// test's leftovers (the selector-RPC test leaves ITS variable behind on
+/// purpose — a different template is the isolation).
+async fn health_surface(tag: &str) -> (RpcSurface, PathBuf) {
+    const FIXTURE_CERT: &str = include_str!("../../smtpd/tests/fixtures/test-cert.pem");
+    const FIXTURE_KEY: &str = include_str!("../../smtpd/tests/fixtures/test-key.pem");
+
+    let root = temp_dir(tag);
+    // The temp helper names the directory without creating it (the store
+    // open below makes its own parents); the TLS fixtures need it now.
+    std::fs::create_dir_all(&root).expect("mkdir");
+    std::fs::write(root.join("listener-cert.pem"), FIXTURE_CERT).expect("write cert");
+    std::fs::write(root.join("listener-key.pem"), FIXTURE_KEY).expect("write key");
+    let store = RedbStateStore::open(root.join("store.redb")).expect("store");
+    let mut hashes = std::collections::HashMap::new();
+    hashes.insert(
+        "test@example.test".to_owned(),
+        password::hash_password(PASSWORD).expect("hash"),
+    );
+    let stored = StoredState {
+        desired: ayane_proto::DesiredState {
+            domains: vec![ayane_proto::MailDomain {
+                name: "example.test".to_owned(),
+                catch_all: None,
+                enabled: true,
+                dkim: Some(ayane_proto::DkimSigningConfig::selector_only("ayane")),
+            }],
+            accounts: demo_accounts(),
+            ..Default::default()
+        },
+        password_hashes: hashes,
+        external_identities: Vec::new(),
+    };
+    store.save(&stored).expect("seed");
+    let config = ayane::config::Config {
+        webauthn_rp_id: None,
+        webauthn_origins: Vec::new(),
+        webauthn_rp_name: None,
+        listen: "127.0.0.1:3023".parse().expect("listen"),
+        log_filter: String::new(),
+        state_dir: root.join("state"),
+        admin_token: Some(ADMIN.to_owned()),
+        compose_file: root.join("docker-compose.yml"),
+        cert_file: None,
+        mail: ayane::config::MailConfig {
+            enabled: true,
+            hostname: "mx.example.test".to_owned(),
+            outbound: true,
+            dkim_key_env: Some("AYANE_HEALTH_DKIM_KEY_{domain}".to_owned()),
+            listeners: vec![ayane::config::MailListener {
+                role: ayane_smtpd::ListenerRole::SubmissionsTls,
+                listen: "127.0.0.1:1465".parse().expect("listen"),
+                role_name: "submissions-tls".to_owned(),
+                tls_cert: Some(root.join("listener-cert.pem")),
+                tls_key: Some(root.join("listener-key.pem")),
+                imap_tls: None,
+            }],
+            spool_root: root.join("state/spool"),
+            mail_root: root.join("state/mail"),
+            state_path: root.join("state/desired-state.json"),
+            ..ayane::config::MailConfig::default()
+        },
+    };
+    let app = AppState {
+        store: Arc::new(store),
+        driver: Arc::new(ayane::driver::RecordingDriver::new(
+            root.join("docker-compose.yml"),
+        )),
+        config: Arc::new(config),
+        auth: Arc::new(ayane::auth::AuthState::local()),
+        mail_health: None,
+        pending_totp: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+    };
+    let surface = RpcSurface {
+        app,
+        sessions: Arc::new(ayane::session::SessionStore::new()),
+    };
+    (surface, root)
+}
+
+/// The gate is the other admin READS' gate: anonymous refused, a plain
+/// mailbox session refused at the auditor tier, an admin session through.
+#[tokio::test]
+async fn the_config_health_gate_matches_the_other_admin_reads() {
+    let (surface, _root) = health_surface("healthgate").await;
+    let reply = call(
+        &surface,
+        rpc_request("admin.health.config", json!({}), json!(1)),
+    )
+    .await;
+    assert_eq!(
+        reply["error"]["message"].as_str().expect("m"),
+        "Session.Required: login first"
+    );
+    let token = plain_login(&surface).await;
+    let reply = call(
+        &surface,
+        rpc_request("admin.health.config", json!({ "token": token }), json!(2)),
+    )
+    .await;
+    assert_eq!(
+        reply["error"]["message"].as_str().expect("m"),
+        "Admin.Forbidden: auditor authority required"
+    );
+    let admin = admin_token(&surface).await;
+    let reply = call(
+        &surface,
+        rpc_request("admin.health.config", json!({ "token": admin }), json!(3)),
+    )
+    .await;
+    assert!(reply.get("error").is_none(), "{reply}");
+    assert!(reply["result"]["items"].is_array(), "{reply}");
+}
+
+/// The reply grades what the ENGINE will do, in the engine's own terms:
+/// the signing leg names the variable it looked under, the apply leg sees
+/// no snapshot, the listener pair (loaded through the engine's own TLS
+/// loader) loads, and no certificate leg fires for a deployment that
+/// names no certificate.
+#[tokio::test]
+async fn the_health_audit_reports_what_the_engine_will_do() {
+    let (surface, _root) = health_surface("healthaudit").await;
+    let admin = admin_token(&surface).await;
+    let reply = call(
+        &surface,
+        rpc_request("admin.health.config", json!({ "token": admin }), json!(1)),
+    )
+    .await;
+    let items = reply["result"]["items"].as_array().expect("items");
+    let ids: Vec<&str> = items
+        .iter()
+        .map(|issue| issue["id"].as_str().expect("id"))
+        .collect();
+
+    assert!(
+        ids.contains(&"dkim.key-missing"),
+        "no key is set under the template: {items:?}"
+    );
+    let missing = items
+        .iter()
+        .find(|issue| issue["id"] == "dkim.key-missing")
+        .expect("row");
+    assert_eq!(missing["domain"], "example.test");
+    assert!(
+        missing["summary"]
+            .as_str()
+            .expect("summary")
+            .contains("AYANE_HEALTH_DKIM_KEY_example_test"),
+        "the variable the engine would read is named: {missing}"
+    );
+
+    assert!(ids.contains(&"apply.no-snapshot"), "{items:?}");
+    assert!(
+        !ids.contains(&"tls.unloadable"),
+        "the fixture pair loads through the engine's own loader: {items:?}"
+    );
+    assert!(
+        !ids.iter().any(|id| id.starts_with("cert.")),
+        "no certificate is configured, so no certificate leg: {items:?}"
+    );
+}
+
+/// A control-plane-only deployment (mail section off) has a selector-less
+/// domain and no snapshot, and the audit must read that as CHOICE, not
+/// breakage: the engine that would consume signing and the snapshot is
+/// not running.
+#[tokio::test]
+async fn a_disabled_mail_section_keeps_the_signing_leg_quiet() {
+    let (surface, _root) = surface("healthoff").await;
+    let admin = admin_token(&surface).await;
+    let reply = call(
+        &surface,
+        rpc_request("admin.health.config", json!({ "token": admin }), json!(1)),
+    )
+    .await;
+    let items = reply["result"]["items"].as_array().expect("items");
+    assert!(items.is_empty(), "{items:?}");
+}
