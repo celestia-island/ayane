@@ -47,6 +47,7 @@ fn fixture(tag: &str, token: Option<&str>) -> Fixture {
         webauthn_rp_name: None,
         compose_file: root.join("docker-compose.yml"),
         cert_file: None,
+        rpc_wire_mode: Default::default(),
         // The mail section is off in every control-plane test: the default
         // `MailConfig` is what an installation that has not enabled it gets,
         // and a test that does not opt in must not bind a port.
@@ -60,6 +61,7 @@ fn fixture(tag: &str, token: Option<&str>) -> Fixture {
         // was before the mail engine existed.
         mail_health: None,
         pending_totp: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        wire: ayane::transport::WireFace::dual(),
     });
     Fixture {
         app,
@@ -159,6 +161,14 @@ async fn health_is_open_and_reports_the_engine_stack() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(value["service"], "ayane");
     assert_eq!(value["status"], "ok");
+    // The wire block: the dialect this boot answers in (the config file's
+    // `ayane.rpc_wire_mode`, default dual) and the two migration counters,
+    // zero before any WS traffic. MUT:wire-health-fields — deleting the
+    // member reds this: a strict cutover judged without the counters is a
+    // guess, not an audit.
+    assert_eq!(value["wire"]["mode"], "dual");
+    assert_eq!(value["wire"]["legacy_frames"], 0);
+    assert_eq!(value["wire"]["ambiguous_frames"], 0);
     // The mail plane is the self-written engine (`ayane-smtpd`) on both the
     // SMTP and the IMAP face; the retired Postfix/Dovecot rig names must
     // never come back, and the rspamd sidecar stays the filter.

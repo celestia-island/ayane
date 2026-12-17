@@ -169,6 +169,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         auth,
         mail_health: mail_health.clone(),
         pending_totp: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        // The dialect the process config pinned; the counters start at zero
+        // with every boot.
+        wire: Arc::new(ayane::transport::WireFace::new(config.rpc_wire_mode)),
     };
     let sessions_path = config.state_dir.join("sessions.json");
     let surface = RpcSurface {

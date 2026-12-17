@@ -43,6 +43,8 @@ url = { workspace = true }
 async-trait = { workspace = true }
 anyhow = { workspace = true }
 plana-error-landing = { workspace = true }
+plana = { workspace = true }
+plana-rpc-server = { workspace = true }
 
 [dev-dependencies]
 ayane-mail = { workspace = true }

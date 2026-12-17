@@ -3748,11 +3748,13 @@ mod tests {
                 admin_token: None,
                 compose_file: std::path::PathBuf::from("/nonexistent/docker-compose.yml"),
                 cert_file: None,
+                rpc_wire_mode: Default::default(),
                 mail: crate::config::MailConfig::default(),
             }),
             auth,
             mail_health: None,
             pending_totp: Arc::new(Mutex::new(HashMap::new())),
+            wire: crate::transport::WireFace::dual(),
         }
     }
 

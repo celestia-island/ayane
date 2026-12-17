@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 
 use ayane_smtpd::ListenerRole;
 
+/// The WS JSON-RPC dialect spelling, re-exported so the transport and the
+/// tests name one type: this crate never invents its own wire-mode enum.
+pub use plana::jsonrpc::WireMode;
+
 /// Default bind address for local development.
 ///
 /// The port is a *candidate*: the deployment ledger assigns the real one when
@@ -201,6 +205,17 @@ pub enum ConfigError {
         /// The raw value.
         value: String,
     },
+    /// The RPC wire dialect (config file `ayane.rpc_wire_mode` / env
+    /// `PLANA_RPC_WIRE_MODE`) is present but is not `legacy`/`dual`/`strict`.
+    /// Refused at start: a typo that silently fell back to the default would
+    /// run a dialect the operator never asked for, and a `strict` cutover
+    /// judged on a server that quietly stayed `dual` would pass old peers
+    /// the cutover was meant to refuse.
+    #[error("PLANA_RPC_WIRE_MODE `{value}` is not `legacy`/`dual`/`strict`")]
+    WireMode {
+        /// The raw value.
+        value: String,
+    },
     /// `AYANE_MAIL_ENABLED` is not a boolean.
     #[error("AYANE_MAIL_ENABLED `{value}` is not `1`/`0`/`true`/`false`")]
     MailEnabled {
@@ -254,6 +269,14 @@ pub struct Config {
     /// The mail service (listeners, spool, delivery, outbound); disabled by
     /// default.
     pub mail: MailConfig,
+    /// The WS JSON-RPC wire dialect — config key `ayane.rpc_wire_mode`
+    /// (env fallback `PLANA_RPC_WIRE_MODE`, the family-canonical name
+    /// plana-rpc-server spells). `legacy` answers only the old envelope,
+    /// `dual` (the default) reads both shapes and answers in the caller's,
+    /// `strict` refuses the old shape outright — the end of the migration,
+    /// entered only when the fleet's `legacy_frames` say no old peer is
+    /// left.
+    pub rpc_wire_mode: WireMode,
 }
 
 impl Config {
@@ -313,6 +336,19 @@ impl Config {
         );
         let cert_file = lookup("ayane.cert_file").map(PathBuf::from);
         let mail = mail_from_env(&state_dir, lookup)?;
+        // The dialect is boot configuration: fail fast on a name that is
+        // none of the three, exactly like a malformed listener line —
+        // parsing it per frame instead would leave every decision to the
+        // moment a peer connects.
+        let rpc_wire_mode = match lookup("ayane.rpc_wire_mode") {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                plana_rpc_server::parse_wire_mode(trimmed).map_err(|_| ConfigError::WireMode {
+                    value: trimmed.to_owned(),
+                })?
+            }
+            None => WireMode::Dual,
+        };
         Ok(Self {
             listen,
             log_filter,
@@ -324,6 +360,7 @@ impl Config {
             compose_file,
             cert_file,
             mail,
+            rpc_wire_mode,
         })
     }
 
@@ -562,5 +599,41 @@ mod tests {
         let mail = mail_from_env(Path::new("state"), &|_| None).expect("unset is the off state");
         assert_eq!(mail.rspamd_url, None);
         assert_eq!(mail.rspamd_password, None);
+    }
+
+    /// The wire dialect pins, over the injected lookup (the seam
+    /// `from_env` feeds file-then-env through): unset is `dual`, each of
+    /// the three names parses, anything else refuses the boot. MUT when
+    /// noted on the individual assertions.
+    #[test]
+    fn the_wire_mode_lookup_is_fail_fast_with_dual_default() {
+        let config = |value: Option<&str>| {
+            Config::from_lookup(&|key| {
+                if key == "ayane.rpc_wire_mode" {
+                    value.map(str::to_owned)
+                } else {
+                    None
+                }
+            })
+            .expect("config")
+        };
+        assert_eq!(config(None).rpc_wire_mode, WireMode::Dual);
+        assert_eq!(config(Some("dual")).rpc_wire_mode, WireMode::Dual);
+        assert_eq!(config(Some("legacy")).rpc_wire_mode, WireMode::Legacy);
+        assert_eq!(config(Some("strict")).rpc_wire_mode, WireMode::Strict);
+        assert_eq!(
+            config(Some("  strict  ")).rpc_wire_mode,
+            WireMode::Strict,
+            "surrounding whitespace is not part of the name"
+        );
+        // MUT:wire-mode-failfast — mapping an unknown name to the default
+        // instead of refusing reds this: a typo would boot a dialect the
+        // operator never asked for, and the strict cutover would be judged
+        // on a server that quietly stayed dual.
+        let err =
+            Config::from_lookup(&|key| (key == "ayane.rpc_wire_mode").then(|| "duel".to_owned()))
+                .expect_err("an unknown wire-mode name refuses the boot");
+        assert!(matches!(err, ConfigError::WireMode { .. }), "{err:?}");
+        assert!(err.to_string().contains("duel"), "{err}");
     }
 }

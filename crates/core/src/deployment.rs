@@ -65,6 +65,11 @@ pub const KEYS: &[(&str, &str)] = &[
     ("ayane.mail_rspamd_url", "AYANE_MAIL_RSPAMD_URL"),
     ("ayane.mail_rspamd_password", "AYANE_MAIL_RSPAMD_PASSWORD"),
     ("ayane.mail_dkim_key_env", "AYANE_MAIL_DKIM_KEY_ENV"),
+    // The WS dialect carries the family-canonical env name plana-rpc-server
+    // spells (WIRE_MODE_ENV), not an AYANE_-prefixed one: every family
+    // service reads the same variable, so a deployment template is one
+    // line no matter which service it boots.
+    ("ayane.rpc_wire_mode", "PLANA_RPC_WIRE_MODE"),
 ];
 
 /// ayane's declared keys.
@@ -236,5 +241,20 @@ mod tests {
         assert!(store.plain("ayane.mail_hostname").is_none());
         std::env::remove_var("AYANE_LISTEN");
         std::env::remove_var("AYANE_MAIL_HOSTNAME");
+    }
+
+    #[test]
+    fn the_wire_mode_env_name_is_the_family_canonical() {
+        // MUT:wire-env-read — the env leg of file > env > fallback MUST
+        // read the family-canonical variable (plana-rpc-server's
+        // WIRE_MODE_ENV), not a derived AYANE_RPC_WIRE_MODE. Deleting the
+        // KEYS entry makes env_fallback derive the wrong name and this goes
+        // red: the strict cutover would then be settable in the file only,
+        // and every family deployment template would silently stop
+        // carrying the mode.
+        std::env::set_var("PLANA_RPC_WIRE_MODE", "strict");
+        let got = crate::deployment::env_fallback("ayane.rpc_wire_mode");
+        std::env::remove_var("PLANA_RPC_WIRE_MODE");
+        assert_eq!(got.as_deref(), Some("strict"));
     }
 }
