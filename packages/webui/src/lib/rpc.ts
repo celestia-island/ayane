@@ -1,6 +1,17 @@
 /**
  * The JSON-RPC WebSocket client — the family transport, lean edition.
  *
+ * Calls go out as the family wire-v1 call frame: `kind: "call"` with a
+ * fresh UUID v4 id. The shipped ayane transport parses the envelope as a
+ * bare JSON value, so the `kind` member is ignored there and the id is
+ * echoed back verbatim — meaning this client's frames are accepted by the
+ * CURRENT server and by the wire-v1 dual reader the server-side slice
+ * brings, with no negotiate handshake and no server dependency. Replies
+ * are correlated by id alone: the legacy server answers without a `kind`
+ * member, a dual-mode server answers with `kind: "reply"`, and both must
+ * resolve the same pending call. Id-less frames (events, op frames) never
+ * touch one.
+ *
  * Reconnect with capped backoff, one pending-map by request id, the bearer
  * token injected into every call's params, and a reactive connection state
  * the footer status light consumes. Application errors arrive as the
@@ -35,6 +46,24 @@ type Pending = {
   timer: number;
 };
 
+/** MUT:rpc-uuid-v4-id — every call id is a FRESH UUID v4 string, built from
+ *  crypto.getRandomValues with the v4 version and variant nibbles set by
+ *  hand: crypto.randomUUID needs a secure context and the webmail is also
+ *  served over plain HTTP. The wire-v1 call frame requires a UUID string id;
+ *  the legacy transport accepts any id and echoes it back verbatim, so the
+ *  string survives the round trip and re-correlates the reply. */
+function uuidV4(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return (
+    hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" +
+    hex.slice(16, 20) + "-" + hex.slice(20)
+  );
+}
+
 const TOKEN_KEY = "ayane.session";
 
 export function sessionToken(): string | null {
@@ -48,8 +77,7 @@ export function setSessionToken(token: string | null): void {
 
 export class RpcClient {
   private socket: WebSocket | null = null;
-  private pending = new Map<number, Pending>();
-  private nextId = 1;
+  private pending = new Map<string, Pending>();
   private retry = 0;
   private wantOpen = true;
 
@@ -82,7 +110,12 @@ export class RpcClient {
     resolve: (value: unknown) => void,
     reject: (error: Error) => void,
   ): void {
-    const id = this.nextId++;
+    // MUT:rpc-kind-call-frame — every frame is a wire-v1 call: jsonrpc 2.0 +
+    // kind "call" + a UUID v4 id + method + params. The current transport
+    // reads the envelope member by member (unknown members ignored), so the
+    // frame stays acceptable there while the dual reader takes it natively;
+    // nothing here may regress to a frame the old parser must refuse.
+    const id = uuidV4();
     const timer = window.setTimeout(
       () => {
         this.pending.delete(id);
@@ -91,7 +124,7 @@ export class RpcClient {
       30_000,
     );
     this.pending.set(id, { resolve, reject, timer });
-    const frame = JSON.stringify({ jsonrpc: "2.0", id, method, params });
+    const frame = JSON.stringify({ jsonrpc: "2.0", kind: "call", id, method, params });
     if (this.socket?.readyState === WebSocket.OPEN) {
       this.socket.send(frame);
     } else {
@@ -118,10 +151,15 @@ export class RpcClient {
     };
     socket.onmessage = (event) => {
       const reply = JSON.parse(event.data as string) as {
-        id?: number;
+        id?: string;
+        kind?: string;
         result?: unknown;
         error?: { code: number; message: string };
       };
+      // MUT:rpc-legacy-reply-correlation — correlation is by id ALONE: a
+      // legacy reply carries no kind member and a dual-mode reply carries
+      // kind "reply"; both resolve the same pending call, and an id-less
+      // frame (event / op) never touches one.
       if (reply.id === undefined || reply.id === null) return;
       const pending = this.pending.get(reply.id);
       if (!pending) return;
