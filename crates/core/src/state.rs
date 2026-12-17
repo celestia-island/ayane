@@ -32,12 +32,18 @@ pub struct AppState {
     /// a half-finished enrolment and the user starts it again — nothing
     /// half-earned survives, and nothing is stored beside real factors.
     pub pending_totp: Arc<std::sync::Mutex<HashMap<String, String>>>,
+    /// The WS wire face: the dialect this boot answers in and the
+    /// legacy/ambiguous frame counters `/api/health` reports. The WS
+    /// dispatch bumps it per frame, health reads it per scrape.
+    pub wire: Arc<crate::transport::WireFace>,
 }
 
 impl AppState {
     /// The payload `/api/health` answers with.
     #[must_use]
     pub fn health(&self) -> crate::Health {
-        crate::Health::with_mail(self.mail_health.as_deref().cloned())
+        let mut health = crate::Health::with_mail(self.mail_health.as_deref().cloned());
+        health.wire = self.wire.health();
+        health
     }
 }

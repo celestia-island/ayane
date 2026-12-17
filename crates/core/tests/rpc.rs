@@ -126,6 +126,7 @@ async fn seeded_surface_with_catalog(
         admin_token: Some(ADMIN.to_owned()),
         compose_file: root.join("docker-compose.yml"),
         cert_file: None,
+        rpc_wire_mode: Default::default(),
         // The mail section is off in every control-plane test: what an
         // installation that has not enabled it gets, so no port is bound.
         // The roots are spelled absolutely even so: a test that reaches the
@@ -154,6 +155,7 @@ async fn seeded_surface_with_catalog(
         }),
         mail_health: None,
         pending_totp: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        wire: ayane::transport::WireFace::dual(),
     };
     let surface = RpcSurface {
         app,
@@ -2652,4 +2654,257 @@ async fn whoami_names_the_authority_the_session_holds() {
     .await;
     assert_eq!(reply["result"]["authority"], "user", "{reply}");
     assert_eq!(reply["result"]["admin"], false);
+}
+
+// ==========================================================================
+// The plana wire (`kind` frames) on the WS face: dual mode, the migration
+// counters, the handshake, and dialect parity. Each source arm names its
+// MUT anchor (transport.rs / state.rs / deployment.rs); the PR's mutation
+// table carries the cut -> red -> restore evidence per row.
+// ==========================================================================
+
+/// A `kind`-frame request: what the wire's new dialect looks like.
+fn kind_request(method: &str, params: Value, id: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "kind": "call", "id": id, "method": method, "params": params })
+}
+
+/// One GET against a router, parsed as JSON.
+async fn get_json(app: &Router, uri: &str) -> (StatusCode, Value) {
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .uri(uri)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    (status, serde_json::from_slice(&body).expect("json body"))
+}
+
+/// Pin (1): an old (legacy) frame is STILL answered, with the old envelope,
+/// and `legacy_frames` moves. MUT:wire-legacy-count — deleting the legacy
+/// counting arm freezes the counter (red here); deleting the legacy
+/// dialect of the reply (MUT:wire-classify) forces kind replies onto old
+/// peers and the kind-absence assertion reds.
+#[tokio::test]
+async fn a_legacy_call_is_still_answered_and_counted() {
+    let (surface, _) = surface("wire-legacy-frame").await;
+    let before = surface.app.wire.health();
+    let reply = call(&surface, rpc_request("session.ping", json!({}), json!(1))).await;
+    assert_eq!(reply["result"]["ok"], json!(true), "{reply}");
+    assert!(
+        reply.get("kind").is_none(),
+        "the old envelope carries no kind member: {reply}",
+    );
+    let after = surface.app.wire.health();
+    assert_eq!(after.legacy_frames, before.legacy_frames + 1);
+    assert_eq!(after.ambiguous_frames, before.ambiguous_frames);
+}
+
+/// Pin (2): a kind call is answered with a kind reply, its UUID id is
+/// echoed, and nothing is counted legacy — results and errors alike.
+#[tokio::test]
+async fn a_kind_call_is_answered_in_kind_and_not_counted_legacy() {
+    let (surface, _) = surface("wire-kind-call").await;
+    let before = surface.app.wire.health();
+    let id = uuid::Uuid::new_v4().to_string();
+    let reply = call(&surface, kind_request("session.ping", json!({}), &id)).await;
+    assert_eq!(reply["kind"], json!("reply"), "{reply}");
+    assert_eq!(reply["id"], json!(id), "{reply}");
+    assert_eq!(reply["jsonrpc"], "2.0");
+    assert_eq!(reply["result"]["ok"], json!(true));
+    // Errors ride the same dialect: unknown method stays -32601, kind.
+    let reply = call(&surface, kind_request("nope.nope", json!({}), &id)).await;
+    assert_eq!(reply["kind"], json!("reply"), "{reply}");
+    assert_eq!(reply["error"]["code"], json!(-32601));
+    let after = surface.app.wire.health();
+    assert_eq!(
+        after.legacy_frames, before.legacy_frames,
+        "kind frames are not legacy"
+    );
+}
+
+/// Pin (3): a legacy frame pairing contradictory members (a method with a
+/// result) is counted ambiguous AND refused, the family law plana's own
+/// WS face enforces — it would otherwise be read twice. It still counted
+/// as legacy: it WAS in the legacy shape.
+#[tokio::test]
+async fn a_contradictory_legacy_frame_is_counted_and_refused() {
+    let (surface, _) = surface("wire-ambiguous").await;
+    let before = surface.app.wire.health();
+    let frame =
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "session.ping", "result": { "ok": true } });
+    let reply = call(&surface, frame).await;
+    assert_eq!(reply["error"]["code"], json!(-32600), "{reply}");
+    assert_eq!(reply["id"], json!(3), "the refusal echoes the id");
+    let after = surface.app.wire.health();
+    assert_eq!(after.ambiguous_frames, before.ambiguous_frames + 1);
+    assert_eq!(after.legacy_frames, before.legacy_frames + 1);
+}
+
+/// Pin (4): every dispatch method the unauthenticated surface can reach
+/// answers IDENTICALLY in both dialects — same result, same error — and
+/// `session.login` agrees modulo the token it freshly mints.
+#[tokio::test]
+async fn every_wire_method_answers_identically_in_both_dialects() {
+    let (surface, _) = surface("dual-parity").await;
+    let cases: Vec<(&str, Value)> = vec![
+        ("session.ping", json!({})),
+        ("session.loginPolicy", json!({})),
+        ("session.whoami", json!({})),
+        ("mail.list", json!({})),
+        ("admin.state.get", json!({})),
+        ("nope.nope", json!({})),
+    ];
+    for (method, params) in &cases {
+        let legacy = call(&surface, rpc_request(method, params.clone(), json!(42))).await;
+        let id = uuid::Uuid::new_v4().to_string();
+        let kind = call(&surface, kind_request(method, params.clone(), &id)).await;
+        assert_eq!(kind["result"], legacy["result"], "{method} result parity");
+        assert_eq!(kind["error"], legacy["error"], "{method} error parity");
+        assert_eq!(kind["kind"], json!("reply"), "{method} reply is kind");
+        assert!(legacy.get("kind").is_none(), "{method} legacy envelope");
+    }
+    // The one method whose payload carries a fresh secret: parity on
+    // everything but the minted token.
+    let login = json!({ "address": "test@example.test", "password": PASSWORD });
+    let legacy = call(
+        &surface,
+        rpc_request("session.login", login.clone(), json!(43)),
+    )
+    .await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let kind = call(&surface, kind_request("session.login", login, &id)).await;
+    assert_eq!(kind["result"]["factors"], legacy["result"]["factors"]);
+    assert_eq!(
+        kind["result"]["totp_required"],
+        legacy["result"]["totp_required"]
+    );
+    assert_eq!(
+        kind["result"]["token"].is_null(),
+        legacy["result"]["token"].is_null(),
+        "the token arm is the same arm in both dialects",
+    );
+    assert_eq!(kind["error"], legacy["error"]);
+}
+
+/// The handshake: `rpc.negotiate` is answered by the wire layer (not
+/// dispatched into the mail table; plana-rpc-server intercepts it the same
+/// way, server.rs:896), naming the protocol version, this build's
+/// features, the caller's declared set and the configured dialect — in the
+/// caller's own envelope either way.
+/// comment-gate-ok: no dedicated cut — the reply's envelope rides the same
+/// dialect arm pins (1)/(2) already pin; the params law is asserted here
+/// directly (unknown feature, wrong protocol_version).
+#[tokio::test]
+async fn the_handshake_names_the_dialect_and_the_features() {
+    let (surface, _) = surface("wire-negotiate").await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let reply = call(
+        &surface,
+        kind_request("rpc.negotiate", json!({ "features": ["kind"] }), &id),
+    )
+    .await;
+    assert_eq!(reply["kind"], json!("reply"), "{reply}");
+    assert_eq!(reply["result"]["protocol_version"], json!(1));
+    assert_eq!(reply["result"]["features"], json!(["kind"]), "{reply}");
+    assert_eq!(reply["result"]["client_features"], json!(["kind"]));
+    assert_eq!(reply["result"]["wire_mode"], json!("dual"));
+    // A legacy negotiate in dual keeps the legacy envelope.
+    let reply = call(&surface, rpc_request("rpc.negotiate", json!({}), json!(9))).await;
+    assert!(reply.get("kind").is_none(), "{reply}");
+    assert_eq!(reply["result"]["wire_mode"], json!("dual"));
+    assert_eq!(reply["result"]["client_features"], json!([]));
+    // Unknown feature and an unsupported protocol version are invalid
+    // params; the version refusal names the version this build speaks.
+    let reply = call(
+        &surface,
+        kind_request("rpc.negotiate", json!({ "features": ["task"] }), &id),
+    )
+    .await;
+    assert_eq!(reply["error"]["code"], json!(-32602), "{reply}");
+    let reply = call(
+        &surface,
+        kind_request("rpc.negotiate", json!({ "protocol_version": 2 }), &id),
+    )
+    .await;
+    assert_eq!(reply["error"]["code"], json!(-32602));
+    assert_eq!(reply["error"]["data"]["protocol_version"], json!(1));
+}
+
+/// `legacy` mode answers even kind frames in the old envelope: the mode
+/// controls what the server EMITS, and an operator who pinned legacy
+/// means it. (The frame still parses — plana's law — the reply is what
+/// stays old.)
+#[tokio::test]
+async fn legacy_mode_answers_kind_calls_in_the_old_envelope() {
+    let (mut surface, _) = surface("wire-legacy-mode").await;
+    *Arc::get_mut(&mut surface.app.wire).expect("sole holder") =
+        ayane::transport::WireFace::new(ayane::config::WireMode::Legacy);
+    let id = uuid::Uuid::new_v4().to_string();
+    let reply = call(&surface, kind_request("session.ping", json!({}), &id)).await;
+    assert!(reply.get("kind").is_none(), "{reply}");
+    assert_eq!(reply["result"]["ok"], json!(true));
+}
+
+/// `strict` refuses the legacy shape outright — the migration's end — and
+/// keeps answering kind calls.
+#[tokio::test]
+async fn strict_refuses_the_legacy_shape_and_keeps_kind() {
+    let (mut surface, _) = surface("wire-strict").await;
+    *Arc::get_mut(&mut surface.app.wire).expect("sole holder") =
+        ayane::transport::WireFace::new(ayane::config::WireMode::Strict);
+    let reply = call(&surface, rpc_request("session.ping", json!({}), json!(1))).await;
+    assert_eq!(reply["error"]["code"], json!(-32600), "{reply}");
+    let id = uuid::Uuid::new_v4().to_string();
+    let reply = call(&surface, kind_request("session.ping", json!({}), &id)).await;
+    assert_eq!(reply["result"]["ok"], json!(true), "{reply}");
+}
+
+/// Notifications stay silent in both dialects — the pre-wire contract,
+/// kept as-is (accepted, left unanswered). comment-gate-ok: no new arm —
+/// the old handler returned None for id-less frames; non-regression guard.
+/// comment-gate-ok: pre-existing contract, no new arm — the old handler
+/// returned None for id-less frames; this pin guards non-regression only.
+#[tokio::test]
+async fn notifications_stay_silent_in_both_dialects() {
+    let (surface, _) = surface("wire-notify").await;
+    let mut ctx = ayane::rpc::WsContext::new();
+    let legacy = ayane::transport::handle_one_for_tests(
+        &surface,
+        &mut ctx,
+        &json!({ "jsonrpc": "2.0", "method": "mail.markSeen" }).to_string(),
+    )
+    .await;
+    assert_eq!(legacy, None);
+    let kind = ayane::transport::handle_one_for_tests(
+        &surface,
+        &mut ctx,
+        &json!({ "jsonrpc": "2.0", "kind": "event", "method": "mail.markSeen" }).to_string(),
+    )
+    .await;
+    assert_eq!(kind, None);
+}
+
+/// Pin (5), wired end to end: one legacy and one kind frame through the
+/// dispatch, then the REAL `/api/health` — the counters the WS face
+/// bumped are the ones the health payload reports.
+#[tokio::test]
+async fn health_counts_the_frames_the_ws_face_read() {
+    let (surface, _) = surface("wire-health").await;
+    let _ = call(&surface, rpc_request("session.ping", json!({}), json!(1))).await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let _ = call(&surface, kind_request("session.ping", json!({}), &id)).await;
+    let app = ayane::api::full_router(surface);
+    let (status, value) = get_json(&app, "/api/health").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value["wire"]["mode"], json!("dual"));
+    assert_eq!(value["wire"]["legacy_frames"], json!(1));
+    assert_eq!(value["wire"]["ambiguous_frames"], json!(0));
 }

@@ -92,6 +92,12 @@ anyhow = "^1"
 # registry edge is what lets this workspace's crates go out at all.
 plana-error-landing = "^0.8"
 
+# the RPC surface: the family's WS JSON-RPC server, which reads both the
+# legacy envelope and the wire frames (`kind` + UUID id) in one dual mode,
+# and the wire types its configuration is spelled with.
+plana = "^0.11"
+plana-rpc-server = "^0.3"
+
 # a lock-free single-writer slot: the listener's configuration is swapped
 # under running connections (a reload is one store, a connection is one load)
 arc-swap = "^1"

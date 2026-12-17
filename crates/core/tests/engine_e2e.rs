@@ -130,6 +130,7 @@ impl Fixture {
             webauthn_rp_name: None,
             compose_file: self.root.join("docker-compose.yml"),
             cert_file: None,
+            rpc_wire_mode: Default::default(),
             mail,
         }
     }
@@ -414,6 +415,7 @@ async fn an_enabled_engine_delivers_mail_and_counts_it() {
                 degraded: engine.degraded().cloned(),
                 listeners: 1,
             })),
+            wire: ayane::transport::WireFace::dual(),
         },
         sessions,
     };
@@ -759,6 +761,7 @@ async fn a_mail_service_that_cannot_start_leaves_the_control_plane_serving() {
             degraded: engine.degraded().cloned(),
             listeners: 0,
         })),
+        wire: ayane::transport::WireFace::dual(),
     };
     let app = ayane::api::router(state);
     let response = app
@@ -1370,6 +1373,7 @@ impl ReadFixture {
                     degraded: engine.degraded().cloned(),
                     listeners: 1,
                 })),
+                wire: ayane::transport::WireFace::dual(),
             },
             sessions,
         };
@@ -1802,6 +1806,7 @@ fn assembly_surface(
         auth: Arc::new(ayane::auth::AuthState::local()),
         mail_health: None,
         pending_totp: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        wire: ayane::transport::WireFace::dual(),
     };
     ayane::transport::RpcSurface {
         app: state,

@@ -1224,6 +1224,7 @@ mod tests {
             admin_token: None,
             compose_file: root.join("docker-compose.yml"),
             cert_file: None,
+            rpc_wire_mode: Default::default(),
             mail: mail.clone(),
         };
         // The precondition of the whole test: nothing has been applied.

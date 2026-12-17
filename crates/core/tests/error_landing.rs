@@ -46,6 +46,7 @@ fn fixture(tag: &str) -> Router {
         admin_token: Some(TOKEN.to_owned()),
         compose_file: root.join("docker-compose.yml"),
         cert_file: None,
+        rpc_wire_mode: Default::default(),
         // The mail section is off in every control-plane test: the default
         // `MailConfig` is what an installation that has not enabled it gets,
         // and a test that does not opt in must not bind a port.
@@ -58,6 +59,7 @@ fn fixture(tag: &str) -> Router {
         auth: Arc::new(ayane::auth::AuthState::local()),
         mail_health: None,
         pending_totp: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        wire: ayane::transport::WireFace::dual(),
     };
     ayane::api::full_router(RpcSurface {
         app,

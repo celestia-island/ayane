@@ -70,6 +70,28 @@ pub struct Health {
     /// undeclared region reports `XX`, the family's unknown marker, and
     /// the deployment checklist's job is to declare it.
     pub network: NetworkHealth,
+    /// The RPC wire dialect and its dual-read migration counters — the
+    /// slice the `strict` cutover is judged on. MUT:wire-health-fields:
+    /// deleting the member (or the `health()` wiring that fills it) reds
+    /// the health pin — a cutover decided without the counters would be
+    /// a guess wearing a checklist's clothes.
+    pub wire: WireHealth,
+}
+
+/// What `/api/health` says about the RPC wire dialect: the mode this boot
+/// answers in, and the two counters the legacy-to-kind migration is
+/// judged by (the evernight gateway reports the same shape).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WireHealth {
+    /// The dialect (`legacy` / `dual` / `strict`) — the same spelling
+    /// `rpc.negotiate` answers with.
+    pub mode: String,
+    /// Frames read in the legacy shape (no `kind`). The gate the
+    /// `strict` cutover waits on: it goes to zero only when no old peer
+    /// is left.
+    pub legacy_frames: u64,
+    /// Legacy frames that carried contradictory JSON-RPC members.
+    pub ambiguous_frames: u64,
 }
 
 /// The network placement facts `/api/health` reports — the shape the
@@ -117,6 +139,11 @@ impl Default for Health {
                 transport: "ws".to_owned(),
                 region: network_region(),
                 asn: None,
+            },
+            wire: WireHealth {
+                mode: "dual".to_owned(),
+                legacy_frames: 0,
+                ambiguous_frames: 0,
             },
         }
     }
