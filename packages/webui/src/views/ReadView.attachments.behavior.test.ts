@@ -17,7 +17,14 @@
  *  - `MUT:att-manifest-copy` — the default-text cells carry the library's
  *    copy affordance and the two slot cells never grow it. (What a click
  *    copies is the library's own business: a slot cell still copies its
- *    inner text, exactly as the hand-rolled plain-text cells did.)
+ *    inner text, exactly as the hand-rolled plain-text cells did.);
+ *  - `MUT:att-manifest-rowkey-binding` — the table is BOUND to the field the
+ *    builder mints under (a `rowKey` typed elsewhere silently falls back to
+ *    the row index — a source pin, the DOM cannot show it);
+ *  - `MUT:att-manifest-type` — the 13px reading size reaches the CELLS (a
+ *    bare root rule sits on the table's host and never does — source pin);
+ *  - `MUT:att-manifest-dist` — the committed dist renders the roster through
+ *    HkTable, told apart by the ELEMENT the bundle creates, not the class.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
