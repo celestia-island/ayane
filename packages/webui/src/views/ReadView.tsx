@@ -54,10 +54,15 @@ interface ParsedMessage {
 /** HkTable reads ONE field for the row identity, but a message can carry two
  *  byte-identical parts (the server hashes each part without deduping), so two
  *  digests can collide — the hand-rolled `<tr key>` had the same defect. The
- *  composite digest+index is unique by construction. A module-scope export so
- *  the identity is testable without reaching into the component. */
+ *  composite digest+index is unique by construction. Module-scope exports so
+ *  the identity is testable without reaching into the component: the FIELD
+ *  is a shared constant the builder mints under and the table reads from, so
+ *  the two cannot drift (a `rowKey` pointed elsewhere silently falls back to
+ *  the row index, which the DOM cannot show). */
+export const ATTACHMENT_ROW_KEY = "rowKey";
+
 export function attachmentRows(attachments: ParsedMessage["attachments"]) {
-  return attachments.map((att, index) => ({ ...att, rowKey: `${att.sha256}-${index}` }));
+  return attachments.map((att, index) => ({ ...att, [ATTACHMENT_ROW_KEY]: `${att.sha256}-${index}` }));
 }
 
 export default defineComponent({
@@ -281,7 +286,7 @@ export default defineComponent({
                   size="sm"
                   columns={attachmentColumns.value}
                   rows={attachmentRows(message.value.attachments)}
-                  rowKey="rowKey"
+                  rowKey={ATTACHMENT_ROW_KEY}
                   total={message.value.attachments.length}
                 >
                   {{

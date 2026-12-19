@@ -11,19 +11,22 @@
  *  - `MUT:att-manifest-columns` — four columns in order (file / type / size /
  *    digest), the size cell keeps its ` B` unit, the digest keeps its code
  *    face;
- *  - `MUT:att-manifest-rowkey` — two byte-identical parts render as TWO rows
- *    (the hand-rolled `<tr key={sha}>` collapsed them; the composite
- *    digest+index is unique by construction);
- *  - `MUT:att-manifest-copy-off` — the size column opts out of the library's
- *    click-to-copy: a copy there would yield `123 B`, a payload that never
- *    existed before the migration.
+ *  - `MUT:att-manifest-rowkey` — two byte-identical parts carry DIFFERENT
+ *    row keys (the hand-rolled `<tr key={sha}>` collided on them; the
+ *    composite digest+index is unique by construction);
+ *  - `MUT:att-manifest-copy` — the default-text cells carry the library's
+ *    copy affordance and the two slot cells never grow it. (What a click
+ *    copies is the library's own business: a slot cell still copies its
+ *    inner text, exactly as the hand-rolled plain-text cells did.)
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createApp, nextTick, type App } from "vue";
 import { createRouter, createMemoryHistory } from "vue-router";
 
 import { rpc } from "../lib/rpc";
-import ReadView, { attachmentRows } from "./ReadView.tsx";
+import ReadView, { ATTACHMENT_ROW_KEY, attachmentRows } from "./ReadView.tsx";
 
 const mounted: Array<{ app: App; container: HTMLElement }> = [];
 
@@ -117,12 +120,47 @@ describe("the attachment manifest", () => {
     try {
       const root = await mountPane();
       expect(manifestTable(root).querySelectorAll("tbody tr")).toHaveLength(3);
-      const keys = attachmentRows(MESSAGE.attachments).map((r) => r.rowKey);
+      // The builder mints the key under the SAME field the table reads it
+      // from (a shared constant), so the two cannot drift.
+      const built = attachmentRows(MESSAGE.attachments);
+      expect(Object.keys(built[0]!)).toContain(ATTACHMENT_ROW_KEY);
+      const keys = built.map((r) => r[ATTACHMENT_ROW_KEY]);
       expect(new Set(keys).size).toBe(3);
       expect(keys[0]).not.toBe(keys[1]);
     } finally {
       restore();
     }
+  });
+
+  it("binds the table to the field the builder mints, and pins the kept rules", () => {
+    // Three seams a mounted DOM cannot observe, pinned on the SOURCE + the
+    // committed artifact:
+    //  - the `rowKey` BINDING: a prop typed as some other string falls back to
+    //    the row index silently (the builder above would then mint keys for
+    //    nothing). MUT:att-manifest-rowkey-binding reddens this.
+    //  - the 13px reading size must reach the CELLS: a bare root rule sits on
+    //    the table's host, where the library's own `.hk-table` font-size wins
+    //    over an inherited value. MUT:att-manifest-type reddens this.
+    //  - the committed dist must actually carry the migrated table: this
+    //    repo embeds dist into the binary, so a source-only change leaves the
+    //    disk-served app rendering the hand-rolled roster. MUT:att-manifest-dist
+    //    reddens this (swapping the pre-migration chunk back in).
+    const src = readFileSync(join(import.meta.dirname, "ReadView.tsx"), "utf8");
+    expect(src).toMatch(/rowKey=\{ATTACHMENT_ROW_KEY\}/);
+    expect(src).not.toMatch(/rowKey="sha256"/);
+
+    const sheet = readFileSync(join(import.meta.dirname, "ReadView.scss"), "utf8");
+    expect(sheet).toMatch(/\.read-attachments\s+\.hk-table-cell\s*\{[^}]*font-size:\s*13px/);
+
+    const assets = join(import.meta.dirname, "..", "..", "dist", "assets");
+    const chunks = readdirSync(assets).filter((name) => /^ReadView-.*\.js$/.test(name));
+    expect(chunks.length, "the committed ReadView chunks must exist").toBeGreaterThan(0);
+    const code = chunks.map((name) => readFileSync(join(assets, name), "utf8")).join("\n");
+    // The composite key is minted in the shipped bundle (minified: the
+    // template literal survives as `sha256}-${<one-letter index>}`)...
+    expect(code.includes("sha256}-${")).toBe(true);
+    // ...and the hand-rolled table is gone from it.
+    expect(code).not.toMatch(/class:\"read-attachments\"/);
   });
 
   it("keeps the default-text cells marked click-to-copy and the slots unmarked", async () => {
