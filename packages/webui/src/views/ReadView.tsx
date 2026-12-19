@@ -11,6 +11,7 @@ import {
   HkSectionCard,
   HkSkeleton,
   HkSpinner,
+  HkTable,
   HkTag,
 } from "@celestia-island/hikari";
 
@@ -64,6 +65,14 @@ export default defineComponent({
   setup(props) {
     const router = useRouter();
     const message = ref<ParsedMessage | null>(null);
+    /* Standard HkTable column set for the attachment manifest
+     * (2026-12-19 sweep). The digest keeps its code face via the slot. */
+    const attachmentColumns = computed(() => [
+      { key: "filename", title: t("read.att.file") },
+      { key: "content_type", title: t("read.att.type") },
+      { key: "size", title: t("mail.col.size"), align: "right" as const },
+      { key: "sha256", title: "SHA-256" },
+    ]);
     const links = ref<LinkVerdict[]>([]);
     const loading = ref(true);
     /** The read failed outright (a renamed maildir file, a vanished uid): the
@@ -255,28 +264,26 @@ export default defineComponent({
                 icon={FileLock2}
                 level="h3"
               >
-                <table class="read-attachments">
-                  <thead>
-                    <tr>
-                      <th>{t("read.att.file")}</th>
-                      <th>{t("read.att.type")}</th>
-                      <th>{t("mail.col.size")}</th>
-                      <th>SHA-256</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {message.value.attachments.map((att) => (
-                      <tr key={att.sha256}>
-                        <td>{att.filename}</td>
-                        <td>{att.content_type}</td>
-                        <td>{att.size} B</td>
-                        <td>
-                          <code class="muted">{att.sha256}</code>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                {/* The attachment manifest is ordinary tabular data,
+                    so it rides the standard HkTable (2026-12-19 sweep).
+                    The digest column keeps its code face. */}
+                <HkTable
+                  class="read-attachments"
+                  size="sm"
+                  columns={attachmentColumns.value}
+                  rows={message.value.attachments}
+                  rowKey="sha256"
+                  total={message.value.attachments.length}
+                >
+                  {{
+                    "cell-size": ({ row }: { row: { size: number } }) => (
+                      <span>{row.size} B</span>
+                    ),
+                    "cell-sha256": ({ row }: { row: { sha256: string } }) => (
+                      <code class="muted read-attachments-code">{row.sha256}</code>
+                    ),
+                  }}
+                </HkTable>
               </HkSectionCard>
             ) : null}
           </>

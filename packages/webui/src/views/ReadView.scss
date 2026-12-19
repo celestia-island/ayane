@@ -133,10 +133,13 @@
 .read-body.html img,
 .read-body.html video,
 .read-body.html iframe { display: none; }
-.read-attachments { width: 100%; border-collapse: collapse; font-size: 13px; }
-.read-attachments th,
-.read-attachments td { text-align: left; padding: 6px 8px; border-bottom: 1px solid rgb(var(--color-border, 35 42 55)); }
-.read-attachments code { font-size: 11px; word-break: break-all; }
+/* The attachment manifest is the standard HkTable now (2026-12-19 sweep):
+   its grid/header chrome comes from the library sheet. The root class stays
+   DECLARED because this pane's contract (ReadView.style.contract.test.ts)
+   requires every class the render writes to resolve against a rule — so it
+   keeps the one property the sheet still wants to say about it. */
+.read-attachments { font-size: 13px; }
+.read-attachments-code { font-size: 11px; word-break: break-all; }
 
 /* The failure card centres in the same band the loading skeleton uses. */
 .read-failed {
