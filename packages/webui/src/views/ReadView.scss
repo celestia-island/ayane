@@ -138,9 +138,13 @@
 .read-body.html iframe { display: none; }
 /* The attachment manifest is the standard HkTable now (2026-12-19 sweep):
    its grid/header chrome comes from the library sheet. The consumer class
-   lands on the table's HOST root (attr fallthrough), so `.read-attachments`
-   sets the pane's reading size for the whole table. */
+   lands on the table's HOST root (attr fallthrough), where the library's
+   own `.hk-table { font-size }` would win over an inherited size — so the
+   pane's reading type is set on the CELLS, and the bare root rule below is
+   kept only because this pane's style contract requires every class the
+   render writes to resolve against a declared rule. */
 .read-attachments { font-size: 13px; }
+.read-attachments .hk-table-cell { font-size: 13px; }
 /* The digest's code face. A descendant `.read-attachments td code` would
    match too; the explicit class names the slot that writes it. */
 .read-attachments-code { font-size: 11px; word-break: break-all; }

@@ -125,18 +125,22 @@ describe("the attachment manifest", () => {
     }
   });
 
-  it("never offers click-to-copy on the unit-bearing or digest cells", async () => {
+  it("keeps the default-text cells marked click-to-copy and the slots unmarked", async () => {
+    // The library marks ONLY default text cells with the copy affordance
+    // (cursor + hint). The two slot cells stay unmarked — the marker is
+    // the affordance the user is PROMISED, so a slot cell must never grow
+    // it. (What a click actually copies is the library's own business: a
+    // slot cell still copies its inner text leaf, exactly as the hand-rolled
+    // table's plain text cells did before the migration.)
+    // MUT:att-manifest-copy — replacing either slot with a bare default
+    // text cell reddens this (it would take the marker).
     const restore = stubRpc();
     try {
       const table = manifestTable(await mountPane());
-      // The library marks ONLY default text cells click-to-copy. A slot
-      // cell never gets the marker, so a click on `123 B` or on the digest
-      // copies nothing — the hand-rolled table had no copy layer either.
-      // MUT:att-manifest-copy — replacing either slot with a bare default
-      // text cell (which WOULD copy) reddens this.
       const row = [...table.querySelectorAll("tbody tr")][0]!;
       const cells = [...row.querySelectorAll("td")];
       expect(cells[0]!.hasAttribute("data-copy-cell")).toBe(true);
+      expect(cells[1]!.hasAttribute("data-copy-cell")).toBe(true);
       expect(cells[2]!.hasAttribute("data-copy-cell")).toBe(false);
       expect(cells[3]!.hasAttribute("data-copy-cell")).toBe(false);
     } finally {
