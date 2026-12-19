@@ -12,6 +12,9 @@
    wrapper — the root class IS the namespace, and every occurrence of this
    component (the /read/:box/:uid route AND the inbox's embedded detail
    slot) renders under it.
+   ONE exception: the two `read-attachments*` rules near the end sit at the
+   top level, not under `.read` — they style the standard table the
+   attachment manifest rides, whose host the library renders.
 
    Two scoped-compiler artefacts are retired with the compiler:
 
@@ -133,10 +136,18 @@
 .read-body.html img,
 .read-body.html video,
 .read-body.html iframe { display: none; }
-.read-attachments { width: 100%; border-collapse: collapse; font-size: 13px; }
-.read-attachments th,
-.read-attachments td { text-align: left; padding: 6px 8px; border-bottom: 1px solid rgb(var(--color-border, 35 42 55)); }
-.read-attachments code { font-size: 11px; word-break: break-all; }
+/* The attachment manifest is the standard HkTable now (2026-12-19 sweep):
+   its grid/header chrome comes from the library sheet. The consumer class
+   lands on the table's HOST root (attr fallthrough), where the library's
+   own `.hk-table { font-size }` would win over an inherited size — so the
+   pane's reading type is set on the CELLS, and the bare root rule below is
+   kept only because this pane's style contract requires every class the
+   render writes to resolve against a declared rule. */
+.read-attachments { font-size: 13px; }
+.read-attachments .hk-table-cell { font-size: 13px; }
+/* The digest's code face. A descendant `.read-attachments td code` would
+   match too; the explicit class names the slot that writes it. */
+.read-attachments-code { font-size: 11px; word-break: break-all; }
 
 /* The failure card centres in the same band the loading skeleton uses. */
 .read-failed {
