@@ -51,6 +51,15 @@ interface ParsedMessage {
  *  and its body. Two hosts: the /read/:box/:uid route (the back bar and the
  *  continue-draft affordance) and the inbox's embedded detail slot (no bar,
  *  the pane is the whole column). */
+/** HkTable reads ONE field for the row identity, but a message can carry two
+ *  byte-identical parts (the server hashes each part without deduping), so two
+ *  digests can collide — the hand-rolled `<tr key>` had the same defect. The
+ *  composite digest+index is unique by construction. A module-scope export so
+ *  the identity is testable without reaching into the component. */
+export function attachmentRows(attachments: ParsedMessage["attachments"]) {
+  return attachments.map((att, index) => ({ ...att, rowKey: `${att.sha256}-${index}` }));
+}
+
 export default defineComponent({
   name: "ReadView",
   props: {
@@ -271,8 +280,8 @@ export default defineComponent({
                   class="read-attachments"
                   size="sm"
                   columns={attachmentColumns.value}
-                  rows={message.value.attachments}
-                  rowKey="sha256"
+                  rows={attachmentRows(message.value.attachments)}
+                  rowKey="rowKey"
                   total={message.value.attachments.length}
                 >
                   {{

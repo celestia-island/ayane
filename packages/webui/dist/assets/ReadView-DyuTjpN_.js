@@ -1,0 +1,1 @@
+export{n as attachmentRows,t as default}from"./ReadView-BxKz6chl.js";
