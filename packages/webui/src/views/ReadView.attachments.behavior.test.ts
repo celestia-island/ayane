@@ -132,19 +132,23 @@ describe("the attachment manifest", () => {
     }
   });
 
-  it("binds the table to the field the builder mints, and pins the kept rules", () => {
-    // Three seams a mounted DOM cannot observe, pinned on the SOURCE + the
-    // committed artifact:
-    //  - the `rowKey` BINDING: a prop typed as some other string falls back to
-    //    the row index silently (the builder above would then mint keys for
-    //    nothing). MUT:att-manifest-rowkey-binding reddens this.
-    //  - the 13px reading size must reach the CELLS: a bare root rule sits on
-    //    the table's host, where the library's own `.hk-table` font-size wins
-    //    over an inherited value. MUT:att-manifest-type reddens this.
-    //  - the committed dist must actually carry the migrated table: this
-    //    repo embeds dist into the binary, so a source-only change leaves the
-    //    disk-served app rendering the hand-rolled roster. MUT:att-manifest-dist
-    //    reddens this (swapping the pre-migration chunk back in).
+  it("pins three seams a mounted DOM cannot observe", () => {
+    // Source + committed artifact, one pin per seam. Each is verified red on
+    // the mutation it names.
+    //
+    //  - `MUT:att-manifest-rowkey-binding` — the `rowKey` BINDING: a prop typed
+    //    as some other string falls back to the row index silently (the
+    //    builder above would then mint keys for nothing).
+    //  - `MUT:att-manifest-type` — the 13px reading size must reach the CELLS:
+    //    a bare root rule sits on the table's host, where the library's own
+    //    `.hk-table` font-size wins over an inherited value.
+    //  - `MUT:att-manifest-dist` — the committed dist must actually render the
+    //    table THROUGH HkTable. This repo embeds dist into the binary, so a
+    //    source-only change leaves the disk-served app on the hand-rolled
+    //    roster. The two shapes are told apart by the ELEMENT the bundle
+    //    creates, not by the class: the hand-rolled table creates a `table`
+    //    element, the migrated one creates the HkTable COMPONENT with
+    //    `columns`/`rowKey` props (both carry the same `class` string).
     const src = readFileSync(join(import.meta.dirname, "ReadView.tsx"), "utf8");
     expect(src).toMatch(/rowKey=\{ATTACHMENT_ROW_KEY\}/);
     expect(src).not.toMatch(/rowKey="sha256"/);
@@ -159,8 +163,12 @@ describe("the attachment manifest", () => {
     // The composite key is minted in the shipped bundle (minified: the
     // template literal survives as `sha256}-${<one-letter index>}`)...
     expect(code.includes("sha256}-${")).toBe(true);
-    // ...and the hand-rolled table is gone from it.
-    expect(code).not.toMatch(/class:\"read-attachments\"/);
+    // ...and the roster is rendered as the HkTable COMPONENT, not as a bare
+    // <table> ELEMENT (the hand-rolled shape coming back would create the
+    // element with this same class string).
+    const handRolled = "(`table`,{class:`read-attachments`";
+    expect(code.includes(handRolled), "the ledger must be created as a component").toBe(false);
+    expect(code).toMatch(/\(`?[A-Za-z_$][\w$]*`?,\s*\{class:`read-attachments`,\s*size:`sm`/);
   });
 
   it("keeps the default-text cells marked click-to-copy and the slots unmarked", async () => {
