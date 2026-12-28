@@ -24,7 +24,7 @@
  *    page without a create action simply shows no plus.
  */
 
-import { computed, h, provide, type Component, type Ref } from "vue";
+import { computed, h, provide, ref, type Component, type Ref } from "vue";
 
 import {
   HkIconButton,
@@ -35,6 +35,20 @@ import {
   type ProbeResult,
   type UsePageCreateActionOptions,
 } from "@celestia-island/hikari";
+import { rpc } from "./rpc";
+
+/**
+ * The client's latest round trip as a reactive reading. The footer's status
+ * light reads it through a computed, which tracks a ref but not a plain
+ * field - so the client's `onLatency` report is folded into a ref here (the
+ * transport itself stays free of any reactivity). Module-level: one client,
+ * one reading; seeded from the client's current value so a late subscriber
+ * does not start blind.
+ */
+export const rpcLatency = ref<number | null>(rpc.latencyMs);
+rpc.onLatency = (ms) => {
+  rpcLatency.value = ms;
+};
 
 /** The create registration as a page hands it over: the family's own
  *  options, unchanged — `label` is now the button's VISIBLE title (the
@@ -84,9 +98,23 @@ export function usePageWindowAction(options: {
  *  injects into HkConnectionStatus. */
 export type PageChromeLinkState = "connected" | "connecting" | "reconnecting" | (string & {});
 
-/** The injected probe for one link reading: same verdict every render, so
- *  a re-render cannot invent a retry counter the client never reported. */
-export function pageChromeProbe(state: PageChromeLinkState): ProbeResult {
+/**
+ * The injected probe for one link reading: the verdict from the client's
+ * state word, the round trip from its latest measurement. Same reading every
+ * render, so a re-render cannot invent a retry counter the client never
+ * reported.
+ *
+ * NO quality verdict is ever set (2026-12-28): hikari's
+ * `deriveConnectionQuality` classifies the round trip with its own ladder
+ * (<=120 excellent / <=350 good / <=900 fair / else poor) only when the probe
+ * supplies none, and a poor one turns the light YELLOW "degraded" instead of
+ * green. A link that is not connected has no round trip, so a stale one from
+ * the dead link never reaches the fresh lane.
+ */
+export function pageChromeProbe(
+  state: PageChromeLinkState,
+  latencyMs: number | null = null,
+): ProbeResult {
   const verdict: ProbeResult["state"] =
     state === "connected"
       ? "connected"
@@ -101,10 +129,7 @@ export function pageChromeProbe(state: PageChromeLinkState): ProbeResult {
     // ayane's transport is the family's websocket RPC client.
     transportTier: "ws",
     tier: "ws",
-    // The client reports no latency sample and no attempt backoff count;
-    // the bar renders those rows only when a fact exists, so zero/null is
-    // "not measured", never a measured zero.
-    latencyMs: null,
+    latencyMs: verdict === "connected" ? latencyMs : null,
     attemptNumber: 0,
     retryCount: 0,
     retryTotal: 0,
@@ -126,9 +151,16 @@ export function pageChromeProbe(state: PageChromeLinkState): ProbeResult {
  *  inside it. The shell's own gear and a page's create button therefore
  *  share the shell's bar because the shell provides a single one, not
  *  because this composable makes a second. */
-export function usePageChrome(state: Ref<PageChromeLinkState>, retryNow: () => void): void {
+export function usePageChrome(
+  state: Ref<PageChromeLinkState>,
+  retryNow: () => void,
+  latencyMs: Ref<number | null> = rpcLatency,
+): void {
+  // Both inputs are refs: the client reports a new round trip on every
+  // answered call without a state transition, and a computed over a plain
+  // field would freeze the reading at its first evaluation.
   provide(HK_CONNECTION_PROBE, {
-    result: computed(() => pageChromeProbe(state.value)),
+    result: computed(() => pageChromeProbe(state.value, latencyMs.value)),
     retryNow,
   });
 }

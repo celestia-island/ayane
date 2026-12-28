@@ -44,7 +44,17 @@ type Pending = {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   timer: number;
+  /** When the frame left - the round trip the footer's status light reads. */
+  sentAt: number;
 };
+
+/** How many answered calls the latency reading remembers, and how old a
+ *  sample may be. The published round trip is the MINIMUM of the fresh ones:
+ *  a call's duration includes the server's own work, so one slow method must
+ *  not paint a fast link yellow, while a genuinely slow link lifts every
+ *  sample at once. */
+const RTT_SAMPLES = 8;
+const RTT_WINDOW_MS = 60_000;
 
 /** MUT:rpc-uuid-v4-id — every call id is a FRESH UUID v4 string, built from
  *  crypto.getRandomValues with the v4 version and variant nibbles set by
@@ -83,6 +93,34 @@ export class RpcClient {
 
   state: ConnectionState = "disconnected";
   onChange: ((state: ConnectionState) => void) | null = null;
+  /** Recent answered round trips (time-stamped); see RTT_SAMPLES. */
+  private rttSamples: Array<{ at: number; ms: number }> = [];
+  /** The last round trip the status light should read: null = no measurement. */
+  latencyMs: number | null = null;
+  /** Reports every round-trip change (a new measurement, or null when the
+   *  link goes down). The status light turns it into a reactive reading; the
+   *  client itself stays free of any reactivity - it reports, it does not
+   *  track. Same shape as `onChange`. */
+  onLatency: ((ms: number | null) => void) | null = null;
+
+  /** The fastest fresh round trip, or null when nothing fresh remains. */
+  private currentLatency(): number | null {
+    const now = Date.now();
+    const fresh = this.rttSamples.filter((s) => now - s.at <= RTT_WINDOW_MS);
+    if (fresh.length === 0) return null;
+    return Math.min(...fresh.map((s) => s.ms));
+  }
+
+  /** Forget every measurement - a link that went down has no round trip. */
+  private clearLatency(): void {
+    this.rttSamples = [];
+    this.setLatency(null);
+  }
+
+  private setLatency(ms: number | null): void {
+    this.latencyMs = ms;
+    this.onLatency?.(ms);
+  }
 
   connect(): void {
     this.wantOpen = true;
@@ -123,24 +161,43 @@ export class RpcClient {
       },
       30_000,
     );
-    this.pending.set(id, { resolve, reject, timer });
+    this.pending.set(id, { resolve, reject, timer, sentAt: Date.now() });
     const frame = JSON.stringify({ jsonrpc: "2.0", kind: "call", id, method, params });
+    // The round trip starts when the frame LEAVES, not when the caller asked:
+    // a call placed while the socket is still dialing would otherwise carry
+    // the whole handshake in its measurement and paint a healthy link yellow
+    // on the very first screen (every page load dials through this branch).
+    const depart = (): void => {
+      const entry = this.pending.get(id);
+      if (entry) entry.sentAt = Date.now();
+      this.socket!.send(frame);
+    };
     if (this.socket?.readyState === WebSocket.OPEN) {
-      this.socket.send(frame);
+      depart();
     } else {
       this.connect();
       const wait = window.setInterval(() => {
         if (this.socket?.readyState === WebSocket.OPEN) {
           window.clearInterval(wait);
-          this.socket.send(frame);
+          depart();
         }
       }, 120);
       window.setTimeout(() => window.clearInterval(wait), 15_000);
     }
   }
 
+  /** Record one answered round trip and publish the fastest fresh one. */
+  private noteLatency(ms: number): void {
+    const now = Date.now();
+    this.rttSamples.push({ at: now, ms: Math.max(0, Math.round(ms)) });
+    if (this.rttSamples.length > RTT_SAMPLES) this.rttSamples.shift();
+    this.setLatency(this.currentLatency());
+  }
+
   private open(): void {
     if (this.socket && this.socket.readyState <= WebSocket.OPEN) return;
+    // A (re)dial is a new link: the old one's measurements do not describe it.
+    this.clearLatency();
     this.setState(this.retry === 0 ? "connecting" : "reconnecting");
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const socket = new WebSocket(`${proto}://${location.host}/api/ws`);
@@ -165,6 +222,7 @@ export class RpcClient {
       if (!pending) return;
       this.pending.delete(reply.id);
       window.clearTimeout(pending.timer);
+      this.noteLatency(Date.now() - pending.sentAt);
       if (reply.error) {
         const err = new RpcError(reply.error.message);
         if (err.path === "Session.Required") {
@@ -177,6 +235,7 @@ export class RpcClient {
     };
     socket.onclose = () => {
       this.socket = null;
+      this.clearLatency();
       for (const pending of this.pending.values()) {
         window.clearTimeout(pending.timer);
         pending.reject(new RpcError("Rpc.Disconnected: the socket went down"));

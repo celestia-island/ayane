@@ -88,6 +88,26 @@ describe("pageChromeProbe", () => {
     // ayane's transport IS the family's websocket RPC client.
     expect(probe.transportTier).toBe("ws");
   });
+
+  it("hands the measured round trip to the light and never a quality verdict", () => {
+    // 2026-12-28: the client now measures its calls. The probe passes the
+    // round trip through and sets NO quality, so hikari classifies it with
+    // its own ladder - a slow link (>900ms) turns the light YELLOW
+    // "degraded" instead of green. Forwarding a literal "unknown" would
+    // short-circuit that ladder and pin the slow link green.
+    // MUT:latency-dropped - return null here and a slow link reads green.
+    expect(pageChromeProbe("connected", 1500).latencyMs).toBe(1500);
+    expect(pageChromeProbe("connected", 1500).quality).toBeUndefined();
+    expect(pageChromeProbe("connected", 1500).degraded).toBeUndefined();
+  });
+
+  it("carries no round trip while the link is down - a dead one never reaches the next lane", () => {
+    // MUT:latency-kept-when-down - pass the stale value through and the
+    // fresh lane inherits the dead link's measurement.
+    for (const state of ["connecting", "reconnecting", "disconnected"] as const) {
+      expect(pageChromeProbe(state, 1500).latencyMs).toBeNull();
+    }
+  });
 });
 
 describe("usePageChrome", () => {
@@ -125,6 +145,28 @@ describe("usePageChrome", () => {
     await settle();
     expect(sink.source!.result.value.state).toBe("reconnecting");
     expect(sink.source!.result.value.connected).toBe(false);
+  });
+
+  it("follows the client's round trip without a state transition", async () => {
+    // A new measurement arrives on every answered call while the state stays
+    // "connected"; the light must still read the new number.
+    const sink: { source: HkConnectionProbeSource | null } = { source: null };
+    const Reader = probeReader(sink);
+    const latency = ref<number | null>(null);
+    const Shell = defineComponent({
+      name: "ChromeShell",
+      setup() {
+        usePageChrome(ref("connected"), () => {}, latency);
+        return () => h(Reader);
+      },
+    });
+    mountRoot(() => h(Shell));
+    await settle();
+    expect(sink.source!.result.value.latencyMs).toBeNull();
+    latency.value = 1500;
+    await settle();
+    expect(sink.source!.result.value.latencyMs).toBe(1500);
+    expect(sink.source!.result.value.state).toBe("connected");
   });
 
   it("hands the light a retry that is the host's reconnect", async () => {
