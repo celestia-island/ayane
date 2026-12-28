@@ -1,6 +1,5 @@
 import { computed, defineComponent, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
-import { Globe, Users } from "lucide-vue-next";
 
 import {
   HkAdaptiveDialog,
@@ -17,7 +16,6 @@ import {
   HkSwitch,
   type BadgeVariant,
   type HkPopupSelectOption,
-  type HkTableSection,
 } from "@celestia-island/hikari";
 
 import { rpc } from "../lib/rpc";
@@ -133,31 +131,6 @@ interface DomainDraft {
   catch_all: string;
   enabled: boolean;
 }
-
-/**
- * HkAdminTablePage's header takes `icon` and nothing about its tone, so
- * `icon-tone="muted"` — the value the `.vue` SFC passed and Vue kept on
- * the component's root as a fall-through attribute — has no prop to bind
- * to. The JSX transform refuses to type it (TS2322) precisely because it
- * is a prop the component does not declare, so the attribute rides an
- * explicit passthrough type instead: the render tree keeps the attribute
- * the SFC emitted, and nothing here silently drops it.
- *
- * The cast lives in ONE place so a reader sees the whole anomaly: if
- * HkAdminTablePage grows an `iconTone` prop, this helper becomes the one
- * line to delete.
- *
- * `sections` rides the same helper for the same reason: the `.vue` SFC
- * passed `:sections="domainSections"` to build the domain table's
- * group bands, but HkAdminTablePage declares no `sections` prop — its
- * `sections` support lives one level down, on HkTable (which the page
- * renders internally with its own prop list, so the attribute never
- * reached it). That made the attribute's only observable effect the
- * grouping it does NOT do; keeping it here preserves the SFC's exact
- * argument set, and making it real is a hikari-side capability, not
- * this conversion's.
- */
-type TablePageWithIconTone = { iconTone?: "muted"; sections?: HkTableSection[] };
 
 /**
  * `maxlength` on the group-name fields. HkInput declares no such prop, but
@@ -676,10 +649,6 @@ export default defineComponent({
       { key: "enabled", title: t("users.col.enabled"), width: "100px", copyable: false },
     ]);
 
-    const domainSections = computed<HkTableSection[]>(() => [
-      { key: "domains", rows: domains.value },
-    ]);
-
     const groupColumns = computed(() => [
       { key: "name", title: t("users.groupName") },
       { key: "grant", title: t("users.col.grant"), width: "160px" },
@@ -730,8 +699,6 @@ export default defineComponent({
                 {activeModule.value === "accounts" ? (
                   <HkAdminTablePage
                     title={t("users.accounts")}
-                    icon={Users}
-                    {...({ iconTone: "muted" } satisfies TablePageWithIconTone)}
                     rows={accounts.value}
                     columns={accountColumns.value}
                     rowKey="address"
@@ -778,11 +745,8 @@ export default defineComponent({
                 ) : activeModule.value === "domains" ? (
                   <HkAdminTablePage
                     title={t("users.domains")}
-                    icon={Globe}
-                    {...({ iconTone: "muted" } satisfies TablePageWithIconTone)}
                     rows={domains.value}
                     columns={domainColumns.value}
-                    {...({ sections: domainSections.value } satisfies TablePageWithIconTone)}
                     rowKey="name"
                     loading={loading.value}
                     emptyTitle={t("users.noDomains")}
@@ -805,8 +769,6 @@ export default defineComponent({
                 ) : activeModule.value === "dns" ? (
                   <HkAdminTablePage
                     title={t("admin.dns")}
-                    icon={Globe}
-                    {...({ iconTone: "muted" } satisfies TablePageWithIconTone)}
                     rows={dnsRows.value}
                     columns={dnsColumns.value}
                     rowKey="check"
@@ -836,14 +798,12 @@ export default defineComponent({
                 ) : activeModule.value === "groups" ? (
                   <HkAdminTablePage
                     title={t("users.groups")}
-                    icon={Users}
                     rows={groups.value}
                     columns={groupColumns.value}
                     rowKey="id"
                     loading={loading.value}
                     emptyTitle={t("users.noGroups")}
                     manageable={(row: unknown) => canAdmin.value}
-                    {...({ iconTone: "muted" } satisfies TablePageWithIconTone)}
                     onManage={(row: Record<string, unknown>, opener: HTMLElement) =>
                       openGroupManage(row as unknown as GroupRow, opener)
                     }
