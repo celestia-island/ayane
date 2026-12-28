@@ -2,7 +2,6 @@ import { computed, defineComponent, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import {
   ArrowDownLeft,
-  ArrowUpRight,
   Inbox,
   Mail,
   Send,
@@ -307,7 +306,6 @@ export default defineComponent({
               table ? (
                 <HkAdminTablePage
                   title={outbound ? t("net.traffic.out") : t("net.traffic.in")}
-                  icon={outbound ? ArrowUpRight : ArrowDownLeft}
                   rows={outbound ? report.value.outbound : report.value.inbound}
                   columns={outbound ? outboundColumns.value : inboundColumns.value}
                   rowKey={outbound ? "relay" : "peer"}

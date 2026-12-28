@@ -1,6 +1,6 @@
 import { computed, defineComponent, ref, watch } from "vue";
 import { useRoute } from "vue-router";
-import { CalendarDays, Globe, ShieldCheck } from "lucide-vue-next";
+import { CalendarDays, ShieldCheck } from "lucide-vue-next";
 
 import {
   HkAdminTablePage,
@@ -189,7 +189,6 @@ export default defineComponent({
       return (
         <HkAdminTablePage
           title={t("admin.dns")}
-          icon={Globe}
           rows={dns.value}
           columns={dnsColumns.value}
           rowKey="check"
