@@ -182,7 +182,7 @@ pub async fn serve(listener: TcpListener, config: Arc<ImapConfig>) -> Result<(),
         let config = Arc::clone(&config);
         tokio::spawn(async move {
             let _permit = permit;
-            let mut connection = Connection::new(stream, config);
+            let mut connection = Connection::new(stream, config, peer);
             let outcome = connection.run().await;
             if let Err(err) = outcome {
                 tracing::debug!(%peer, "imap connection closed: {err}");
@@ -240,6 +240,9 @@ enum Pasted {
 struct Connection {
     stream: Stream,
     config: Arc<ImapConfig>,
+    /// The client's address, for the AUTH verdict the log carries (the same
+    /// `peer=` field the SMTP listener writes).
+    peer: std::net::SocketAddr,
     /// The session, once a client has said who it is. See the module
     /// documentation: a session exists only after the credential check.
     session: Option<ImapSession<'static>>,
@@ -258,10 +261,11 @@ struct Connection {
 }
 
 impl Connection {
-    fn new(stream: TcpStream, config: Arc<ImapConfig>) -> Self {
+    fn new(stream: TcpStream, config: Arc<ImapConfig>, peer: std::net::SocketAddr) -> Self {
         Self {
             stream: Box::pin(stream),
             config,
+            peer,
             session: None,
             command: Vec::new(),
             buffer: Vec::new(),
@@ -484,14 +488,20 @@ impl Connection {
 
     /// Checks the credential and, when it holds, opens the session over the
     /// mailbox it opened.
+    ///
+    /// Every answer is logged, the way the SMTP listener logs its own
+    /// ([`crate::authn::log_verdict`]): `user` is client text and is quoted
+    /// only when it is a bare mailbox.
     async fn authenticate(&mut self, tag: &str, user: &str, pass: &str) -> Outcome {
         let probe = self.anonymous();
-        if !self.config.passwords.verify(user.trim(), pass).await {
-            return outcome_of(probe.refuse_no(tag, "[AUTHENTICATIONFAILED] invalid credentials"));
-        }
-        let Ok(address) = ayane_proto::Address::parse(user.trim()) else {
-            // A verifier may accept an identity that is not an address; the
-            // mailbox still has to be one. Nothing is served for it.
+        let user = user.trim();
+        let accepted = self.config.passwords.verify(user, pass).await;
+        // A verifier may accept an identity that is not an address; the
+        // mailbox still has to be one. Nothing is served for it, so it is one
+        // refusal and one log line, decided before either is written.
+        let address = accepted.then(|| ayane_proto::Address::parse(user));
+        crate::authn::log_verdict(&self.peer, user, matches!(address, Some(Ok(_))));
+        let Some(Ok(address)) = address else {
             return outcome_of(probe.refuse_no(tag, "[AUTHENTICATIONFAILED] invalid credentials"));
         };
         // This session's credential check has *already* been answered — by the

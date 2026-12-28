@@ -29,7 +29,7 @@ python3 deploy/build-musl.py --install-to /opt/ayane/ayane-bin
 
 静态化的语义代价：musl 的 DNS 解析不走 NSS，也**不读系统证书库**——本仓的 TLS 走
 `rustls` + `webpki-roots`（证书根内嵌在二进制里），所以两者都不需要宿主提供，这正是选它的原因。
-`AYANE_MAIL_DKIM_KEY_*` 这类凭据仍由单元的环境（`EnvironmentFile`）提供，与静态化无关。
+`AYANE_MAIL_DKIM_KEY_*` 这类凭据仍由单元的环境（`EnvironmentFile`；多行 PEM 走 `_FILE` 伴生变量，见 1.1）提供，与静态化无关。
 
 `--version` 是切换时的第一条命令：它不读环境、不开 store、不绑端口，直接回答「这是哪个目标的哪个版本」。
 
@@ -80,7 +80,7 @@ python3 deploy/build-musl.py --install-to /opt/ayane/ayane-bin
 | `AYANE_MAIL_DELIVERY_INTERVAL_SECONDS` | `30` | 空闲时投递轮询上限 |
 | `AYANE_MAIL_OUTBOUND` | `0` | `1` = 域外收件人经 MX 直投（需 25 出站与 PTR） |
 | `AYANE_MAIL_SMTP_PORT` | `25` | 出站连接端口 |
-| `AYANE_MAIL_DKIM_KEY_ENV` | 空 | 每个域的签名私钥所在环境变量模板，如 `AYANE_DKIM_KEY_{domain}`（域名的点写成 `_`） |
+| `AYANE_MAIL_DKIM_KEY_ENV` | 空 | 每个域的签名私钥所在环境变量模板，如 `AYANE_DKIM_KEY_{domain}`（域名的点写成 `_`）。变量的值可以是 PEM 本身，也可以经同名 `_FILE` 伴生变量（`AYANE_DKIM_KEY_example_com_FILE=/path/to/key.pem`）指向文件；两者都设时内联值优先。**变量名必须带 `MAIL_`**：`AYANE_DKIM_KEY_ENV` 不是任何代码读的名字，设了等于没设（启动日志 `dkim=false`） |
 | `AYANE_MAIL_RSPAMD_URL` | 空 | 内容扫描端点，如 `http://127.0.0.1:11333/checkv2`（明文 http，normal worker；rspamd 4.x 的扁平 schema 端点——`/scan` 在 4.x 回按消息键嵌套的形态，解析器两种都读，但默认端点取扁平）。**空 = 功能完全关闭**：不装配客户端、零行为变化。写错（非 `http://host[:port][/path]`）= 进程拒绝启动 |
 | `AYANE_MAIL_RSPAMD_TIMEOUT_MS` | `5000` | 扫描总超时（毫秒）。扫描器自己的任务超时是 8s，这里要比它先放弃 |
 | `AYANE_MAIL_RSPAMD_PASSWORD` | 空 | 仅打 controller（11334）时需要（`Password:` 头）；normal worker 默认无鉴权，不设 |
@@ -98,8 +98,15 @@ apply 之后要**重启一次**才会开始签名（日志里那条 warn 就是�
 
 **DKIM selector 有 RPC 写入通道**：`admin.domain.dkim.put {domain, selector}`（admin 会话）。
 写回 `state.domains[i].dkim`，走与 `admin.state.put` 同一把锁与同一份校验（selector 作为 DNS 左半
-被判，非法值带域名被拒；`selector: ""` = 这个域不签名）。私钥**不进 state**：仍由
-`AYANE_MAIL_DKIM_KEY_{domain}`（点写成 `_`）从进程环境读取。写完要重启进程，见上一条。
+被判，非法值带域名被拒；`selector: ""` = 这个域不签名）。私钥**不进 state**：仍由模板指名的那个变量
+（如 `AYANE_DKIM_KEY_{domain}`，点写成 `_`）从进程环境读取。写完要重启进程，见上一条。
+
+**私钥走文件还是内联**：systemd 的 `EnvironmentFile=` **不解释** `\n` 转义，多行 PEM 放不进去；
+unit 里的 `Environment="NAME=…\n…"` 会转义，但私钥就此落在 unit 文本里。所以推荐 `_FILE` 伴生变量——
+`Environment=AYANE_DKIM_KEY_example_com_FILE=/etc/ayane/dkim/example.com.key`，文件 0600，由服务读。
+`_FILE` 指向的路径读不到、或文件为空时各有一条**带路径**的 `warn!`，该域照常不签名照投（不中断投递）。
+selector 写进了 state、但两处都没有密钥时，启动日志是 `a DKIM selector is configured but its key is not
+in the environment`——签名是否真的装配，看这条告警在不在，别只看 `dkim=true`（那个字段只表示模板设没设）。
 
 **25 端口不广告 AUTH**：`inbound` 角色的 EHLO 能力表里从来没有 AUTH；而 AUTH 在**任何非 TLS 连接**
 上一律不出现在 EHLO 里（与「submission 无 TLS 不广告 AUTH」同一条规则）。非 TLS 上真发 `AUTH …` 仍答
