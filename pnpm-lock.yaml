@@ -10,7 +10,7 @@ importers:
     dependencies:
       '@celestia-island/hikari':
         specifier: ^0.55
-        version: 0.55.540(@types/three@0.185.4)(three@0.185.1)(vue@3.5.46(typescript@5.9.3))
+        version: 0.55.633(@types/three@0.185.4)(three@0.185.1)(vue@3.5.46(typescript@5.9.3))
       '@celestia-island/kirino':
         specifier: ^0.9
         version: 0.9.11
@@ -250,8 +250,8 @@ packages:
   '@bytecodealliance/preview2-shim@0.31.1':
     resolution: {integrity: sha512-uDVB/IhExDW70TquqVx2l2Q5uwwpH7r5M2ltYccux+0YxXBm4TvqyNHTyYxcoLBsoAar28o7uZSj7GOKVx9uvA==}
 
-  '@celestia-island/hikari@0.55.540':
-    resolution: {integrity: sha512-TE9r8fBCXaAi3SemISoOo6YpqyAR5NroDeiVRj2sar+Dl4Rzqz7U3CfNmaBoQ088Cp65BkR/pS5LNm8pX/BWRw==}
+  '@celestia-island/hikari@0.55.633':
+    resolution: {integrity: sha512-+f2qECteyg/cIzwHYgN3cj8GrXbm9RbNVyxkFDq0ZCzRFKh220EKnASZxU6feF4adFMAvv8ZlSphxr61gJOLZQ==}
     peerDependencies:
       '@types/three': ^0.185
       pinia: ^3
@@ -260,6 +260,9 @@ packages:
     peerDependenciesMeta:
       pinia:
         optional: true
+
+  '@celestia-island/kirino@0.13.0':
+    resolution: {integrity: sha512-6T8bMaqugQlEjnwBJ1RkbUfKez/wl1Q0c4/5wH6Xzq3K9yOtrPHVAnt75hlhas8ha8WX1UO45U3cbSdBgwkcYA==}
 
   '@celestia-island/kirino@0.9.11':
     resolution: {integrity: sha512-Qx2taSOrLZm/BhaOljHMFTtNVSFopifBkMN10oOuz9E+36WakIK4BTtWn5nBHZCCg+6f711iP1KYJHzDrWbtGw==}
@@ -1464,9 +1467,10 @@ snapshots:
     dependencies:
       '@bytecodealliance/jco-node-fs': 0.3.2
 
-  '@celestia-island/hikari@0.55.540(@types/three@0.185.4)(three@0.185.1)(vue@3.5.46(typescript@5.9.3))':
+  '@celestia-island/hikari@0.55.633(@types/three@0.185.4)(three@0.185.1)(vue@3.5.46(typescript@5.9.3))':
     dependencies:
       '@bytecodealliance/preview2-shim': 0.31.1
+      '@celestia-island/kirino': 0.13.0
       '@celestia-island/tairitsu-host-client': 0.1.0
       '@celestia-island/tairitsu-transport': 0.2.0
       '@types/three': 0.185.4
@@ -1478,6 +1482,8 @@ snapshots:
       marked: 18.2.1
       three: 0.185.1
       vue: 3.5.46(typescript@5.9.3)
+
+  '@celestia-island/kirino@0.13.0': {}
 
   '@celestia-island/kirino@0.9.11': {}
 
