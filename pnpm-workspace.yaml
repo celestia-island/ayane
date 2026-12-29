@@ -7,7 +7,11 @@ allowBuilds:
   "@parcel/watcher": true
 
 # The family minimumReleaseAge policy auto-registered these fresh
-# publishes; keep them pinned to the audited versions.
+# publishes; keep them pinned to the audited versions. The window must be
+# explicit: pnpm 11's built-in release-age cutoff ignores the exclude list
+# below unless this key is set (the chest workspace carries the same note),
+# and the same-day-pins merge gate refuses a workspace without a window.
+minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   # Same-day pickup (2026-12-28): the status light gains the YELLOW degraded
   # state - a link that still answers but with a poor round trip is no longer
@@ -15,5 +19,15 @@ minimumReleaseAgeExclude:
   # newest 0.55.x on age alone once this pin's window closes). Exact pin -
   # prune once the release is >24h old.
   - "@celestia-island/hikari@0.55.633"
+  # Same-day pickup (2026-12-29): follow the upstream tip. ayane's own
+  # consumers here are the retired HkPageHeader leading icon (#2156 — #117
+  # already dropped every icon use, and 0.55.636 is the first release without
+  # the prop) and the responsive drag-adjustable content gutters (#2157 —
+  # HkAdminShell document pages pick them up by default). The release also
+  # carries the HkFilePicker scrollport head pin (#2154), the image-annotator
+  # modal polish (#2155) and the scroll-scope Rust mirror (#2160); published
+  # as 0.55.639 at 2026-12-28T21:49Z. Exact pin - prune once the release is
+  # >24h old.
+  - "@celestia-island/hikari@0.55.639"
   - '@celestia-island/hikari@0.55.458 || 0.55.460 || 0.55.461 || 0.55.462 || 0.55.464 || 0.55.465 || 0.55.467 || 0.55.469 || 0.55.471 || 0.55.472 || 0.55.474 || 0.55.494 || 0.55.498 || 0.55.519 || 0.55.520 || 0.55.524 || 0.55.526 || 0.55.527 || 0.55.530 || 0.55.532 || 0.55.536 || 0.55.537 || 0.55.540'
   - "@celestia-island/tairitsu-host-client@0.1.0"
